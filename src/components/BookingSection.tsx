@@ -4,7 +4,7 @@ import { BRAND_DATA } from '../data/shorashimData';
 import { STAY_PACKAGES, PRICE_NOTE } from '../data/booking';
 import { useBookingForm } from '../booking/useBookingForm';
 import { Announcer, DatePicker, FieldError, Honeypot, SendConsent, SentHeading, described } from '../booking/parts';
-import { NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_FRIDAY_START, PREP_START, addDays, isFriday, daysBetween, estimatePrice, formatHebrewDate, type StayType } from '../lib/stay';
+import { COMBINED_CHECK_IN, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_FRIDAY_START, PREP_GUEST_END, PREP_START, WEDDING_NIGHT_CHECK_OUT, addDays, isFriday, daysBetween, estimatePrice, formatHebrewDate, type StayType } from '../lib/stay';
 import PolicyDetails from './PolicyDetails';
 import PriceStatus from './PriceStatus';
 
@@ -117,7 +117,7 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
           <fieldset>
             <legend id={ids.stayType}>{form.stayType === 'couple' ? 'סוג האירוח' : '1. בחרי את המסלול שמתאים לך'}</legend>
             <div className="grid sm:grid-cols-2 gap-2">
-              {Object.values(STAY_PACKAGES).filter(p => form.stayType === 'couple' || p.id === 'bride_day' || p.id === 'bride_night_day' || p.id === 'bride_day_wedding_night').map((p) => (
+              {Object.values(STAY_PACKAGES).filter(p => form.stayType === 'couple' || p.id === 'bride_day' || p.id === 'bride_night_day' || p.id === 'bride_day_wedding_night' || p.id === 'bride_combined').map((p) => (
                 <button
                   key={p.id}
                   type="button"
@@ -128,10 +128,11 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
                 >
                   <span>
                     <span className="block">{p.title}</span>
-                    {p.id === 'bride_day' && <span className="block text-sm mt-1">ללא לינה · עד 5 משתתפים בסך הכול, כולל הכלה, המלוות ואנשי המקצוע</span>}
-                    {p.id === 'bride_night_day' && <span className="block text-sm mt-1">עד 3 מבוגרים ללינה · עד 5 משתתפים בסך הכול ביום ההתארגנות, כולל הכלה, המלוות ואנשי המקצוע</span>}
+                    {p.id === 'bride_day' && <span className="block text-sm mt-1">ללא לינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול, כולל הכלה, המלוות ואנשי המקצוע</span>}
+                    {p.id === 'bride_night_day' && <span className="block text-sm mt-1">עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול ביום ההתארגנות, כולל הכלה, המלוות ואנשי המקצוע</span>}
                     {p.id === 'wedding_night' && <span className="block text-sm mt-1 leading-relaxed">הגעה אחרי האירוע בתיאום · יציאה ב־13:00 · שובר לארוחת בוקר זכרונית</span>}
-                    {p.id === 'bride_day_wedding_night' && <span className="block text-sm mt-1 leading-relaxed">הגעה ב־{PREP_START} ביום החתונה · עד 3 מבוגרים ללינה · עד 5 משתתפים בסך הכול בהתארגנות, כולל הכלה, המלוות ואנשי המקצוע · חזרה ללינה אחרי החתונה ויציאה עד 13:00 למחרת</span>}
+                    {p.id === 'bride_day_wedding_night' && <span className="block text-sm mt-1 leading-relaxed">הגעה ב־{PREP_START} ביום החתונה · עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול בהתארגנות, כולל הכלה, המלוות ואנשי המקצוע · חזרה ללינה אחרי החתונה ויציאה עד 13:00 למחרת</span>}
+                    {p.id === 'bride_combined' && <span className="block text-sm mt-1 leading-relaxed">שני לילות: הגעה ב־{COMBINED_CHECK_IN} ביום שלפני החתונה, יום התארגנות עם ארוחת בוקר זכרונית, וליל כלולות · יציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה · עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול בהתארגנות</span>}
                   </span>
                 </button>
               ))}
@@ -335,6 +336,8 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
                   ? <>{formatHebrewDate(addDays(form.checkIn, -1))} – {formatHebrewDate(form.checkIn)}</>
                   : form.stayType === 'bride_day_wedding_night' && form.checkIn
                   ? <>{formatHebrewDate(form.checkIn)} – {formatHebrewDate(addDays(form.checkIn, 1))}</>
+                  : form.stayType === 'bride_combined' && form.checkIn
+                  ? <>{formatHebrewDate(addDays(form.checkIn, -1))} – {formatHebrewDate(addDays(form.checkIn, 1))}</>
                   : form.datesText || 'טרם נבחרו'}</dd>
               </div>
               <div>
@@ -358,7 +361,8 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
                 <dd>{form.estimate === null ? 'מחיר בתיאום אישי' : <span dir="ltr">₪{form.estimate.toLocaleString('he-IL')}</span>}</dd>
               </div>
             </dl>
-            {form.stayType === 'bride_night_day' && form.checkIn && <p className="text-sm mt-3 text-[#665548]">לילה אחד ויום התארגנות. הגעה ב־{NIGHT_BEFORE_CHECK_IN} ביום שלפני החתונה ויציאה ב־15:30 ביום החתונה.</p>}
+            {form.stayType === 'bride_night_day' && form.checkIn && <p className="text-sm mt-3 text-[#665548]">לילה אחד ויום התארגנות. הגעה ב־{NIGHT_BEFORE_CHECK_IN} ביום שלפני החתונה ויציאה ב־{PREP_GUEST_END} ביום החתונה.</p>}
+            {form.stayType === 'bride_combined' && form.checkIn && <p className="text-sm mt-3 text-[#665548]" data-testid="combined-note">תאריך החתונה: {formatHebrewDate(form.checkIn)}. שני לילות: הגעה ב־{formatHebrewDate(addDays(form.checkIn, -1))} ב־{COMBINED_CHECK_IN}, יום התארגנות ביום החתונה וחזרה ללינה אחרי החתונה. יציאה ב־{formatHebrewDate(addDays(form.checkIn, 1))} עד {WEDDING_NIGHT_CHECK_OUT}.</p>}
             {form.stayType === 'bride_day_wedding_night' && form.checkIn && <p className="text-sm mt-3 text-[#665548]">תאריך החתונה: {formatHebrewDate(form.checkIn)}. לילה אחד: הגעה ב־{PREP_START} ביום החתונה להתארגנות{isFriday(form.checkIn) && ` (בשישי אפשר גם ב־${PREP_FRIDAY_START}, בתיאום)`}, וחזרה ללינה אחרי החתונה. יציאה עד 13:00 למחרת החתונה. הלילה שלפני נשמר ריק מאורחים כדי שהבית יהיה מוכן לבוקר, ואינו נספר כלילה.</p>}
             <p className="text-sm mt-3">{PRICE_NOTE}</p>
             <PriceStatus />

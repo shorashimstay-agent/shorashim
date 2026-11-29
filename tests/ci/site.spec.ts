@@ -3,7 +3,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { FAKE_API } from '../../playwright.ci.config';
 import fs from 'node:fs';
-import { addDays, busySpans, estimatePrice, spanConflicts, spanEvent, staySpan } from '../../shared/rules.js';
+import { MAX_DAY_PARTICIPANTS, addDays, buildPriceList, busySpans, estimatePrice, spanConflicts, spanEvent, staySpan } from '../../shared/rules.js';
 import { openBooking, submitBooking } from '../e2e/lib/site';
 import type { StayType } from '../../src/lib/stay';
 
@@ -458,5 +458,94 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   await expect(page.locator('[data-alternative]').first()).toBeVisible();
   expect(await scan(), 'the nearby dates break accessibility rules').toEqual([]);
 });
+  });
+}
+
+// The combined package (ClickUp z8r3fe82ff): the night before, the prep day and the wedding night,
+// 15:30 the day before the wedding to 13:00 the day after. Kept in one block so that a site rollback
+// can revert it with the page (docs/private/bride-combined-package-plan.md, "Compatibility").
+const fixturePrices = JSON.parse(fs.readFileSync('tests/e2e/fixtures/prices.json', 'utf8'));
+const heDate = (d: string) => d.split('-').reverse().join('.');
+
+for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'mobile', width: 375, height: 800 }]) {
+  test.describe(`bride combined: site, on ${viewport.name}`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height } });
+
+    test('the bride page has exactly one control for the combined package, and it selects the package', async ({ page }) => {
+      await fakeBackend(page);
+      await page.goto('/#bride-page');
+      const booking = page.locator('#booking');
+      await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+      const button = page.locator('[data-stay-type="bride_combined"]');
+      await expect(button, 'one button for the combined package on the bride page, not two').toHaveCount(1);
+      await button.click();
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    test('the combined package is booked by the wedding date over its two nights, at its own price', async ({ page }) => {
+      const wedding = addDays(israelToday(), 45);
+      const sent = await fakeBackend(page);
+      // The home page's form lists every package, the combined one included.
+      await openBooking(page);
+      const booking = page.locator('#booking');
+      const ref = await submitBooking(page, { stayType: 'bride_combined', checkIn: wedding, adults: 3, participants: 6, name: 'בדיקה אוטומטית', phone: '0501234567' });
+      expect(ref).toBe('SH-CI000');
+      expect(sent.body).toMatchObject({ action: 'request', stayType: 'bride_combined', checkIn: wedding, checkOut: '', adults: 3, participants: 6 });
+      expect(sent.checks.at(-1), 'availability is checked over both nights').toBe(`${addDays(wedding, -1)}..${addDays(wedding, 1)}`);
+      const facts = booking.locator('.request-facts');
+      await expect(facts).toContainText(heDate(addDays(wedding, -1)));
+      await expect(facts).toContainText(heDate(addDays(wedding, 1)));
+      await expect(facts.locator('.quote-total')).toContainText(fixturePrices.base.bride_combined.toLocaleString('he-IL'));
+      const note = booking.getByTestId('combined-note');
+      await expect(note).toContainText('שני לילות');
+      await expect(note).toContainText('15:30');
+      await expect(note).toContainText('עד 13:00');
+    });
+
+    test('a prep day of another bride on the day before makes the combined package unavailable', async ({ page }) => {
+      let wedding = addDays(israelToday(), 50);
+      while ([5, 6].includes(new Date(`${addDays(wedding, -1)}T12:00:00Z`).getUTCDay())) wedding = addDays(wedding, 1);
+      await fakeBackend(page, { booked: [{ stayType: 'bride_day', checkIn: addDays(wedding, -1) }] });
+      await page.goto('/#bride-page');
+      const booking = page.locator('#booking');
+      await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+      await booking.locator('[data-stay-type="bride_combined"]').click();
+      await page.locator('#booking .booking-bar-dates summary').click();
+      const day = (d: string) => page.locator(`.shorashim-calendar [data-day="${d}"] button`);
+      for (let i = 0; i < 14 && !(await day(wedding).isVisible()); i++) await page.locator('.shorashim-calendar .rdp-button_next').click();
+      await expect(day(wedding), 'the house is held until 16:00 after a prep day; the package arrives at 15:30').toBeDisabled();
+      await expect(day(addDays(wedding, 1)), 'a day later it fits: the prep day is two days before').toBeEnabled();
+    });
+
+    test('without its price row, the combined package says the price is set personally', async ({ page }) => {
+      const { bride_combined: _dropped, ...base } = fixturePrices.base;
+      const list = buildPriceList(base, [], '', false);
+      await page.addInitScript((csv) => {
+        const real = window.fetch.bind(window);
+        window.fetch = (input: RequestInfo | URL, init?: RequestInit) =>
+          String(input instanceof Request ? input.url : input).startsWith('data:text/csv') ? Promise.resolve(new Response(csv, { status: 200 })) : real(input, init);
+      }, `"${JSON.stringify(list).replace(/"/g, '""')}",""`);
+      await fakeBackend(page);
+      await openBooking(page);
+      const booking = page.locator('#booking');
+      await submitBooking(page, { stayType: 'bride_combined', checkIn: addDays(israelToday(), 45), adults: 2, name: 'בדיקה אוטומטית', phone: '0501234567' });
+      await expect(booking.locator('.request-facts .quote-total')).toContainText('מחיר בתיאום אישי');
+    });
+
+    test('every prep-day package takes up to 6 day participants, and says so', async ({ page }) => {
+      await fakeBackend(page);
+      await page.goto('/#bride-page');
+      const booking = page.locator('#booking');
+      await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+      for (const type of ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined']) {
+        const button = booking.locator(`[data-stay-type="${type}"]`);
+        if (!(await button.isVisible())) await booking.locator('.booking-bride-entry summary').click();
+        await button.click();
+        const options = await booking.locator('select[name="participants"] option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value));
+        expect(options.at(-1), `${type}: the day participants go up to ${MAX_DAY_PARTICIPANTS}`).toBe(String(MAX_DAY_PARTICIPANTS));
+      }
+      await expect(page.getByText(`עד ${MAX_DAY_PARTICIPANTS} משתתפים`).first()).toBeVisible();
+      await expect(page.getByText('עד 5 משתתפים'), 'no text still says 5 participants').toHaveCount(0);
+    });
   });
 }

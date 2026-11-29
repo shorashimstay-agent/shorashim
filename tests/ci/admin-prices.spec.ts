@@ -3,7 +3,10 @@
 // total, the preview, conflicts before saving, a stale save, and the form with the keyboard open.
 // The staging suite (tests/e2e/console.spec.ts, O14) covers the same against the real backend.
 import { expect, test, type Page } from '@playwright/test';
-import { buildPriceList } from '../../shared/rules.js';
+import { addDays, buildPriceList, busySpans, spanConflicts, spanEvent, staySpan } from '../../shared/rules.js';
+import fs from 'node:fs';
+import { FAKE_API } from '../../playwright.ci.config';
+import { openBooking } from '../e2e/lib/site';
 
 // The console's CSP only lets it call script.google.com, so the fake backend lives at such a URL.
 const FAKE = 'https://script.google.com/macros/s/ci-fake/exec';
@@ -14,8 +17,12 @@ const DECEMBER = { id: 'udec2026', name: 'דצמבר 2026', from: '2026-12-01', 
 type Update = { id: string; name: string; from: string; to: string; weekday?: number; weekend?: number; minimum?: number; twoNight?: number };
 
 /** A fake backend for the console: the overview and the price operations, kept in memory. */
-async function fakeConsole(page: Page, { stale = false, copiedId = false, badBase = false } = {}) {
-  const state = { base: { ...BASE } as Record<string, number>, updates: [DECEMBER] as Update[], saves: [] as unknown[], token: 1 };
+type Booked = { stayType: string; checkIn: string; checkOut?: string };
+
+async function fakeConsole(page: Page, { stale = false, copiedId = false, badBase = false, base = BASE as Record<string, number>, today = TODAY, booked = [] as Booked[] } = {}) {
+  const TODAY = today;
+  const state = { base: { ...base } as Record<string, number>, updates: [DECEMBER] as Update[], saves: [] as unknown[], token: 1, checks: [] as string[] };
+  const bookedEvents = booked.map((b) => spanEvent(staySpan(b.stayType as any, b.checkIn, b.checkOut ?? '')));
   const prices = () => ({
     ok: true, today: TODAY, minimumsEnabled: false, token: `t${state.token}`, updates: state.updates,
     // badBase: perNight typed as "1o50" in the sheet, so the base doesn't read until it is fixed.
@@ -34,7 +41,14 @@ async function fakeConsole(page: Page, { stale = false, copiedId = false, badBas
   }, FAKE);
   await page.route(`${FAKE}**`, async (route) => {
     const req = route.request();
-    if (req.method() === 'GET') return route.fulfill({ json: { ok: true, free: true, conflicts: [] } });
+    if (req.method() === 'GET') {
+      // As the real check: by the stay's span when the console names the stay, else every night free.
+      const url = new URL(req.url());
+      state.checks.push(url.search);
+      const stayType = url.searchParams.get('stayType');
+      const conflicts = stayType ? spanConflicts(bookedEvents, staySpan(stayType as any, url.searchParams.get('checkIn')!, url.searchParams.get('checkOut') ?? '')) : [];
+      return route.fulfill({ json: { ok: true, free: !conflicts.length, conflicts } });
+    }
     const body = JSON.parse(req.postData() ?? '{}');
     const args = body.args ?? {};
     if (body.op === 'overview') {
@@ -296,4 +310,131 @@ test('saving one form leaves the other open form able to save', async ({ page })
   await page.getByRole('button', { name: 'שמירה' }).click();
   await expect(page.locator('#prices-msg')).toContainText('נשמר');
   expect(state.saves.at(-1)).toMatchObject({ op: 'editUpdate', args: { update: { name: 'דצמבר חדש' } } });
+});
+
+// The bride packages in the price check (ClickUp z8r3fe82eu, docs/private/bride-combined-package-plan.md).
+const israelToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
+const fixture = JSON.parse(fs.readFileSync('tests/e2e/fixtures/prices.json', 'utf8'));
+const WITH_COMBINED = { ...BASE, bride_combined: 3800 };
+
+async function checkPackage(page: Page, type: string, wedding: string) {
+  await page.locator(`[data-pc-type="${type}"]`).click();
+  await page.locator('#pc-wedding').fill(wedding);
+  await page.locator('#pc-wedding').blur();
+}
+
+test('the price check offers the bride packages: the wedding date, the package price and its span', async ({ page }) => {
+  const state = await fakeConsole(page, { base: WITH_COMBINED });
+  await openPrices(page);
+  await expect(page.locator('#prices-check [role="group"][aria-label="מסלול"] button')).toHaveCount(6);
+  await expect(page.locator('[data-pc-type="couple"]')).toHaveAttribute('aria-pressed', 'true');
+  await checkPackage(page, 'bride_combined', '2026-12-10');
+  await expect(page.locator('[data-pc-type="bride_combined"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('label[for="pc-wedding"]')).toHaveText('תאריך החתונה');
+  await expect(page.locator('#pc-to'), 'one date for a package').toHaveCount(0);
+  await expect(page.locator('[data-adults]'), 'no guest choice: a package has a flat price').toHaveCount(0);
+  const out = page.locator('#pc-out');
+  await expect(out).toContainText('₪3,800');
+  await expect(out).toContainText('2 לילות');
+  await expect(out).toContainText('הגעה 09.12.2026 15:30 · יציאה 11.12.2026 עד 13:00');
+  await expect(out).toContainText('שמור ביומן: 09.12.2026 15:30 עד 11.12.2026 13:00');
+  await expect(out).toContainText('התאריך פנוי');
+  await expect(out).not.toContainText('כולל העדכון שבעריכה');
+  expect(state.checks.at(-1)).toBe('?action=check&start=2026-12-09&end=2026-12-11&stayType=bride_combined&checkIn=2026-12-10&checkOut=');
+  // A wedding night is one night from the wedding date.
+  await checkPackage(page, 'wedding_night', '2026-12-10');
+  await expect(out).toContainText('₪1,150');
+  expect(state.checks.at(-1)).toBe('?action=check&start=2026-12-10&end=2026-12-11&stayType=wedding_night&checkIn=2026-12-10&checkOut=2026-12-11');
+  // Back to the couple check: its dates and guests come back as they were.
+  await page.locator('[data-pc-type="couple"]').click();
+  await expect(page.locator('#pc-from')).toBeVisible();
+  await expect(page.locator('[data-adults="2"]')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the price check says "by arrangement" without the package row, and refuses a wedding date of today', async ({ page }) => {
+  const state = await fakeConsole(page);
+  await openPrices(page);
+  await checkPackage(page, 'bride_combined', '2026-12-10');
+  await expect(page.locator('#pc-out')).toContainText('מחיר בתיאום אישי');
+  const before = state.checks.length;
+  await page.locator('#pc-wedding').fill(TODAY);
+  await page.locator('#pc-wedding').blur();
+  await expect(page.locator('#pc-out')).toContainText('אפשר לבחור תאריך חתונה החל ממחר.');
+  await page.locator('#pc-wedding').fill(addDays(TODAY, 366));
+  await page.locator('#pc-wedding').blur();
+  await expect(page.locator('#pc-out')).toContainText('אפשר להזמין עד שנה מראש.');
+  expect(state.checks.length, 'no availability call for a date the form would refuse').toBe(before);
+  await page.locator('[data-pc-type="wedding_night"]').click();
+  await page.locator('#pc-wedding').fill(TODAY);
+  await page.locator('#pc-wedding').blur();
+  await expect(page.locator('#pc-out'), 'a wedding night may start today').toContainText('₪1,150');
+});
+
+// The console and the booking form give the same answer for the same package and date, against the
+// same stays: here a bride's prep day on one day and a couple stay on another.
+test('bride combined: the price check matches the booking form for every package', async ({ browser }) => {
+  test.setTimeout(420_000);
+  const today = israelToday();
+  let D = addDays(today, 60);
+  while ([5, 6].includes(new Date(`${addDays(D, -1)}T12:00:00Z`).getUTCDay())) D = addDays(D, 1);
+  const booked: Booked[] = [{ stayType: 'bride_day', checkIn: addDays(D, -1) }];
+  const events = booked.map((b) => spanEvent(staySpan(b.stayType as any, b.checkIn, b.checkOut ?? '')));
+  const cases: [string, string][] = [['bride_combined', D], ['bride_day_wedding_night', D], ['bride_night_day', D], ['bride_day', D], ['bride_combined', addDays(D, 2)], ['wedding_night', D]];
+  for (const [type, wedding] of cases) {
+    // The form, on the site with the fixture prices.
+    const site = await browser.newPage();
+    await site.route('https://www.google.com/recaptcha/**', (route) => route.fulfill({ contentType: 'text/javascript', body: 'window.grecaptcha = { ready: (f) => f(), execute: () => Promise.resolve("ci-token") };' }));
+    await site.route(`${FAKE_API}**`, (route) => {
+      const url = new URL(route.request().url());
+      const from = today;
+      if (url.searchParams.get('action') === 'check') {
+        const st = url.searchParams.get('stayType');
+        const conflicts = st ? spanConflicts(events, staySpan(st as any, url.searchParams.get('checkIn')!, url.searchParams.get('checkOut') ?? '')) : [];
+        return route.fulfill({ json: { ok: true, free: !conflicts.length, conflicts, from, to: addDays(from, 366), blocked: [], busy: busySpans(events, from, addDays(from, 366)) } });
+      }
+      return route.fulfill({ json: { ok: true, from, to: addDays(from, 365), blocked: [], busy: busySpans(events, from, addDays(from, 365)) } });
+    });
+    // A wedding night is on the home page's form; the bride packages on the bride page's.
+    if (type === 'wedding_night') await openBooking(site);
+    else await site.goto('/#bride-page');
+    const booking = site.locator('#booking');
+    await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+    await booking.locator(`[data-stay-type="${type}"]`).click();
+    // The form either greys the date out in its calendar or, once asked, says it is taken.
+    const days = type === 'wedding_night' ? [wedding, addDays(wedding, 1)] : [wedding];
+    let formTaken = false;
+    for (const d of days) {
+      const panel = site.locator('#booking .booking-bar-dates');
+      if (!(await panel.evaluate((el) => (el as HTMLDetailsElement).open))) await panel.locator('summary').click();
+      const cell = site.locator(`.shorashim-calendar [data-day="${d}"]`);
+      for (let i = 0; i < 14 && !(await cell.isVisible()); i++) await site.locator('.shorashim-calendar .rdp-button_next').click();
+      const button = cell.locator('button');
+      if (await button.isDisabled()) { formTaken = true; break; }
+      await button.click();
+    }
+    let formPrice: string | null = null;
+    if (!formTaken) {
+      const taken = site.getByRole('alertdialog', { name: 'המועד שבחרת אינו פנוי.' });
+      const screen = site.locator('.booking-request-screen .quote-total');
+      // Picking a check-out date can open the next step by itself; otherwise "להזמנה" does.
+      await site.waitForTimeout(1500);
+      if (!(await taken.or(screen).isVisible())) await booking.locator('.booking-bar-continue').click();
+      await expect(taken.or(screen)).toBeVisible();
+      formTaken = await taken.isVisible();
+      if (!formTaken) formPrice = (await screen.textContent())!.replace(/[^\d]/g, '') || null;
+    }
+    await site.close();
+    // The console, with the same prices and the same stays.
+    const admin = await browser.newPage();
+    await fakeConsole(admin, { base: fixture.base, today, booked });
+    await admin.goto('/admin/');
+    await admin.getByRole('button', { name: 'מחירים' }).click();
+    await checkPackage(admin, type, wedding);
+    const out = admin.locator('#pc-out');
+    await expect(admin.locator('#pc-avail')).toHaveText(/התאריך (פנוי|תפוס)/);
+    const consoleTaken = (await admin.locator('#pc-avail').textContent()) === 'התאריך תפוס';
+    expect(consoleTaken, `${type} on ${wedding}: the console and the form agree on availability`).toBe(formTaken);
+    if (!formTaken) expect((await out.locator('b').first().textContent())!.replace(/[^\d]/g, ''), `${type} on ${wedding}: the same price`).toBe(formPrice);
+    await admin.close();
+  }
 });

@@ -124,6 +124,7 @@ console (O9); emails sent before that open this page, so it stays covered.
 - G7: hold expiry: a fixture request with `createdAt` 25h ago no longer blocks, availability marks
   it ⌛ expired, and it can still be approved while its nights are free.
 - G8: wedding stay (`bride_day` on day D) holds D-1 → D+1, two nights, and the request carries the day participants chosen in the form.
+- G18: the combined package (`bride_combined`, ClickUp `z8r3fe82ff`) through the real form: its event is D-1 → D+1, its request carries two nights, 6 day participants and its own price; by its span a couple on the night before and a prep day the day before clash, a prep day two days before and a couple from the day after fit; in the reverse order a stored prep day the day before makes it taken.
 - G9: requests are priced from the prices the web app is given, not from code. The suite builds the
   test site with its test price list (`tests/e2e/fixtures/prices.json`, a published list) and pins
   the staging web app to it (signed `testSetPrices`). G9 swaps in a changed list, checks `diag`
@@ -205,6 +206,9 @@ are inserted straight into the בקשות calendar, as in G7, so no reCAPTCHA is
   `notify` left out, a stay that started yesterday (`started`), a closing, a hold and a manual event
   (`not_cancellable`), an unknown id (`not_found`); a retried `requestId` returns the first answer.
   The staging-only `testPruneCancellations` hook removes the run's ביטולים lines in cleanup.
+- O16: the prices screen's price check for the combined package (ClickUp `z8r3fe82eu`): its price is the
+  staging published list's `bride_combined` (or "מחיר בתיאום אישי" without it); a phone booking of the
+  package made by the test makes its wedding date taken, and the package two days later is free.
 
 **L — Event log** (`eventlog.spec.ts`, staging Firestore project `shorashim-log-staging`, read with
 the writer key in `booking-config.staging.json`). The staging-only, signed `testEventLog` hook

@@ -36,7 +36,7 @@ export default function App() {
   }, [isBridalRoute]);
   const [audience] = useState<'holiday' | 'bride'>(() => window.location.hash === '#bride' ? 'bride' : 'holiday');
   const [selectedStayType, setSelectedStayType] = useState<
-    'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night'
+    'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined'
   >(() => window.location.hash === '#bride' ? 'bride_day' : 'couple');
 
   const scrollToBooking = () => {
@@ -48,7 +48,8 @@ export default function App() {
       packageId === 'bride_day' ||
       packageId === 'bride_night_day' ||
       packageId === 'wedding_night' ||
-      packageId === 'bride_day_wedding_night'
+      packageId === 'bride_day_wedding_night' ||
+      packageId === 'bride_combined'
     ) {
       setSelectedStayType(packageId);
       scrollToBooking();

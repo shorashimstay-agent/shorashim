@@ -1,7 +1,8 @@
 {
   "//": "Test prices for the staging and CI suites, as a published price list (shared/rules.js buildPriceList): the test site is built with them (playwright*.config.ts) and the staging web app is pinned to them (testSetPrices). Deliberately not the real prices.",
-  "version": "p-bf8aa53c",
+  "version": "p-6c517682",
   "base": {
+    "bride_combined": 3700,
     "bride_day": 1900,
     "bride_day_wedding_night": 2800,
     "bride_night_day": 2700,

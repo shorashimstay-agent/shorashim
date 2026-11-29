@@ -598,3 +598,29 @@ test('O15: with minimums on, a minimum entered in the prices screen on a phone i
     await api.resetPrices();
   }
 });
+
+test('O16: the price check prices the combined package by its wedding date, and sees a phone booking of it', async ({ page }) => {
+  // The console prices from the staging sheet's published list, not from the suite's pinned one.
+  const cell = parseCsv(await (await page.request.get(pricesCsvUrl(cfg))).text())[0]?.[0];
+  const list = cell ? checkPriceList(JSON.parse(cell)) : null;
+  const expected = list && list.ok && typeof list.list.base.bride_combined === 'number' ? `₪${list.list.base.bride_combined.toLocaleString('en-US')}` : 'מחיר בתיאום אישי';
+  const wedding = addDays(slot(10), 1);
+  const name = guestName('משולב טלפוני');
+  const booked = await api.console('block', { args: { kind: 'phone', start: addDays(wedding, -1), end: addDays(wedding, 1), stayType: 'bride_combined', name, phone: randomPhone(), email: '', adults: 2, price: 0 } });
+  expect(booked, JSON.stringify(booked)).toMatchObject({ ok: true });
+  await openConsole(page);
+  await page.locator('nav.tabs').getByRole('button', { name: 'מחירים' }).click();
+  await expect(page.locator('#pb-perNight')).not.toHaveValue('', { timeout: 120_000 });
+  const check = async (date: string) => {
+    await page.locator('[data-pc-type="bride_combined"]').click();
+    await page.locator('#pc-wedding').fill(date);
+    await page.locator('#pc-wedding').blur();
+    await expect(page.locator('#pc-avail')).toHaveText(/התאריך (פנוי|תפוס)/, { timeout: 60_000 });
+  };
+  await check(wedding);
+  await expect(page.locator('#pc-out')).toContainText(expected);
+  await expect(page.locator('#pc-avail'), 'the date just booked by phone').toHaveText('התאריך תפוס');
+  // Two days later it fits: it arrives at 15:30 after the booked one leaves at 13:00.
+  await check(addDays(wedding, 2));
+  await expect(page.locator('#pc-avail')).toHaveText('התאריך פנוי');
+});
