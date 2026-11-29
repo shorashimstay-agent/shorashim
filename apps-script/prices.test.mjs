@@ -318,6 +318,30 @@ test('a new base row (the combined package) is placed with its label; an existin
   assert.deepEqual([row[1], row[2]], ['שם שבעלת האתר נתנה', 3900]);
 });
 
+test('a hand edit of the combined package row names it as the owner knows it', () => {
+  const e = env({ cells: sourceCells([]) });
+  e.ctx.priceRun_('setup', { sanctioned: true });
+  e.ctx.priceRun_('apply', { changes: { base: { bride_combined: 3800 } }, sanctioned: true });
+  const row = e.source.cells.find((r) => r && r[0] === 'bride_combined');
+  row[2] = 3950;
+  const res = e.ctx.priceRun_('handler');
+  assert.equal(res.valid, true, JSON.stringify(res));
+  assert.equal(e.published().base.bride_combined, 3950);
+  const pending = e.store.get('prices:pending');
+  assert.ok(pending && pending.includes('המסלול המשולב של שני לילות'), pending);
+});
+
+test('restoreStructure labels a base row that has no label', () => {
+  const e = env({ cells: sourceCells([]) });
+  e.ctx.priceRun_('setup', { sanctioned: true });
+  e.ctx.priceRun_('apply', { changes: { base: { bride_combined: 3800 } }, sanctioned: true });
+  e.source.cells.find((r) => r && r[0] === 'bride_combined')[1] = '';
+  e.source.cells.find((r) => r && r[0] === 'bride_day')[1] = 'יום כלה שלי';
+  assert.equal(e.ctx.priceRun_('restore', { sanctioned: true }).valid, true);
+  assert.equal(e.source.cells.find((r) => r && r[0] === 'bride_combined')[1], 'המסלול המשולב של שני לילות');
+  assert.equal(e.source.cells.find((r) => r && r[0] === 'bride_day')[1], 'יום כלה שלי', 'an existing label is kept');
+});
+
 test('applyPriceChanges refuses an invalid result without writing', () => {
   const e = env({ cells: sourceCells([]) });
   e.ctx.priceRun_('setup', { sanctioned: true });

@@ -1574,7 +1574,8 @@
   // priced by the wedding date at its flat price and checked by its span, as the booking form does.
   var PC_TYPES = [['couple', 'חופשה זוגית'], ['bride_day', 'יום כלה'], ['bride_night_day', 'לילה לפני + יום כלה'], ['wedding_night', 'ליל כלולות'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות'], ['bride_combined', 'המסלול המשולב']];
 
-  function renderPriceCheck() {
+  /** quiet: leave the quote to the caller, which speaks it (a package switch re-renders first). */
+  function renderPriceCheck(quiet) {
     var c = state.pcheck || (state.pcheck = { from: '', to: '', adults: 2, type: 'couple', wedding: '' });
     var couple = c.type === 'couple';
     var dates = couple
@@ -1598,7 +1599,7 @@
       b.onclick = function () {
         // The couple dates and the wedding date are kept apart, so switching back restores them.
         c.type = b.getAttribute('data-pc-type');
-        renderPriceCheck();
+        renderPriceCheck(true);
         var again = $('prices-check').querySelector('[data-pc-type="' + c.type + '"]');
         if (again) again.focus();
         quoteCheck(true);
@@ -1611,7 +1612,7 @@
         quoteCheck(true);
       };
     });
-    quoteCheck();
+    if (!quiet) quoteCheck();
   }
 
   /** The price check: the couple check, or a bride package by its wedding date. */
@@ -1670,16 +1671,16 @@
       if (state.pavail.text) {
         $('pc-avail').textContent = state.pavail.text;
         if (speak) { clearTimeout(state.pquoteTimer); state.pquoteTimer = setTimeout(function () { announce(spoken + '. ' + state.pavail.text); }, 900); }
-      }
+      } else if (speak) state.pavail.spoken = spoken; // the answer still on its way is spoken when it comes
       return;
     }
-    state.pavail = { key: key, text: '' };
+    state.pavail = { key: key, text: '', spoken: speak ? spoken : '' };
     fetch(API + '?action=check&start=' + range.start + '&end=' + range.end + '&stayType=' + encodeURIComponent(type) + '&checkIn=' + d + '&checkOut=' + checkOut).then(function (r) { return r.json(); }).then(function (j) {
       var text = j && j.free === true ? 'התאריך פנוי' : j && j.free === false ? 'התאריך תפוס' : 'לא ניתן לבדוק זמינות כרגע';
       if (!state.pavail || state.pavail.key !== key) return;
       state.pavail.text = text;
       if ($('pc-avail')) $('pc-avail').textContent = text;
-      if (speak) { clearTimeout(state.pquoteTimer); state.pquoteTimer = setTimeout(function () { announce(spoken + '. ' + text); }, 300); }
+      if (state.pavail.spoken) { clearTimeout(state.pquoteTimer); var said = state.pavail.spoken; state.pquoteTimer = setTimeout(function () { announce(said + '. ' + text); }, 300); }
     }, function () {
       if (state.pavail && state.pavail.key === key) state.pavail = null;
       if ($('pc-avail')) $('pc-avail').textContent = 'לא ניתן לבדוק זמינות כרגע';
@@ -1716,16 +1717,16 @@
         $('pc-avail').textContent = state.pavail.text;
         // Availability is part of what the owner asked: spoken with the price.
         if (speak) { clearTimeout(state.pquoteTimer); state.pquoteTimer = setTimeout(function () { announce(spoken + '. ' + state.pavail.text); }, 900); }
-      }
+      } else if (speak) state.pavail.spoken = spoken; // the answer still on its way is spoken when it comes
       return;
     }
-    state.pavail = { key: key, text: '' };
+    state.pavail = { key: key, text: '', spoken: speak ? spoken : '' };
     fetch(API + '?action=check&start=' + c.from + '&end=' + c.to).then(function (r) { return r.json(); }).then(function (j) {
       var text = j && j.free === true ? 'התאריכים פנויים' : j && j.free === false ? 'חלק מהלילות תפוסים' : 'לא ניתן לבדוק זמינות כרגע';
       if (!state.pavail || state.pavail.key !== key) return;
       state.pavail.text = text;
       if ($('pc-avail')) $('pc-avail').textContent = text;
-      if (speak) { clearTimeout(state.pquoteTimer); state.pquoteTimer = setTimeout(function () { announce(spoken + '. ' + text); }, 300); }
+      if (state.pavail.spoken) { clearTimeout(state.pquoteTimer); var said = state.pavail.spoken; state.pquoteTimer = setTimeout(function () { announce(said + '. ' + text); }, 300); }
     }, function () {
       if (state.pavail && state.pavail.key === key) state.pavail = null;
       if ($('pc-avail')) $('pc-avail').textContent = 'לא ניתן לבדוק זמינות כרגע';
