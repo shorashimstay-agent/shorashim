@@ -1,7 +1,7 @@
 // Drives the real website (the booking form) and the Apps Script decision page in a browser.
 import { expect, type FrameLocator, type Page } from '@playwright/test';
 
-export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night';
+export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined';
 
 export interface GuestForm {
   stayType: StayType;
@@ -9,7 +9,7 @@ export interface GuestForm {
   checkIn: string;
   checkOut?: string;
   adults: 1 | 2 | 3;
-  /** Bride-day packages: people present during the day (1–5). */
+  /** Bride-day packages: people present during the day (1–6). */
   participants?: number;
   name: string;
   phone: string;

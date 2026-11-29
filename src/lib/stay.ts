@@ -2,14 +2,18 @@
 // validation — live in shared/rules.js, which the Apps Script backend runs too, so the form and the
 // server can never disagree. Only presentation helpers are defined here.
 import {
+  COMBINED_CHECK_IN,
   DAY_PARTICIPANT_TYPES,
+  MAX_ADULTS,
   MAX_DAY_PARTICIPANTS,
   MAX_NIGHTS,
   NIGHT_BEFORE_CHECK_IN,
   NOTES_MAX,
   PREP_FRIDAY_START,
+  PREP_GUEST_END,
   PREP_START,
   STAY_TYPES,
+  WEDDING_NIGHT_CHECK_OUT,
   addDays,
   daysBetween,
   estimatePrice as estimateWith,
@@ -24,9 +28,9 @@ import {
 } from '../../shared/rules.js';
 import { getPrices } from './prices';
 
-export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night';
+export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined';
 
-export { DAY_PARTICIPANT_TYPES, MAX_DAY_PARTICIPANTS, MAX_NIGHTS, NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_FRIDAY_START, PREP_START, STAY_TYPES, addDays, daysBetween, findAlternatives, nightsOf, nightsSpan, parseSpans, spanIsFree, stayRange, staySpan, validateRequest };
+export { COMBINED_CHECK_IN, MAX_ADULTS, PREP_GUEST_END, WEDDING_NIGHT_CHECK_OUT, DAY_PARTICIPANT_TYPES, MAX_DAY_PARTICIPANTS, MAX_NIGHTS, NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_FRIDAY_START, PREP_START, STAY_TYPES, addDays, daysBetween, findAlternatives, nightsOf, nightsSpan, parseSpans, spanIsFree, stayRange, staySpan, validateRequest };
 
 /** Local 'YYYY-MM-DDTHH:mm' times, end exclusive (shared/rules.js, "Spans"). */
 export interface Span {

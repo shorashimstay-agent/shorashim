@@ -24,6 +24,8 @@ import {
   reloadPrices,
   stayMinimum,
   PREP_START,
+  COMBINED_CHECK_IN,
+  WEDDING_NIGHT_CHECK_OUT,
   spansOfNights,
   staySpan,
   type Span,
@@ -93,6 +95,7 @@ const STAY_TYPE_NAMES: Record<StayType, string> = {
   bride_night_day: 'חוויית כלה: לילה לפני + יום כלה',
   wedding_night: 'ליל כלולות לאחר החתונה',
   bride_day_wedding_night: 'חוויית כלה: יום התארגנות + ליל כלולות',
+  bride_combined: 'חוויית כלה: המסלול המשולב (לילה לפני, יום התארגנות וליל כלולות)',
 };
 
 export function useBookingForm(initialStayType: StayType = 'couple') {
@@ -113,7 +116,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
   const [checkIn, setCheckIn] = useState('');
   const [checkOut, setCheckOut] = useState('');
   const [adultsCount, setAdultsCount] = useState<number>(2);
-  // Bride-day packages only: everyone present during the day, the bride included (up to 5).
+  // Bride-day packages only: everyone present during the day, the bride included (up to MAX_DAY_PARTICIPANTS).
   const [participants, setParticipants] = useState<number>(2);
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -377,6 +380,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
       `• סוג האירוח: ${stayTypeName}`,
       checkIn ? (wedding ? `• תאריך החתונה: ${formatHebrewDate(checkIn)}` : `• תאריך הגעה: ${formatHebrewDate(checkIn)}`) : '',
       checkIn && stayType === 'bride_day_wedding_night' ? `• הגעה: ${formatHebrewDate(checkIn)} ב־${PREP_START} (יום החתונה) · יציאה: ${formatHebrewDate(addDays(checkIn, 1))} עד 13:00` : '',
+      checkIn && stayType === 'bride_combined' ? `• הגעה: ${formatHebrewDate(addDays(checkIn, -1))} ב־${COMBINED_CHECK_IN} (יום לפני החתונה) · יציאה: ${formatHebrewDate(addDays(checkIn, 1))} עד ${WEDDING_NIGHT_CHECK_OUT}` : '',
       checkOut && !wedding ? `• תאריך עזיבה: ${formatHebrewDate(checkOut)} (${nights} לילות)` : '',
       `• מספר אורחים (מבוגרים): ${adultsCount}`,
       hasDayParticipants ? `• משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): ${participants}` : '',
