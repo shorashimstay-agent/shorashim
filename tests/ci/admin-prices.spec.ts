@@ -353,6 +353,16 @@ test('the price check offers the bride packages: the wedding date, the package p
   await expect(page.locator('[data-adults="2"]')).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('switching the package speaks the price with its availability', async ({ page }) => {
+  await fakeConsole(page, { base: WITH_COMBINED, booked: [{ stayType: 'bride_day', checkIn: '2026-12-09' }] });
+  await openPrices(page);
+  await checkPackage(page, 'bride_day', '2026-12-10');
+  await expect(page.locator('#status')).toHaveText('יום כלה: ₪1,850. התאריך פנוי', { timeout: 10_000 });
+  // The date stays; switching the package alone must still say whether it is free.
+  await page.locator('[data-pc-type="bride_combined"]').click();
+  await expect(page.locator('#status')).toHaveText('המסלול המשולב: ₪3,800. התאריך תפוס', { timeout: 10_000 });
+});
+
 test('the price check says "by arrangement" without the package row, and refuses a wedding date of today', async ({ page }) => {
   const state = await fakeConsole(page);
   await openPrices(page);

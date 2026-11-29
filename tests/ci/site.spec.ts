@@ -488,6 +488,36 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       expect(await label(addDays(wedding, 1))).toContain('תאריך העזיבה שנבחר');
     });
 
+    test('the bride page with the combined package chosen passes the accessibility scan', async ({ page }) => {
+      const { AxeBuilder } = await import('@axe-core/playwright');
+      await fakeBackend(page);
+      await page.goto('/#bride-page');
+      const booking = page.locator('#booking');
+      await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+      await booking.locator('[data-stay-type="bride_combined"]').click();
+      await pickDates(page, [addDays(israelToday(), 45)]);
+      const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(
+        result.violations.map((v) => `${v.help} (${v.id}): ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`),
+        'the bride page breaks accessibility rules (Israeli law requires them)'
+      ).toEqual([]);
+    });
+
+    test('a taken night before the wedding, or the wedding night itself, makes the combined package unavailable', async ({ page }) => {
+      const wedding = addDays(israelToday(), 52);
+      for (const taken of [addDays(wedding, -1), wedding]) {
+        await fakeBackend(page, { taken: [taken] });
+        await page.goto(`/?t=${taken}#bride-page`);
+        const booking = page.locator('#booking');
+        await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+        await booking.locator('[data-stay-type="bride_combined"]').click();
+        await pickDates(page, [wedding]);
+        await booking.locator('.booking-bar-continue').click();
+        await expect(page.getByRole('alertdialog', { name: 'המועד שבחרת אינו פנוי.' }), `the night of ${taken} is taken`).toBeVisible();
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+      }
+    });
+
     test('the combined package is booked by the wedding date over its two nights, at its own price', async ({ page }) => {
       const wedding = addDays(israelToday(), 45);
       const sent = await fakeBackend(page);
