@@ -2,7 +2,7 @@
 // work (apps-script/, src/); change it together with them.
 // A body item is a paragraph (string), a bulleted list (string[]) or a component slot. URLs, emails and phone numbers
 // in the text become links.
-import { NIGHT_BEFORE_CHECK_IN, PREP_FRIDAY_START, PREP_START } from '../../shared/rules.js';
+import { COMBINED_CHECK_IN, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, PREP_FRIDAY_START, PREP_GUEST_END, PREP_START, WEDDING_NIGHT_CHECK_OUT } from '../../shared/rules.js';
 import { SITE_TOOLS } from '../consent/tools';
 
 export type Lang = 'he' | 'en';
@@ -20,7 +20,7 @@ export interface LegalDoc {
   sections: { id?: string; heading: string; body: (string | string[] | Slot)[] }[];
 }
 
-const UPDATED = { he: 'עודכן לאחרונה: 18.10.2026', en: 'Last updated: 18 October 2026' };
+const UPDATED = { he: 'עודכן לאחרונה: 29.11.2026', en: 'Last updated: 29 November 2026' };
 const UPDATED_PRIVACY_A11Y = { he: 'עודכן לאחרונה: 12.11.2026', en: 'Last updated: 12 November 2026' };
 const UPDATED_PRIVACY = { he: 'עודכן לאחרונה: 15.11.2026', en: 'Last updated: 15 November 2026' };
 /** The site tools' names, for the sentence Meta's Business Tools Terms require (src/consent/tools.ts). */
@@ -53,7 +53,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
             'המחיר המוצג באתר הוא עבור האירוח שבחרתם, בהתאם לתאריכים ולמספר האורחים. ההזמנה כפופה לאישור זמינות, והיא נקבעת רק לאחר אישור מפורש כמתואר למעלה.',
             'אין צורך במקדמה; התשלום הוא בתחילת האירוח. ללא מקדמה אין פירושו פטור מדמי ביטול.',
             'האתר אינו גובה תשלום ואינו מבקש פרטי כרטיס אשראי.',
-            'מסלולי הכלה (יום כלה, לילה לפני + יום כלה, ליל כלולות, יום התארגנות + ליל כלולות) מתומחרים בנפרד, בהתאם לשעות ולצרכים של יום החתונה.',
+            'מסלולי הכלה (יום כלה, לילה לפני + יום כלה, ליל כלולות, יום התארגנות + ליל כלולות, והמסלול המשולב: לילה לפני + יום התארגנות + ליל כלולות) מתומחרים בנפרד, בהתאם לשעות ולצרכים של יום החתונה.',
           ],
         },
         {
@@ -81,8 +81,8 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
               'האירוח מיועד למבוגרים בלבד.',
               'עד שלושה מבוגרים. האורח השלישי לן על ספה נפתחת בסלון.',
               "צ'ק-אין החל מהשעה 15:00, וצ'ק-אאוט עד השעה 11:00. שינוי בשעות אפשרי בתיאום מראש.",
-              `יום כלה: ${PREP_START}–15:30 ביום ההתארגנות, ללא לינה. לילה לפני + יום כלה: הגעה ב-${NIGHT_BEFORE_CHECK_IN} ביום שלפני ויציאה ב-15:30 ביום האירוע, עד 3 אורחי לינה. ליל כלולות: הגעה לאחר האירוע בתיאום, יציאה ב-13:00, לזוג. יום התארגנות + ליל כלולות: הגעה ב-${PREP_START} ביום החתונה, התארגנות וחזרה ללינה אחרי האירוע, יציאה ב-13:00 למחרת החתונה (לילה אחד), עד 3 אורחי לינה. ביום שישי אפשר להתחיל את ההתארגנות גם ב-${PREP_FRIDAY_START}, בתיאום. לפני יום התארגנות שמתחיל בבוקר הבית נשאר ריק מאורחים בלילה שלפני; הלילה הזה אינו חלק מהאירוח ואינו מחויב.`,
-              'במסלולי יום הכלה משתתפים עד 5 אנשים, כולל הכלה, המלוות ואנשי המקצוע.',
+              `יום כלה: ${PREP_START}–${PREP_GUEST_END} ביום ההתארגנות, ללא לינה. לילה לפני + יום כלה: הגעה ב-${NIGHT_BEFORE_CHECK_IN} ביום שלפני ויציאה ב-${PREP_GUEST_END} ביום האירוע, עד ${MAX_ADULTS} אורחי לינה. ליל כלולות: הגעה לאחר האירוע בתיאום, יציאה ב-13:00, לזוג. יום התארגנות + ליל כלולות: הגעה ב-${PREP_START} ביום החתונה, התארגנות וחזרה ללינה אחרי האירוע, יציאה ב-13:00 למחרת החתונה (לילה אחד), עד ${MAX_ADULTS} אורחי לינה. המסלול המשולב: הגעה ב-${COMBINED_CHECK_IN} ביום שלפני החתונה, לינה, יום התארגנות ביום החתונה וחזרה ללינה אחרי האירוע, יציאה ב-${WEDDING_NIGHT_CHECK_OUT} למחרת החתונה (שני לילות), עד ${MAX_ADULTS} אורחי לינה. ביום שישי אפשר להתחיל את ההתארגנות גם ב-${PREP_FRIDAY_START}, בתיאום. במסלולים שאינם כוללים את הלילה שלפני, לפני יום התארגנות שמתחיל בבוקר הבית נשאר ריק מאורחים בלילה שלפני; הלילה הזה אינו חלק מהאירוח ואינו מחויב.`,
+              `במסלולי יום הכלה משתתפים עד ${MAX_DAY_PARTICIPANTS} אנשים, כולל הכלה, המלוות ואנשי המקצוע.`,
               'האירוח הוא ללא בעלי חיים.',
               'העישון מותר בחצר ובמרפסת הגג בלבד, ואסור בתוך החלל הסגור.',
               'צילומים מקצועיים בחללי המקום ובחצר מתקיימים במסגרת מסלולי הכלה ובתיאום מראש.',
@@ -136,7 +136,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
             'The price shown on the site is for the stay you chose, according to the dates and the number of guests. Bookings are subject to availability, and a booking is made only after the explicit confirmation described above.',
             'No deposit is needed; payment is made at the start of your stay. No deposit does not mean no cancellation fee.',
             'The site does not take payments and never asks for credit card details.',
-            'The bride packages (bride day, night before + bride day, wedding night, preparation day + wedding night) are priced separately, according to the hours and needs of the wedding day.',
+            'The bride packages (bride day, night before + bride day, wedding night, preparation day + wedding night, and the combined package: night before + preparation day + wedding night) are priced separately, according to the hours and needs of the wedding day.',
           ],
         },
         {
@@ -164,8 +164,8 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
               'Adults only.',
               'Up to three adults. The third guest sleeps on a sofa bed in the living room.',
               'Check-in from 15:00, check-out by 11:00. Other times can be arranged in advance.',
-              `Bride day: ${PREP_START}–15:30 on the day, no overnight stay. Night before + bride day: arrive ${NIGHT_BEFORE_CHECK_IN} the day before, leave 15:30 on the wedding day, up to 3 overnight guests. Wedding night: arrive after the event by arrangement, leave 13:00, for the couple. Preparation day + wedding night: arrive ${PREP_START} on the wedding day, get ready and come back for the night after the event, leave 13:00 the day after the wedding (one night), up to 3 overnight guests. On a Friday, preparation can also start at ${PREP_FRIDAY_START}, by arrangement. Before a preparation day that starts in the morning, the house stays empty of guests the night before; that night is not part of the stay and is not charged.`,
-              'Bride-day packages host up to 5 people during the day, including the bride, her companions and the professionals.',
+              `Bride day: ${PREP_START}–${PREP_GUEST_END} on the day, no overnight stay. Night before + bride day: arrive ${NIGHT_BEFORE_CHECK_IN} the day before, leave ${PREP_GUEST_END} on the wedding day, up to ${MAX_ADULTS} overnight guests. Wedding night: arrive after the event by arrangement, leave 13:00, for the couple. Preparation day + wedding night: arrive ${PREP_START} on the wedding day, get ready and come back for the night after the event, leave 13:00 the day after the wedding (one night), up to ${MAX_ADULTS} overnight guests. Combined package: arrive ${COMBINED_CHECK_IN} the day before the wedding, stay the night, get ready on the wedding day and come back for the night after the event, leave ${WEDDING_NIGHT_CHECK_OUT} the day after the wedding (two nights), up to ${MAX_ADULTS} overnight guests. On a Friday, preparation can also start at ${PREP_FRIDAY_START}, by arrangement. In packages that don't include the night before, the house stays empty of guests the night before a preparation day that starts in the morning; that night is not part of the stay and is not charged.`,
+              `Bride-day packages host up to ${MAX_DAY_PARTICIPANTS} people during the day, including the bride, her companions and the professionals.`,
               'No pets.',
               'Smoking is allowed only in the courtyard and on the roof terrace, never indoors.',
               'Professional photo shoots on the premises take place as part of the bride packages and by prior arrangement.',
