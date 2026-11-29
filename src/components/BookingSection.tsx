@@ -131,7 +131,7 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
                     {p.id === 'bride_day' && <span className="block text-sm mt-1">ללא לינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול, כולל הכלה, המלוות ואנשי המקצוע</span>}
                     {p.id === 'bride_night_day' && <span className="block text-sm mt-1">עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול ביום ההתארגנות, כולל הכלה, המלוות ואנשי המקצוע</span>}
                     {p.id === 'wedding_night' && <span className="block text-sm mt-1 leading-relaxed">הגעה אחרי האירוע בתיאום · יציאה ב־13:00 · שובר לארוחת בוקר זכרונית</span>}
-                    {p.id === 'bride_day_wedding_night' && <span className="block text-sm mt-1 leading-relaxed">הגעה ב־{PREP_START} ביום החתונה · עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול בהתארגנות, כולל הכלה, המלוות ואנשי המקצוע · חזרה ללינה אחרי החתונה ויציאה עד 13:00 למחרת</span>}
+                    {p.id === 'bride_day_wedding_night' && <span className="block text-sm mt-1 leading-relaxed">הגעה ב־{PREP_START} ביום החתונה · עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול בהתארגנות, כולל הכלה, המלוות ואנשי המקצוע · חזרה ללינה אחרי החתונה ויציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת</span>}
                     {p.id === 'bride_combined' && <span className="block text-sm mt-1 leading-relaxed">שני לילות: הגעה ב־{COMBINED_CHECK_IN} ביום שלפני החתונה, יום התארגנות עם ארוחת בוקר זכרונית, וליל כלולות · יציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה · עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול בהתארגנות</span>}
                   </span>
                 </button>
@@ -363,7 +363,7 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
             </dl>
             {form.stayType === 'bride_night_day' && form.checkIn && <p className="text-sm mt-3 text-[#665548]">לילה אחד ויום התארגנות. הגעה ב־{NIGHT_BEFORE_CHECK_IN} ביום שלפני החתונה ויציאה ב־{PREP_GUEST_END} ביום החתונה.</p>}
             {form.stayType === 'bride_combined' && form.checkIn && <p className="text-sm mt-3 text-[#665548]" data-testid="combined-note">תאריך החתונה: {formatHebrewDate(form.checkIn)}. שני לילות: הגעה ב־{formatHebrewDate(addDays(form.checkIn, -1))} ב־{COMBINED_CHECK_IN}, יום התארגנות ביום החתונה וחזרה ללינה אחרי החתונה. יציאה ב־{formatHebrewDate(addDays(form.checkIn, 1))} עד {WEDDING_NIGHT_CHECK_OUT}.</p>}
-            {form.stayType === 'bride_day_wedding_night' && form.checkIn && <p className="text-sm mt-3 text-[#665548]">תאריך החתונה: {formatHebrewDate(form.checkIn)}. לילה אחד: הגעה ב־{PREP_START} ביום החתונה להתארגנות{isFriday(form.checkIn) && ` (בשישי אפשר גם ב־${PREP_FRIDAY_START}, בתיאום)`}, וחזרה ללינה אחרי החתונה. יציאה עד 13:00 למחרת החתונה. הלילה שלפני נשמר ריק מאורחים כדי שהבית יהיה מוכן לבוקר, ואינו נספר כלילה.</p>}
+            {form.stayType === 'bride_day_wedding_night' && form.checkIn && <p className="text-sm mt-3 text-[#665548]">תאריך החתונה: {formatHebrewDate(form.checkIn)}. לילה אחד: הגעה ב־{PREP_START} ביום החתונה להתארגנות{isFriday(form.checkIn) && ` (בשישי אפשר גם ב־${PREP_FRIDAY_START}, בתיאום)`}, וחזרה ללינה אחרי החתונה. יציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה. הלילה שלפני נשמר ריק מאורחים כדי שהבית יהיה מוכן לבוקר, ואינו נספר כלילה.</p>}
             <p className="text-sm mt-3">{PRICE_NOTE}</p>
             <PriceStatus />
           </div>

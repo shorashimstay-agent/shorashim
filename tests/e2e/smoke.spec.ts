@@ -52,6 +52,9 @@ test('the published price list is public, and the production web app prices from
   if (!live.ok) throw new Error(`the published price list fails the checks: ${live.error}`);
   expect((await api.diag()).pricesVersion).toBe(live.list.version);
   expect(typeof live.list.base.bride_day_wedding_night, 'the prep day + wedding night price is missing').toBe('number');
+  // Entered before the merge (docs/private/bride-combined-package-plan.md). If the owner clears this
+  // optional price on purpose, the page says "מחיר בתיאום אישי" and this check is the prompt to confirm it.
+  expect(typeof live.list.base.bride_combined, 'the combined package price is missing').toBe('number');
 });
 
 test('the live availability check answers, and "להזמנה" without dates asks for them', async ({ page }) => {

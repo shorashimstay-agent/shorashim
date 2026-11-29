@@ -480,6 +480,12 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       await expect(button, 'one button for the combined package on the bride page, not two').toHaveCount(1);
       await button.click();
       await expect(button).toHaveAttribute('aria-pressed', 'true');
+      // The calendar marks the stay itself: arrival the day before the wedding, departure the day after.
+      const wedding = addDays(israelToday(), 45);
+      await pickDates(page, [wedding]);
+      const label = (d: string) => page.locator(`.shorashim-calendar [data-day="${d}"] button`).getAttribute('aria-label');
+      expect(await label(addDays(wedding, -1))).toContain('תאריך ההגעה שנבחר');
+      expect(await label(addDays(wedding, 1))).toContain('תאריך העזיבה שנבחר');
     });
 
     test('the combined package is booked by the wedding date over its two nights, at its own price', async ({ page }) => {

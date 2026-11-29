@@ -379,7 +379,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
       ref ? `שלום שורשים, שלחתי בקשת הזמנה באתר (מספר ${ref}):` : `שלום שורשים, אשמח לבדוק זמינות ולהזמין:`,
       `• סוג האירוח: ${stayTypeName}`,
       checkIn ? (wedding ? `• תאריך החתונה: ${formatHebrewDate(checkIn)}` : `• תאריך הגעה: ${formatHebrewDate(checkIn)}`) : '',
-      checkIn && stayType === 'bride_day_wedding_night' ? `• הגעה: ${formatHebrewDate(checkIn)} ב־${PREP_START} (יום החתונה) · יציאה: ${formatHebrewDate(addDays(checkIn, 1))} עד 13:00` : '',
+      checkIn && stayType === 'bride_day_wedding_night' ? `• הגעה: ${formatHebrewDate(checkIn)} ב־${PREP_START} (יום החתונה) · יציאה: ${formatHebrewDate(addDays(checkIn, 1))} עד ${WEDDING_NIGHT_CHECK_OUT}` : '',
       checkIn && stayType === 'bride_combined' ? `• הגעה: ${formatHebrewDate(addDays(checkIn, -1))} ב־${COMBINED_CHECK_IN} (יום לפני החתונה) · יציאה: ${formatHebrewDate(addDays(checkIn, 1))} עד ${WEDDING_NIGHT_CHECK_OUT}` : '',
       checkOut && !wedding ? `• תאריך עזיבה: ${formatHebrewDate(checkOut)} (${nights} לילות)` : '',
       `• מספר אורחים (מבוגרים): ${adultsCount}`,

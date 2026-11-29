@@ -1639,7 +1639,9 @@
     if (!d) { out.innerHTML = '<span class="hint">בחרו תאריך חתונה.</span>'; return; }
     var problem = weddingDateProblem(type, d, state.prices && state.prices.today);
     if (problem) {
-      out.innerHTML = '<span class="hint" id="pc-date-problem">' + (problem === 'past' ? (STAY_TYPES[type].wedding ? 'אפשר לבחור תאריך חתונה החל ממחר.' : 'התאריך שבחרתם כבר עבר.') : problem === 'too_far' ? 'אפשר להזמין עד שנה מראש.' : 'בחרו תאריך חתונה.') + '</span>';
+      var hint = problem === 'past' ? (STAY_TYPES[type].wedding ? 'אפשר לבחור תאריך חתונה החל ממחר.' : 'התאריך שבחרתם כבר עבר.') : problem === 'too_far' ? 'אפשר להזמין עד שנה מראש.' : 'בחרו תאריך חתונה.';
+      out.innerHTML = '<span class="hint" id="pc-date-problem">' + hint + '</span>';
+      if (speak) { clearTimeout(state.pquoteTimer); state.pquoteTimer = setTimeout(function () { announce(hint); }, 300); }
       return;
     }
     var list = candidateList(null);
@@ -1653,7 +1655,9 @@
     var priceText = price == null ? 'מחיר בתיאום אישי' : shekel(price);
     out.innerHTML = '<b>' + esc(priceText) + '</b> · ' + esc(label) + ' · ' + nightsText(nights) +
       '<br><span class="hint">' + esc(packageHours(type, d)) + '</span>' +
-      '<br><span class="hint">שמור ביומן: ' + heFull(span.start.slice(0, 10)) + ' ' + span.start.slice(11) + ' עד ' + heFull(span.end.slice(0, 10)) + ' ' + span.end.slice(11) + '</span>' +
+      '<br><span class="hint">שמור ביומן: ' + heFull(span.start.slice(0, 10)) + ' ' + span.start.slice(11) + ' עד ' + heFull(span.end.slice(0, 10)) + ' ' + span.end.slice(11) +
+      // As the owner's email says: a morning preparation keeps the night before free of guests.
+      (type === 'bride_day' || type === 'bride_day_wedding_night' ? ' · הלילה שלפני חסום ללינה (לא נספר כלילה)' : '') + '</span>' +
       '<br><span id="pc-avail" class="hint">בודקים זמינות…</span>';
     var spoken = '';
     if (speak) {

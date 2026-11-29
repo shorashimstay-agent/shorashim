@@ -88,10 +88,11 @@ export const webApp = (cfg: BackendConfig) => ({
     return call(cfg, { body: { action: 'testResetPrices', t, sig: sign(cfg, 'test:' + t) } }, (j) => 'ok' in j);
   },
   /** The signed operator action that writes price changes (Prices.js applyPriceChanges). */
-  applyPrices: (changes: unknown, requestId: string, dryRun = false) => {
+  applyPrices: (changes: unknown, requestId: string, dryRun = false, quotes?: { stayType: string; start: string; nights?: number; adults?: number }[]) => {
     const t = String(Date.now());
-    const sig = sign(cfg, `applyPrices:${t}:${requestId}:${dryRun ? 1 : 0}:${JSON.stringify(changes)}`);
-    return call(cfg, { body: { action: 'applyPriceChanges', changes, requestId, dryRun, t, sig } }, (j) => 'ok' in j);
+    // The quotes a dry run prices from the resulting list are signed too (Prices.js pricesSignedAction_).
+    const sig = sign(cfg, `applyPrices:${t}:${requestId}:${dryRun ? 1 : 0}:${JSON.stringify(changes)}${quotes ? ':' + JSON.stringify(quotes) : ''}`);
+    return call(cfg, { body: { action: 'applyPriceChanges', changes, requestId, dryRun, t, sig, ...(quotes ? { quotes } : {}) } }, (j) => 'ok' in j);
   },
   /** The signed operator action that rebuilds the prices tab's layout; dryRun only reports. */
   restorePrices: (dryRun: boolean) => {
