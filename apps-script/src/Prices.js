@@ -191,6 +191,7 @@ var PRICE_KEY_NAMES_HE = {
   perNight: 'מחיר בסיס א׳–ד׳', weekendPerNight: 'מחיר בסיס ה׳–ש׳', thirdGuestPercent: 'אורח שלישי (%)',
   thirdGuestPerNight: 'אורח שלישי (ישן, לא בשימוש)', bride_day: 'יום כלה', bride_night_day: 'לילה לפני + יום כלה',
   wedding_night: 'ליל כלולות', bride_day_wedding_night: 'יום התארגנות + ליל כלולות',
+  bride_combined: 'המסלול המשולב של שני לילות',
 };
 
 var PRICE_PROBLEMS_HE = {
@@ -782,6 +783,8 @@ function applyPlan_(rows, read, changes, today, minimumsEnabled, fixOnly) {
         return;
       }
       next[at][0] = key;
+      // A new row is labelled as the owner knows the price, in the same write (a system change).
+      if (!String(next[at][1] || '').trim()) next[at][1] = PRICE_KEY_NAMES_HE[key] || '';
     }
     var value = changes.base[key];
     if (value !== null && (typeof value !== 'number' || Math.floor(value) !== value)) {
@@ -1007,7 +1010,7 @@ function restorePlan_(sheet, rows, props) {
   baseKeys.forEach(function (key) {
     if (!(key in values)) return;
     var n = typeof values[key] === 'number' ? values[key] : parseSheetInt(values[key]);
-    out.push(pad([key, labels[key] || '', n === null || isNaN(n) ? text(values[key]) : n].concat(extras[key] || [])));
+    out.push(pad([key, labels[key] || PRICE_KEY_NAMES_HE[key] || '', n === null || isNaN(n) ? text(values[key]) : n].concat(extras[key] || [])));
     summary.keys++;
   });
   notes.forEach(function (note) {

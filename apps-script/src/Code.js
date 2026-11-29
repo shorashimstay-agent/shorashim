@@ -1985,6 +1985,10 @@ function stayLines_(req) {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
     lines.push('הגעה: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + ' (יום החתונה' + (fridayNote_(req.checkIn) ? '; ' + fridayNote_(req.checkIn) : '') + ')');
     lines.push('עזיבה: ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (למחרת החתונה, לילה אחד)');
+  } else if (req.stayType === 'bride_combined') {
+    lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
+    lines.push('הגעה: ' + heDate_(addDays(req.checkIn, -1)) + ' מ-' + COMBINED_CHECK_IN + ' (יום לפני החתונה)');
+    lines.push('עזיבה: ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (למחרת החתונה, שני לילות)');
   } else if (req.stayType === 'bride_night_day') {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
     lines.push('הגעה: ' + heDate_(addDays(req.checkIn, -1)) + ' מ-' + NIGHT_BEFORE_CHECK_IN + ' (יום לפני החתונה)');
@@ -2024,7 +2028,8 @@ function ownerLines_(req, campaign, priceNote) {
     var span = requestSpan(req);
     var held = 'שמור ביומן: ' + heDate_(span.start.slice(0, 10)) + ' ' + span.start.slice(11) + ' עד ' + heDate_(span.end.slice(0, 10)) + ' ' + span.end.slice(11);
     // A preparation from 08:00 keeps the night before free of guests; it is not one of the stay's nights.
-    if (req.stayType !== 'bride_night_day') held += ' · הלילה שלפני חסום ללינה (לא נספר כלילה)';
+    // The night before + prep day and the combined package sleep there that night.
+    if (req.stayType !== 'bride_night_day' && req.stayType !== 'bride_combined') held += ' · הלילה שלפני חסום ללינה (לא נספר כלילה)';
     lines.push(held);
   }
   lines.push('הערכת מחיר: ' + (req.estimate ? '₪' + Number(req.estimate).toLocaleString('en-US') : 'לא חושבה (אין מחירים זמינים) — לתמחר ידנית'));
@@ -2054,6 +2059,9 @@ function stayDatesShort_(req) {
     return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(req.checkIn) + ' ' + PREP_START + ' · יציאה ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT;
   }
   if (req.stayType === 'bride_night_day') return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(addDays(req.checkIn, -1)) + ' ' + NIGHT_BEFORE_CHECK_IN;
+  if (req.stayType === 'bride_combined') {
+    return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(addDays(req.checkIn, -1)) + ' ' + COMBINED_CHECK_IN + ' · יציאה ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT;
+  }
   if (STAY_TYPES[req.stayType].wedding) return 'חתונה ' + heDate_(req.checkIn);
   return heDate_(req.checkIn) + '–' + heDate_(req.checkOut);
 }

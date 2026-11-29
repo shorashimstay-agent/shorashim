@@ -299,6 +299,35 @@ test('the owner text gives the hours a bride package holds, and the night before
   assert.ok(bride.includes('הגעה: 2026-11-19 מ-17:30 (יום לפני החתונה)'));
 });
 
+test('messages for the combined package give the 15:30 arrival the day before and the 13:00 departure the day after', () => {
+  const ctx = load();
+  ctx.heDate_ = (d) => d;
+  const req = { stayType: 'bride_combined', checkIn: '2026-11-20', checkOut: '2026-11-21', start: '2026-11-19', end: '2026-11-21', adults: 3, participants: 6, estimate: 3800, name: 'דנה', phone: '0501234567', ref: 'SH-T3' };
+  assert.deepEqual([...ctx.stayLines_(req)], [
+    'סוג האירוח: לילה לפני + יום התארגנות + ליל כלולות',
+    'תאריך החתונה: 2026-11-20',
+    'הגעה: 2026-11-19 מ-15:30 (יום לפני החתונה)',
+    'עזיבה: 2026-11-21 עד 13:00 (למחרת החתונה, שני לילות)',
+    'מספר אורחים: 3',
+    'משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): 6',
+  ]);
+  const owner = [...ctx.ownerLines_(req)];
+  assert.ok(owner.includes('שמור ביומן: 2026-11-19 15:30 עד 2026-11-21 13:00'), owner.join('\n'));
+  assert.ok(!owner.some((l) => l.includes('לא נספר כלילה')), 'the guest sleeps the night before');
+  assert.equal(ctx.stayDatesShort_(req), 'חתונה 2026-11-20 · הגעה 2026-11-19 15:30 · יציאה 2026-11-21 עד 13:00');
+});
+
+test('every stay type has its own dates in the messages, none falls through to the couple text', () => {
+  const ctx = load();
+  ctx.heDate_ = (d) => d;
+  for (const type of Object.keys(ctx.STAY_TYPES)) {
+    if (type === 'couple') continue;
+    const lines = [...ctx.stayLines_({ stayType: type, checkIn: '2026-11-20', checkOut: '2026-11-21', start: '2026-11-19', end: '2026-11-21', adults: 2 })];
+    assert.ok(!lines.some((l) => l.includes('מ-15:00') && l.startsWith('הגעה')) || type === 'wedding_night', type + ': ' + lines.join(' | '));
+    assert.ok(!lines.some((l) => l.includes('עד 11:00')), type + ': ' + lines.join(' | '));
+  }
+});
+
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
 test('a standalone wedding night\'s messages say after the event and 13:00', () => {
