@@ -325,6 +325,12 @@ test('every stay type has its own dates in the messages, none falls through to t
     const lines = [...ctx.stayLines_({ stayType: type, checkIn: '2026-11-20', checkOut: '2026-11-21', start: '2026-11-19', end: '2026-11-21', adults: 2 })];
     assert.ok(!lines.some((l) => l.includes('מ-15:00') && l.startsWith('הגעה')) || type === 'wedding_night', type + ': ' + lines.join(' | '));
     assert.ok(!lines.some((l) => l.includes('עד 11:00')), type + ': ' + lines.join(' | '));
+    // A package with a night or an arrival time of its own says when the guest arrives (or prepares)
+    // and, when she sleeps there, when she leaves: never only the generic "wedding date" line.
+    assert.ok(lines.some((l) => /^(הגעה|התארגנות): /.test(l)), type + ': no arrival line: ' + lines.join(' | '));
+    if (ctx.stayNights(type, '2026-11-20', '2026-11-21') > 0 && type !== 'bride_night_day') {
+      assert.ok(lines.some((l) => l.startsWith('עזיבה: ')), type + ': no departure line: ' + lines.join(' | '));
+    }
   }
 });
 

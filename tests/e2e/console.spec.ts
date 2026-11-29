@@ -26,7 +26,8 @@ import { openBooking, recaptchaToken } from './lib/site';
 
 const api = webApp(cfg);
 
-// Scenario nights 150–240 days ahead, apart from booking.spec.ts's window (250–360).
+// Scenario nights 150–240 days ahead (O16's slot 10 up to about day 281), apart from booking.spec.ts's
+// window as far as the dates allow; the files run one after the other and each cleans up its own run.
 const base = addDays(israelToday(), 150 + Math.floor(Math.random() * 80));
 const slot = (i: number) => addDays(base, i * 5);
 // The closing scenarios (O10–O12) use the weeks just before, so they stay clear of booking.spec.ts too.
