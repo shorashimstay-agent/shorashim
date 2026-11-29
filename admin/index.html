@@ -345,7 +345,7 @@
 <script type="module">
   // Built by Vite (vite.config.ts), so the console prices with the same shared rules as the website
   // and the web app: one place for the price logic.
-  import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS } from '../shared/rules.js';
+  import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
   var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null };
   // The owner email's button opens /admin/?request=<event id>&ref=<reference>: that request is shown
@@ -358,7 +358,7 @@
   })();
   var DOW = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
   var MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
-  var WEDDING = { bride_day: true, bride_night_day: true, bride_day_wedding_night: true };
+  var WEDDING = { bride_day: true, bride_night_day: true, bride_day_wedding_night: true, bride_combined: true };
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -872,7 +872,7 @@
   // ---- Closing dates (backend: closeDates_ in apps-script/src/Code.js; rules: validateBlock)
 
   var KIND_TEXT = { block: ['סגירה', 'עד שאפתח'], phone: ['הזמנה טלפונית', 'אורח סגור'], hold: ['שמירה זמנית', 'נפתחת לבד'] };
-  var STAY_CHOICES = [['couple', 'חופשה זוגית'], ['wedding_night', 'ליל כלולות'], ['bride_night_day', 'לילה לפני + יום כלה'], ['bride_day', 'יום כלה'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות']];
+  var STAY_CHOICES = [['couple', 'חופשה זוגית'], ['wedding_night', 'ליל כלולות'], ['bride_night_day', 'לילה לפני + יום כלה'], ['bride_day', 'יום כלה'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות'], ['bride_combined', 'המסלול המשולב']];
 
   function newForm(kind, extra) {
     var f = { kind: kind, reason: (state.data.blockReasons || [])[0] || '', hours: 48, note: '', name: '', phone: '', email: '', stayType: 'couple', adults: 2, price: '', errors: {} };
@@ -984,7 +984,9 @@
       html += input('name', 'שם האורח', 'text', f.name, e.name, ' maxlength="80" autocomplete="off"') +
         input('phone', 'טלפון', 'tel', f.phone, e.phone, ' dir="ltr" autocomplete="off"') +
         '<span class="label" id="bf-stay-l">מסלול</span><div class="choices" role="group" aria-labelledby="bf-stay-l">' +
-        STAY_CHOICES.map(function (s) { return choice('stayType', s[0], f.stayType, s[1]); }).join('') + '</div>' +
+        // Over nights shown as held, the combined package never fits (it arrives at 15:30 and takes both
+        // nights; docs/private/bride-combined-package-plan.md), so that mode doesn't offer it.
+        STAY_CHOICES.filter(function (s) { return !(b.phoneOnly && s[0] === 'bride_combined'); }).map(function (s) { return choice('stayType', s[0], f.stayType, s[1]); }).join('') + '</div>' +
         (e.stayType ? '<p class="fielderr" id="bf-stay-err" role="alert">' + esc(e.stayType) + '</p>' : '') +
         '<span class="label" id="bf-adults-l">מבוגרים</span><div class="choices" role="group" aria-labelledby="bf-adults-l">' +
         [1, 2, 3].map(function (a) { return choice('adults', a, f.adults, String(a)); }).join('') + '</div>' +
@@ -1416,7 +1418,7 @@
 
   var BASE_FIELDS = [
     ['perNight', 'לילה א׳–ד׳ (₪)'], ['weekendPerNight', 'לילה ה׳–ש׳ (₪)'], ['thirdGuestPercent', 'אורח שלישי (% מהלינה)'],
-    ['bride_day', 'יום כלה (₪)'], ['bride_night_day', 'לילה לפני + יום כלה (₪)'], ['wedding_night', 'ליל כלולות (₪)'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות (₪)'],
+    ['bride_day', 'יום כלה (₪)'], ['bride_night_day', 'לילה לפני + יום כלה (₪)'], ['wedding_night', 'ליל כלולות (₪)'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות (₪)'], ['bride_combined', 'המסלול המשולב (₪)'],
   ];
   var HE_DAY = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
   var UPDATE_ERRORS = {
@@ -1568,16 +1570,40 @@
     };
   }
 
+  // The packages the price check offers (task z8r3fe82eu): the couple stay, then every bride package,
+  // priced by the wedding date at its flat price and checked by its span, as the booking form does.
+  var PC_TYPES = [['couple', 'חופשה זוגית'], ['bride_day', 'יום כלה'], ['bride_night_day', 'לילה לפני + יום כלה'], ['wedding_night', 'ליל כלולות'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות'], ['bride_combined', 'המסלול המשולב']];
+
   function renderPriceCheck() {
-    var c = state.pcheck || (state.pcheck = { from: '', to: '', adults: 2 });
-    var html = '<div class="pgrid"><div><label for="pc-from">הגעה</label><input id="pc-from" type="date" value="' + esc(c.from) + '"></div>' +
-      '<div><label for="pc-to">עזיבה</label><input id="pc-to" type="date" value="' + esc(c.to) + '"></div></div>' +
-      '<p class="label" style="font-size:11px;letter-spacing:.16em;color:var(--accent);margin:14px 0 6px">אורחים</p><div class="choices" role="group" aria-label="אורחים"><button type="button" data-adults="2" aria-pressed="' + (c.adults === 2) + '">זוג</button><button type="button" data-adults="3" aria-pressed="' + (c.adults === 3) + '">3 אורחים</button></div>' +
+    var c = state.pcheck || (state.pcheck = { from: '', to: '', adults: 2, type: 'couple', wedding: '' });
+    var couple = c.type === 'couple';
+    var dates = couple
+      ? '<div class="pgrid"><div><label for="pc-from">הגעה</label><input id="pc-from" type="date" value="' + esc(c.from) + '"></div>' +
+        '<div><label for="pc-to">עזיבה</label><input id="pc-to" type="date" value="' + esc(c.to) + '"></div></div>'
+      : '<div class="pgrid"><div><label for="pc-wedding">תאריך החתונה</label><input id="pc-wedding" type="date" value="' + esc(c.wedding) + '"></div></div>';
+    var html = dates +
+      '<p class="label" style="font-size:11px;letter-spacing:.16em;color:var(--accent);margin:14px 0 6px">מסלול</p><div class="choices" role="group" aria-label="מסלול">' +
+      PC_TYPES.map(function (t) { return '<button type="button" data-pc-type="' + t[0] + '" aria-pressed="' + (c.type === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+      (couple ? '<p class="label" style="font-size:11px;letter-spacing:.16em;color:var(--accent);margin:14px 0 6px">אורחים</p><div class="choices" role="group" aria-label="אורחים"><button type="button" data-adults="2" aria-pressed="' + (c.adults === 2) + '">זוג</button><button type="button" data-adults="3" aria-pressed="' + (c.adults === 3) + '">3 אורחים</button></div>' : '') +
       '<div id="pc-out" class="pquote"></div>';
     $('prices-check').innerHTML = html;
     $('prices-check').onsubmit = function (e) { e.preventDefault(); };
-    $('pc-from').onchange = function () { c.from = this.value; if (c.from && (!c.to || c.to <= c.from)) { c.to = addDays(c.from, 1); $('pc-to').value = c.to; } quoteCheck(true); };
-    $('pc-to').onchange = function () { c.to = this.value; quoteCheck(true); };
+    if (couple) {
+      $('pc-from').onchange = function () { c.from = this.value; if (c.from && (!c.to || c.to <= c.from)) { c.to = addDays(c.from, 1); $('pc-to').value = c.to; } quoteCheck(true); };
+      $('pc-to').onchange = function () { c.to = this.value; quoteCheck(true); };
+    } else {
+      $('pc-wedding').onchange = function () { c.wedding = this.value; quoteCheck(true); };
+    }
+    $('prices-check').querySelectorAll('[data-pc-type]').forEach(function (b) {
+      b.onclick = function () {
+        // The couple dates and the wedding date are kept apart, so switching back restores them.
+        c.type = b.getAttribute('data-pc-type');
+        renderPriceCheck();
+        var again = $('prices-check').querySelector('[data-pc-type="' + c.type + '"]');
+        if (again) again.focus();
+        quoteCheck(true);
+      };
+    });
     $('prices-check').querySelectorAll('[data-adults]').forEach(function (b) {
       b.onclick = function () {
         c.adults = Number(b.getAttribute('data-adults'));
@@ -1588,10 +1614,77 @@
     quoteCheck();
   }
 
-  /** The price check: price and minimum from the published list (with the open form's change), and availability. */
+  /** The price check: the couple check, or a bride package by its wedding date. */
   function quoteCheck(speak) {
     var c = state.pcheck, out = $('pc-out');
     if (!out) return;
+    if (!c.type || c.type === 'couple') return quoteCouple(speak, out);
+    quotePackage(speak, out);
+  }
+
+  /** The package's hours as the guest is told them, from the shared constants (never from src/). */
+  function packageHours(type, d) {
+    if (type === 'bride_day') return 'התארגנות ' + heFull(d) + ' ' + PREP_START + '–' + PREP_GUEST_END;
+    if (type === 'bride_night_day') return 'הגעה ' + heFull(addDays(d, -1)) + ' ' + NIGHT_BEFORE_CHECK_IN + ' · יציאה ' + heFull(d) + ' ' + PREP_GUEST_END;
+    if (type === 'wedding_night') return 'הגעה ' + heFull(d) + ' אחרי האירוע, בתיאום · יציאה ' + heFull(addDays(d, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT;
+    if (type === 'bride_day_wedding_night') return 'הגעה ' + heFull(d) + ' ' + PREP_START + ' · יציאה ' + heFull(addDays(d, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT;
+    if (type === 'bride_combined') return 'הגעה ' + heFull(addDays(d, -1)) + ' ' + COMBINED_CHECK_IN + ' · יציאה ' + heFull(addDays(d, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT;
+    return '';
+  }
+
+  /** A bride package on a wedding date: its flat price (or "by arrangement"), its hours, and availability by its span. */
+  function quotePackage(speak, out) {
+    var c = state.pcheck, type = c.type, d = c.wedding;
+    var label = PC_TYPES.filter(function (t) { return t[0] === type; })[0][1];
+    if (!d) { out.innerHTML = '<span class="hint">בחרו תאריך חתונה.</span>'; return; }
+    var problem = weddingDateProblem(type, d, state.prices && state.prices.today);
+    if (problem) {
+      out.innerHTML = '<span class="hint" id="pc-date-problem">' + (problem === 'past' ? (STAY_TYPES[type].wedding ? 'אפשר לבחור תאריך חתונה החל ממחר.' : 'התאריך שבחרתם כבר עבר.') : problem === 'too_far' ? 'אפשר להזמין עד שנה מראש.' : 'בחרו תאריך חתונה.') + '</span>';
+      return;
+    }
+    var list = candidateList(null);
+    if (!list) { out.innerHTML = '<span class="hint">אין מחירון פורסם.</span>'; return; }
+    // A wedding night is checked as one night from the wedding date, as the form books it by default.
+    var checkOut = type === 'wedding_night' ? addDays(d, 1) : '';
+    var nights = type === 'wedding_night' ? 1 : stayNights(type, d, addDays(d, 1));
+    var price = quoteStay(list, type, d, nights, 2).price;
+    var range = type === 'wedding_night' ? { start: d, end: checkOut } : stayRange(type, d, '');
+    var span = staySpan(type, d, checkOut);
+    var priceText = price == null ? 'מחיר בתיאום אישי' : shekel(price);
+    out.innerHTML = '<b>' + esc(priceText) + '</b> · ' + esc(label) + ' · ' + nightsText(nights) +
+      '<br><span class="hint">' + esc(packageHours(type, d)) + '</span>' +
+      '<br><span class="hint">שמור ביומן: ' + heFull(span.start.slice(0, 10)) + ' ' + span.start.slice(11) + ' עד ' + heFull(span.end.slice(0, 10)) + ' ' + span.end.slice(11) + '</span>' +
+      '<br><span id="pc-avail" class="hint">בודקים זמינות…</span>';
+    var spoken = '';
+    if (speak) {
+      clearTimeout(state.pquoteTimer);
+      spoken = label + ': ' + priceText;
+      state.pquoteTimer = setTimeout(function () { announce(spoken); }, 900);
+    }
+    var key = type + '|' + d;
+    if (state.pavail && state.pavail.key === key) {
+      if (state.pavail.text) {
+        $('pc-avail').textContent = state.pavail.text;
+        if (speak) { clearTimeout(state.pquoteTimer); state.pquoteTimer = setTimeout(function () { announce(spoken + '. ' + state.pavail.text); }, 900); }
+      }
+      return;
+    }
+    state.pavail = { key: key, text: '' };
+    fetch(API + '?action=check&start=' + range.start + '&end=' + range.end + '&stayType=' + encodeURIComponent(type) + '&checkIn=' + d + '&checkOut=' + checkOut).then(function (r) { return r.json(); }).then(function (j) {
+      var text = j && j.free === true ? 'התאריך פנוי' : j && j.free === false ? 'התאריך תפוס' : 'לא ניתן לבדוק זמינות כרגע';
+      if (!state.pavail || state.pavail.key !== key) return;
+      state.pavail.text = text;
+      if ($('pc-avail')) $('pc-avail').textContent = text;
+      if (speak) { clearTimeout(state.pquoteTimer); state.pquoteTimer = setTimeout(function () { announce(spoken + '. ' + text); }, 300); }
+    }, function () {
+      if (state.pavail && state.pavail.key === key) state.pavail = null;
+      if ($('pc-avail')) $('pc-avail').textContent = 'לא ניתן לבדוק זמינות כרגע';
+    });
+  }
+
+  /** The couple check: price and minimum from the published list (with the open form's change), and availability. */
+  function quoteCouple(speak, out) {
+    var c = state.pcheck;
     if (!c.from || !c.to || c.to <= c.from) { out.innerHTML = '<span class="hint">בחרו תאריכי הגעה ועזיבה.</span>'; return; }
     var nights = daysBetweenDates(c.from, c.to);
     if (nights > MAX_NIGHTS) { out.innerHTML = '<span class="hint">עד ' + MAX_NIGHTS + ' לילות.</span>'; return; }
