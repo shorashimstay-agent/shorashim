@@ -301,6 +301,23 @@ test('applyPriceChanges: a dry run writes nothing; the real one writes only its 
   assert.equal(e.source.cells.filter((r) => r[0] === 'udec2026').length, 1);
 });
 
+test('a new base row (the combined package) is placed with its label; an existing label is never overwritten', () => {
+  const e = env({ cells: sourceCells([]) });
+  e.ctx.priceRun_('setup', { sanctioned: true });
+  assert.equal(e.published().base.bride_combined, undefined, 'no row yet: no price');
+  const dry = e.ctx.priceRun_('apply', { changes: { base: { bride_combined: 3800 } }, dryRun: true, sanctioned: true, quotes: [{ stayType: 'bride_combined', start: '2026-12-10' }] });
+  assert.equal(dry.list.base.bride_combined, 3800);
+  const res = e.ctx.priceRun_('apply', { changes: { base: { bride_combined: 3800 } }, sanctioned: true });
+  assert.equal(res.valid, true, JSON.stringify(res));
+  const row = e.source.cells.find((r) => r && r[0] === 'bride_combined');
+  assert.deepEqual([row[0], row[1], row[2]], ['bride_combined', 'המסלול המשולב של שני לילות', 3800]);
+  assert.equal(e.published().base.bride_combined, 3800);
+  assert.equal(e.store.has('prices:pending'), false, 'placing the row is not a hand edit');
+  row[1] = 'שם שבעלת האתר נתנה';
+  e.ctx.priceRun_('apply', { changes: { base: { bride_combined: 3900 } }, sanctioned: true });
+  assert.deepEqual([row[1], row[2]], ['שם שבעלת האתר נתנה', 3900]);
+});
+
 test('applyPriceChanges refuses an invalid result without writing', () => {
   const e = env({ cells: sourceCells([]) });
   e.ctx.priceRun_('setup', { sanctioned: true });

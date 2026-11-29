@@ -75,6 +75,15 @@ test('packages keep their flat price; a missing package has none', () => {
   assert.equal(quoteStay(list([], rest), 'bride_day_wedding_night', '2026-12-31', 1, 2).price, null);
 });
 
+test('the combined package is its own flat price: no dated updates, no third guest, no minimum', () => {
+  const withRow = (updates) => list(updates, { ...BASE, bride_combined: 3800 });
+  const minimum = { id: 'umin2026', name: 'מינימום', from: '2026-12-01', to: '2026-12-31', minimum: 3 };
+  for (const l of [withRow([]), withRow([DECEMBER, NYE]), buildPriceList({ ...BASE, bride_combined: 3800 }, [minimum], '2026-11-17', true)]) {
+    assert.deepEqual(quoteStay(l, 'bride_combined', '2026-12-30', 2, 3), { price: 3800, minimum: 1 });
+  }
+  assert.equal(quoteStay(owner, 'bride_combined', '2026-12-30', 2, 2).price, null, 'no row: no price, never two couple nights');
+});
+
 test('minimums: the stay must reach the highest minimum of any night, off unless enabled', () => {
   const hol = { id: 'uholy001', name: 'חג', from: '2027-04-21', to: '2027-04-22', minimum: 3 };
   const on = buildPriceList(BASE, [hol], '2026-11-17', true);

@@ -38,7 +38,13 @@ import {
   workingDaysBetween,
   validateBlock,
   validateRequest,
+  weddingDateProblem,
   whatsappNumber,
+  COMBINED_CHECK_IN,
+  MAX_DAY_PARTICIPANTS,
+  DAY_PARTICIPANT_TYPES,
+  OPTIONAL_PRICE_KEYS,
+  STAY_TYPES,
 } from './rules.js';
 
 // Test prices only; the site's prices are in the owner's prices sheet.
@@ -130,7 +136,7 @@ test('the prices spreadsheet rows become a checked prices file', () => {
     ['', '', ''],
   ];
   const res = pricesFromRows(rows);
-  assert.deepEqual(res, { ok: true, version: 'sheet-850-1050-150-1850-2650-1150-2750', prices: PRICES });
+  assert.deepEqual(res, { ok: true, version: 'sheet-850-1050-150-1850-2650-1150-2750-', prices: PRICES });
   assert.equal(pricesFromRows(rows.slice().reverse()).version, res.version, 'row order does not matter');
   assert.equal(pricesFromRows(rows.map((r) => (r[0] === 'bride_day' ? [r[0], r[1], ''] : r))).ok, false, 'an empty price is refused');
   assert.equal(pricesFromRows(rows.map((r) => (r[0] === 'bride_day' ? [r[0], r[1], 18.5] : r))).ok, false, 'not whole shekels');
@@ -142,12 +148,12 @@ test('the prices spreadsheet rows become a checked prices file', () => {
   assert.equal(older.ok, true, 'a missing optional row is not a broken sheet');
   assert.equal(older.prices.bride_day_wedding_night, undefined);
   assert.equal(older.prices.bride_day, 1850);
-  assert.equal(older.version, 'sheet-850-1050-150-1850-2650-1150-');
+  assert.equal(older.version, 'sheet-850-1050-150-1850-2650-1150--');
   assert.equal(estimatePrice('bride_day_wedding_night', 2, 2, older.prices), null);
   assert.equal(pricesFromRows(rows.map((r) => (r[0] === 'bride_day_wedding_night' ? [r[0], r[1], 5] : r))).ok, false, 'an optional row that is there must still be a valid price');
   assert.equal(pricesVersionOf(PRICES), res.version);
   assert.ok(checkPrices({ version: res.version, prices: PRICES }).ok, 'the version passes the version check');
-  assert.equal(PRICE_KEYS.length, Object.keys(PRICES).length);
+  assert.equal(PRICE_KEYS.length, Object.keys(PRICES).length + 1, 'every key but the optional bride_combined, which these rows lack');
 });
 
 test('checkPrices refuses anything but whole shekels in range, with a version', () => {
@@ -263,6 +269,100 @@ test('the bride packages fit together and clash by the owner\'s rules, in both b
   }
 });
 
+// The combined package (ClickUp z8r3fe82ff, 29.11.2026): 15:30 the day before the wedding to 13:00
+// the day after, two nights. Arriving before a preparation day's 16:00 end, it can't follow one.
+test('the combined package fits and clashes by the owner\'s rules, in both booking orders', () => {
+  const D = '2026-11-18';
+  const stay = (type, checkIn, checkOut = '') => ({ type, span: staySpan(type, checkIn, checkOut) });
+  const closed = (start, end) => ({ type: 'closed', span: nightsSpan(start, end) });
+  const fits = (a, b) => !spanConflicts([spanEvent(a.span)], b.span).length && !spanConflicts([spanEvent(b.span)], a.span).length;
+  const c = stay('bride_combined', D);
+  assert.deepEqual(c.span, { start: '2026-11-17T15:30', end: '2026-11-19T13:00' });
+  const pairs = [
+    [stay('couple', addDays(D, -3), addDays(D, -1)), true, 'a couple leaving the day before at 11:00'],
+    [stay('couple', addDays(D, -1), D), false, 'the night before is its own'],
+    [stay('couple', D, addDays(D, 1)), false, 'so is the wedding night'],
+    [stay('wedding_night', addDays(D, -1), D), false],
+    [stay('wedding_night', D, addDays(D, 1)), false],
+    [stay('couple', addDays(D, 1), addDays(D, 3)), true, 'a couple from the day after, at 15:00'],
+    [stay('wedding_night', addDays(D, 1), addDays(D, 2)), true],
+    [stay('wedding_night', addDays(D, -2), addDays(D, -1)), true, 'a wedding night leaving the day before at 13:00'],
+    [stay('bride_day', addDays(D, -1)), false, 'a prep day the day before holds the house until 16:00'],
+    [stay('bride_day', addDays(D, -2)), true],
+    [stay('bride_day', D), false],
+    [stay('bride_day', addDays(D, 1)), false, 'no other bride the morning after the wedding night'],
+    [stay('bride_day', addDays(D, 2)), true],
+    [stay('bride_night_day', addDays(D, -1)), false, 'it ends at 16:00 on the day before'],
+    [stay('bride_night_day', addDays(D, -2)), true],
+    [stay('bride_night_day', D), false],
+    [stay('bride_night_day', addDays(D, 1)), false],
+    [stay('bride_night_day', addDays(D, 2)), true, 'arriving at 17:30 the day after'],
+    [stay('bride_day_wedding_night', addDays(D, -2)), true, 'it leaves the day before at 13:00'],
+    [stay('bride_day_wedding_night', addDays(D, -1)), false],
+    [stay('bride_day_wedding_night', D), false],
+    [stay('bride_day_wedding_night', addDays(D, 1)), false],
+    [stay('bride_day_wedding_night', addDays(D, 2)), true],
+    [stay('bride_combined', addDays(D, -2)), true, 'one leaves at 13:00, the next arrives at 15:30'],
+    [stay('bride_combined', addDays(D, -1)), false],
+    [stay('bride_combined', D), false],
+    [stay('bride_combined', addDays(D, 1)), false],
+    [stay('bride_combined', addDays(D, 2)), true],
+    [closed(addDays(D, -1), D), false],
+    [closed(D, addDays(D, 1)), false],
+    [closed(addDays(D, -2), addDays(D, -1)), true],
+    [closed(addDays(D, 1), addDays(D, 2)), true],
+  ];
+  for (const [b, expected, why] of pairs) {
+    assert.equal(fits(c, b), expected, `combined ${D} with ${b.type} ${b.span.start}: ${why || ''}`);
+  }
+  // The nights the live page (and channel feeds) see as taken: the night before and the wedding night.
+  assert.deepEqual(blockedNights([spanEvent(c.span)], '2026-11-10', '2026-11-30'), ['2026-11-17', '2026-11-18']);
+});
+
+test('the combined package is two nights, booked by the wedding date, at its flat price', () => {
+  const prices = { ...PRICES, bride_combined: 3800 };
+  const res = validateRequest({ ...valid, stayType: 'bride_combined', checkIn: '2026-10-10', checkOut: '', adults: 3, participants: 6 }, '2026-09-15', prices);
+  assert.equal(res.ok, true);
+  assert.deepEqual([res.value.start, res.value.end, res.value.checkOut, res.value.nights], ['2026-10-09', '2026-10-11', '2026-10-11', 2]);
+  assert.equal(res.value.estimate, 3800, 'the package row, not two couple nights');
+  assert.equal(res.value.participants, 6);
+  assert.equal(validateRequest({ ...valid, stayType: 'bride_combined', checkIn: '2026-10-10', checkOut: '' }, '2026-09-15', PRICES).value.estimate, null, 'no row: no estimate');
+  assert.equal(estimatePrice('bride_combined', 2, 3, { ...prices, thirdGuestPercent: 35 }), 3800, 'no third-guest charge');
+  assert.equal(validateRequest({ ...valid, stayType: 'bride_combined', checkIn: '2026-10-10', adults: 4 }, '2026-09-15').errors.adults, 'invalid');
+  assert.equal(validateRequest({ ...valid, stayType: 'bride_combined', checkIn: '2026-09-15' }, '2026-09-15').errors.checkIn, 'past');
+  assert.deepEqual(stayRange('bride_combined', '2026-10-10', ''), { start: '2026-10-09', end: '2026-10-11' });
+  assert.deepEqual(requestSpan(res.value), { start: '2026-10-09T' + COMBINED_CHECK_IN, end: '2026-10-11T13:00' });
+  assert.equal(stayStartsAt('bride_combined', res.value.start), '2026-10-09T15:30');
+  assert.equal(stayNights('bride_combined', '', ''), 2, 'two nights whatever the dates');
+  assert.equal(stayNights('bride_combined', '2026-10-10', '2026-10-11'), 2);
+  assert.ok(OPTIONAL_PRICE_KEYS.includes('bride_combined') && PRICE_KEYS.includes('bride_combined'));
+  assert.equal(STAY_TYPES.bride_combined.wedding, true);
+  // A phone booking from the console is entered over its two nights.
+  const phone = { kind: 'phone', name: 'דנה', phone: '0501234567', adults: 2, stayType: 'bride_combined' };
+  assert.equal(validateBlock({ ...phone, start: '2026-11-20', end: '2026-11-22' }, '2026-09-15').ok, true);
+  assert.equal(validateBlock({ ...phone, start: '2026-11-21', end: '2026-11-22' }, '2026-09-15').errors.end, 'wedding_range');
+});
+
+test('a stored combined package follows its event when the owner changes it in Google Calendar', () => {
+  const req = { stayType: 'bride_combined', checkIn: '2026-11-20' };
+  assert.deepEqual(storedSpan(req, '2026-11-19', '2026-11-21'), { start: '2026-11-19T15:30', end: '2026-11-21T13:00' });
+  assert.deepEqual(storedSpan(req, '2026-11-21', '2026-11-23'), { start: '2026-11-21T15:30', end: '2026-11-23T13:00' }, 'moved two days on');
+  assert.deepEqual(storedSpan(req, '2026-11-18', '2026-11-21'), { start: '2026-11-18T15:00', end: '2026-11-21T13:00' }, 'stretched: every night, and its hours');
+  assert.deepEqual(storedSpan(req, '2026-11-19', '2026-11-20'), { start: '2026-11-19T15:30', end: '2026-11-20T16:00' }, 'only the night before left: arrival to the prep day\'s end');
+  assert.deepEqual(storedSpan(req, '2026-11-20', '2026-11-21'), { start: '2026-11-20T08:00', end: '2026-11-21T13:00' }, 'only the wedding night left: the prep day + wedding night');
+  assert.deepEqual(storedSpan(req, '2026-11-22', '2026-11-23'), { start: '2026-11-22T15:00', end: '2026-11-23T11:00' }, 'another night: that night');
+});
+
+test('a wedding date is tomorrow at the earliest; other stays may start today', () => {
+  assert.equal(weddingDateProblem('bride_combined', '2026-09-15', '2026-09-15'), 'past');
+  assert.equal(weddingDateProblem('bride_combined', '2026-09-16', '2026-09-15'), '');
+  assert.equal(weddingDateProblem('bride_day', '2027-09-15', '2026-09-15'), '');
+  assert.equal(weddingDateProblem('bride_day', '2027-09-16', '2026-09-15'), 'too_far');
+  assert.equal(weddingDateProblem('wedding_night', '2026-09-15', '2026-09-15'), '');
+  assert.equal(weddingDateProblem('wedding_night', '2026-09-14', '2026-09-15'), 'past');
+  assert.equal(weddingDateProblem('couple', 'nope', '2026-09-15'), 'invalid');
+});
+
 test('a prep day + wedding night keeps the night before from couple stays, without counting it', () => {
   const span = staySpan('bride_day_wedding_night', '2026-11-18', '');
   // The nights a couple cannot take: the night before (its morning) and the wedding night.
@@ -360,13 +460,17 @@ test('alternatives keep the number of nights, closest first, inside the covered 
   assert.deepEqual(findAlternatives(busyOf(blocked), 'nope', 2, '2026-11-01', '2026-12-01', '2026-11-01'), []);
 });
 
-test('bride-day packages carry an optional count of day participants, 1 to 5', () => {
+test('bride-day packages carry an optional count of day participants, 1 to 6', () => {
   const bride = { ...valid, stayType: 'bride_day', checkIn: '2026-10-10', checkOut: '' };
+  assert.equal(MAX_DAY_PARTICIPANTS, 6, 'up to 6 including the bride (29.11.2026)');
+  assert.deepEqual(DAY_PARTICIPANT_TYPES, ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined']);
   assert.equal(validateRequest({ ...bride, participants: 4 }, '2026-09-15').value.participants, 4);
-  assert.equal(validateRequest({ ...bride, stayType: 'bride_night_day', participants: 5 }, '2026-09-15').value.participants, 5);
+  for (const type of DAY_PARTICIPANT_TYPES) {
+    assert.equal(validateRequest({ ...bride, stayType: type, participants: 6 }, '2026-09-15').value.participants, 6, type);
+  }
   // Requests from before the field existed carry none.
   assert.equal(validateRequest(bride, '2026-09-15').value.participants, 0);
-  for (const bad of [0, 6, 2.5, 'x']) {
+  for (const bad of [0, 7, 2.5, 'x']) {
     assert.equal(validateRequest({ ...bride, participants: bad }, '2026-09-15').errors.participants, 'invalid', String(bad));
   }
   // Other stays ignore it.

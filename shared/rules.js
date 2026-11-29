@@ -8,7 +8,7 @@
  * `export ` keyword on upload and every declaration below becomes a global there — which is why
  * they are `var` and plain function declarations rather than `const` and arrow functions.
  *
- * @typedef {'couple' | 'wedding_night' | 'bride_day' | 'bride_night_day' | 'bride_day_wedding_night'} StayType
+ * @typedef {'couple' | 'wedding_night' | 'bride_day' | 'bride_night_day' | 'bride_day_wedding_night' | 'bride_combined'} StayType
  * @typedef {{ allDay: boolean, start: string, end: string }} CalendarEvent
  * @typedef {{ id: string, name: string, from: string, to: string, weekday?: number, weekend?: number, minimum?: number, twoNight?: number }} PriceUpdate
  * @typedef {{ version: string, base: Record<string, number>, updates: PriceUpdate[] }} PriceList
@@ -22,8 +22,9 @@ export var HOLD_HOURS = 24;
 export var MAX_ADULTS = 3;
 // Bride-day packages: people present during the day, including the bride, her companions and the
 // professionals. Optional on the server (requests from before it existed carry none).
-export var MAX_DAY_PARTICIPANTS = 5;
-export var DAY_PARTICIPANT_TYPES = ['bride_day', 'bride_night_day', 'bride_day_wedding_night'];
+// Up to 6 including the bride (the owner's decision of 29.11.2026, ClickUp z8r3fe82ff).
+export var MAX_DAY_PARTICIPANTS = 6;
+export var DAY_PARTICIPANT_TYPES = ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined'];
 export var NOTES_MAX = 450;
 
 // Wedding-type stays are keyed by the wedding date. What each one occupies, and so what it clashes
@@ -34,6 +35,7 @@ export var STAY_TYPES = {
   bride_day: { label: 'יום כלה (התארגנות ביום החתונה)', wedding: true },
   bride_night_day: { label: 'לילה לפני + יום כלה', wedding: true },
   bride_day_wedding_night: { label: 'יום התארגנות + ליל כלולות', wedding: true },
+  bride_combined: { label: 'לילה לפני + יום התארגנות + ליל כלולות', wedding: true },
 };
 export var WEDDING_NIGHT_CHECK_OUT = '13:00';
 // The bride packages' hours, as the owner set them on 18.10.2026 (ClickUp z8r3fdvdp6):
@@ -45,20 +47,28 @@ export var WEDDING_NIGHT_CHECK_OUT = '13:00';
 export var PREP_START = '08:00';
 export var PREP_FRIDAY_START = '06:00';
 export var PREP_END = '16:00';
+// The time guests are told to leave a preparation day (the owner's decision of 19.10.2026); the
+// calendar still holds the house until PREP_END.
+export var PREP_GUEST_END = '15:30';
 export var NIGHT_BEFORE_CHECK_IN = '17:30';
+// The combined package (the night before, the preparation day and the wedding night; ClickUp
+// z8r3fe82ff, 29.11.2026) checks in at COMBINED_CHECK_IN the day before the wedding and leaves at
+// WEDDING_NIGHT_CHECK_OUT the day after. Arriving before PREP_END, it can't follow another bride's
+// preparation day on the day before: only the NIGHT_BEFORE_CHECK_IN arrival can.
+export var COMBINED_CHECK_IN = '15:30';
 
 // Prices are not in the code. They live in the owner's prices spreadsheet (one row per key, see
 // pricesFromRows), which the site reads as a public CSV and the web app reads directly, so a price
 // change needs no build and no deploy. Without prices there is no estimate (null): the page and the
 // request say the price will be set personally.
-export var PRICE_KEYS = ['perNight', 'weekendPerNight', 'thirdGuestPerNight', 'bride_day', 'bride_night_day', 'wedding_night', 'bride_day_wedding_night'];
+export var PRICE_KEYS = ['perNight', 'weekendPerNight', 'thirdGuestPerNight', 'bride_day', 'bride_night_day', 'wedding_night', 'bride_day_wedding_night', 'bride_combined'];
 // Prices that may be missing (files from before they existed), and the price they fall back to.
 export var PRICE_DEFAULTS = { weekendPerNight: 'perNight' };
 // Prices that may be missing with no fallback: the package they price then has no estimate, and
 // every other price still holds. A new package's row can reach the sheet after the code does.
 // thirdGuestPerNight is no longer used (the third guest is a percentage since 17.11.2026); its row
 // stays in the sheet only for older readers of A1:C20 and is cleared in step 4 of the plan.
-export var OPTIONAL_PRICE_KEYS = ['bride_day_wedding_night', 'thirdGuestPerNight'];
+export var OPTIONAL_PRICE_KEYS = ['bride_day_wedding_night', 'thirdGuestPerNight', 'bride_combined'];
 export var PRICE_MIN = 100;
 export var PRICE_MAX = 20000;
 
@@ -586,7 +596,10 @@ export function stayRange(stayType, checkIn, checkOut) {
 // - a night before + preparation package (17:30 the day before to 16:00) fits right after another
 //   bride's preparation day, which ends at 16:00, and a preparation day fits the morning after one;
 // - a prep day + wedding night (08:00 to 13:00 the next day) keeps the night before free of guests
-//   without counting it as a night, and no other bride can prepare the morning after.
+//   without counting it as a night, and no other bride can prepare the morning after;
+// - the combined package (15:30 the day before to 13:00 the day after the wedding) arrives before a
+//   preparation day on the day before has ended (16:00), so it can't follow one; stays leaving that
+//   morning (11:00 or 13:00) fit.
 // Owner closings, holds, channel events and anything else without a stay type occupy their nights
 // as a couple stay would (15:00 on the first to 11:00 after the last), as before.
 
@@ -599,6 +612,7 @@ export function staySpan(stayType, checkIn, checkOut) {
   if (stayType === 'bride_day') return { start: checkIn + 'T' + PREP_START, end: checkIn + 'T' + PREP_END };
   if (stayType === 'bride_night_day') return { start: addDays(checkIn, -1) + 'T' + NIGHT_BEFORE_CHECK_IN, end: checkIn + 'T' + PREP_END };
   if (stayType === 'bride_day_wedding_night') return { start: checkIn + 'T' + PREP_START, end: addDays(checkIn, 1) + 'T' + WEDDING_NIGHT_CHECK_OUT };
+  if (stayType === 'bride_combined') return { start: addDays(checkIn, -1) + 'T' + COMBINED_CHECK_IN, end: addDays(checkIn, 1) + 'T' + WEDDING_NIGHT_CHECK_OUT };
   if (stayType === 'wedding_night') return { start: checkIn + 'T' + hhmm(CHECK_IN_MINUTES), end: checkOut + 'T' + WEDDING_NIGHT_CHECK_OUT };
   return nightsSpan(checkIn, checkOut);
 }
@@ -718,6 +732,8 @@ export function parseSpans(text) {
 export function stayNights(stayType, checkIn, checkOut) {
   if (stayType === 'bride_day') return 0;
   if (stayType === 'bride_night_day' || stayType === 'bride_day_wedding_night') return 1;
+  // The combined package's two nights, whatever dates the caller has (some pass none).
+  if (stayType === 'bride_combined') return 2;
   return daysBetween(checkIn, checkOut);
 }
 
@@ -740,7 +756,14 @@ export function storedSpan(req, start, end) {
   if (nights === 2) return staySpan(req.stayType, covers ? wedding : addDays(start, 1), '');
   if (nights > 2) return hull(staySpan(req.stayType, covers ? wedding : addDays(start, 1), ''), nightsSpan(start, end));
   // One night left: the package's own hours if that is its own night (the wedding day, or for the
-  // night before + prep day the night before it), else that night.
+  // night before + prep day the night before it), else that night. The combined package keeps the
+  // part of its span on that night: from its arrival to the prep day's end on the night before, the
+  // prep day + wedding night on the wedding day.
+  if (req.stayType === 'bride_combined') {
+    if (start === addDays(wedding, -1)) return { start: start + 'T' + COMBINED_CHECK_IN, end: wedding + 'T' + PREP_END };
+    if (start === wedding) return staySpan('bride_day_wedding_night', wedding, '');
+    return nightsSpan(start, end);
+  }
   var own = start === wedding || (req.stayType === 'bride_night_day' && start === addDays(wedding, -1));
   return own ? staySpan(req.stayType, wedding, '') : nightsSpan(start, end);
 }
@@ -887,6 +910,23 @@ export function whatsappNumber(phone) {
 }
 
 /**
+ * Why a stay can't start on `date` ('invalid', 'past', 'too_far'), or '' when it can. `today` is the
+ * Israel-local date. A wedding date is tomorrow at the earliest, the prep day + wedding night
+ * included: the house is prepared for the bride, so it is not booked on the day. Other stays may
+ * start today. The booking form (validateRequest) and the console's price check both use it.
+ * @param {string} stayType @param {string} date @param {string} today @returns {string}
+ */
+export function weddingDateProblem(stayType, date, today) {
+  var type = STAY_TYPES[stayType];
+  var todayN = toDayNumber(today);
+  var n = toDayNumber(date);
+  if (isNaN(n)) return 'invalid';
+  if (n < todayN + (type && type.wedding ? 1 : 0)) return 'past';
+  if (n > todayN + HORIZON_DAYS) return 'too_far';
+  return '';
+}
+
+/**
  * Validates a booking request. `today` is the Israel-local date. The website calls this before
  * submitting and the web app calls it again on arrival; the server's answer is the authoritative one.
  * @param {Record<string, unknown>} input
@@ -902,13 +942,8 @@ export function validateRequest(input, today, prices) {
 
   var checkIn = String(input.checkIn || '');
   var checkOut = String(input.checkOut || '');
-  var todayN = toDayNumber(today);
-  var inN = toDayNumber(checkIn);
-  if (isNaN(inN)) errors.checkIn = 'invalid';
-  // A wedding date is tomorrow at the earliest, the prep day + wedding night included: the house is
-  // prepared for the bride, so it is not booked on the day.
-  else if (inN < todayN + (type && type.wedding ? 1 : 0)) errors.checkIn = 'past';
-  else if (inN > todayN + HORIZON_DAYS) errors.checkIn = 'too_far';
+  var dateProblem = weddingDateProblem(stayType, checkIn, today);
+  if (dateProblem) errors.checkIn = dateProblem;
 
   var range = null;
   if (type && !errors.checkIn) {
@@ -1121,6 +1156,7 @@ export var STATUTORY_CAP = 100;
 export function stayStartsAt(stayType, start) {
   if (stayType === 'bride_day' || stayType === 'bride_day_wedding_night') return addDays(start, 1) + 'T' + PREP_START;
   if (stayType === 'bride_night_day') return start + 'T' + NIGHT_BEFORE_CHECK_IN;
+  if (stayType === 'bride_combined') return start + 'T' + COMBINED_CHECK_IN;
   return start + 'T' + hhmm(CHECK_IN_MINUTES);
 }
 
