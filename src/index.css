@@ -607,7 +607,7 @@ dialog#faq { padding: 0; }
 .audience-bride .booking-bride-entry > summary { display: none; }
 .audience-bride .booking-bride-entry .booking-bar-popover { position: static; padding: 0; width: 100%; max-width: none; border: 0; background: transparent; box-shadow: none; }
 .audience-bride .booking-bride-entry legend { font-size: 17px; margin-bottom: 14px; color: #40362f; }
-.audience-bride .booking-bride-entry .grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.audience-bride .booking-bride-entry .grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .audience-bride .booking-bride-entry .choice { align-items: flex-start; min-height: 150px; padding: 16px; border: 1px solid #c8beaf; background: #f4f0e8; border-radius: 6px; }
 .audience-bride .booking-bride-entry .choice.selected { border: 2px solid #665548; padding: 15px; background: #e8dfd2; color: #241e1a; }
 .audience-bride .booking-bride-entry .choice > span > span:first-child { font-size: 19px; font-family: var(--font-serif); margin-bottom: 8px; }
@@ -618,6 +618,10 @@ dialog#faq { padding: 0; }
 .audience-bride .booking-guests-inline label { font-size: 14px; margin-bottom: 8px; }
 .audience-bride .booking-guests-inline select { background: #faf7f2; min-height: 44px; border-radius: 5px; }
 .audience-bride .booking-bar-continue { align-self: end; }
+.bridal-two-night-inquiry { grid-column: 1/-1; display: grid; grid-template-columns: subgrid; row-gap: 6px; }
+.bridal-two-night-inquiry .booking-bar-dates { padding: 8px 16px; }
+.bridal-two-night-inquiry .booking-bar-dates label { font-size: 12px; line-height: 1.4; }
+.booking-form .bridal-two-night-inquiry input[type='date'] { border: 0; padding: 0; min-height: 26px; font-size: 14px; }
 @media(max-width:767px) {
   .audience-bride .booking-bar { grid-template-columns: 1fr 1fr; padding: 14px; gap: 16px; }
   .audience-bride .booking-bride-entry .grid { grid-template-columns: 1fr; gap: 8px; }

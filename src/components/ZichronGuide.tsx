@@ -13,7 +13,7 @@ export default function ZichronGuide() {
         <div className="mb-6 sm:mb-8 pb-6 sm:pb-8 border-b border-[#DED5C8]">
           <EditorialTag className="mb-3 sm:mb-4 block">זכרון יעקב</EditorialTag>
           <h2 className="font-serif text-3xl sm:text-5xl md:text-6xl text-[#1E1D1A] font-normal tracking-tight mb-3 sm:mb-4 text-right">יוצאים לגלות את המושבה</h2>
-          <p className="text-sm sm:text-lg text-[#292824]/75 font-light leading-relaxed text-right">קפה של בוקר, ארוחה זוגית או דרינק בערב — כמה מקומות שכדאי להכיר בזמן החופשה בשורשים.</p>
+          <p className="text-sm sm:text-lg text-[#292824]/75 font-light leading-relaxed text-right">קפה של בוקר, ארוחה זוגית או דרינק בערב במדרחוב ובסביבתו. הנה כמה מקומות שכדאי להכיר בחופשה בזכרון יעקב.</p>
         </div>
         <div className="places-carousel" role="region" aria-roledescription="קרוסלה" aria-label="המלצות למסעדות, בתי קפה ובילויים" onKeyDown={event => { if (event.key === 'ArrowLeft') { event.preventDefault(); move(1); } if (event.key === 'ArrowRight') { event.preventDefault(); move(-1); } }}>
           <div className="local-cards places-carousel-cards" onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); swipeStart.current = event.clientX; }} onPointerUp={event => { if (swipeStart.current !== null && Math.abs(event.clientX - swipeStart.current) > 40) move(event.clientX > swipeStart.current ? 1 : -1); swipeStart.current = null; }} onPointerCancel={() => { swipeStart.current = null; }}>

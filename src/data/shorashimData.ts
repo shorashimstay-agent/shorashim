@@ -91,16 +91,18 @@ export const BRIDE_PACKAGES: BridePackage[] = [
 
 export const GALLERY_ITEMS: GalleryItem[] = [
   { id: 'bedroom', title: 'חדר השינה', category: 'house', categoryLabel: 'הבית', image: IMAGES.bedroom_linen, description: 'מיטה זוגית, מצעים לבנים ואור טבעי' },
-  { id: 'living', title: 'הסלון', category: 'house', categoryLabel: 'הבית', image: IMAGES.living_room, description: 'עיצוב שנבנה משכבות של זמן — ספה ירוקה, שולחן עץ, תמונות ואור חם' },
+  { id: 'living', title: 'הסלון', category: 'house', categoryLabel: 'הבית', image: IMAGES.living_room, description: 'ספה בהירה, שולחן עץ וסלים קלועים באור טבעי' },
+  { id: 'guest-seating', title: 'פינת האורחים', category: 'house', categoryLabel: 'הבית', image: IMAGES.guest_seating, description: 'ספה בהירה, מראה גבוהה וטלפון חוגה ישן בפינת האורחים' },
+  { id: 'full-length-mirror', title: 'המראה בסוויטה', category: 'house', categoryLabel: 'הבית', image: IMAGES.full_length_mirror, description: 'מראה במסגרת עץ לצד עציץ ירוק' },
   { id: 'balcony', title: 'המבט מהמרפסת', category: 'courtyard', categoryLabel: 'החצר והגג', image: IMAGES.balcony_view, description: 'מאה ועשרים שנה, ממש מול המרפסת — בית האבן הישן בצל הפיקוס' },
-  { id: 'kitchen', title: 'המטבח והאי', category: 'house', categoryLabel: 'הבית', image: IMAGES.kitchen_wall, description: 'אי הישיבה, כיסאות הבר וקיר האבן' },
+  { id: 'kitchen-stone-detail', title: 'קיר האבן במטבח', category: 'house', categoryLabel: 'הבית', image: IMAGES.kitchen_east_daylight, description: 'אי המטבח עם הכיריים על רקע קיר האבן' },
   { id: 'bathroom', title: 'חדר הרחצה', category: 'house', categoryLabel: 'הבית', image: IMAGES.rain_shower, description: 'מקלחון גשם עם דלתות זכוכית ואור שמש' },
   { id: 'bride', title: 'כלה בשורשים', category: 'bride', categoryLabel: 'התארגנות כלה', image: IMAGES.bride_dress, description: 'שמלת כלה בחדר השינה' },
-  { id: '1', title: 'עץ הפיקוס הוותיק', category: 'courtyard', categoryLabel: 'חצר הבית', image: IMAGES.ficus_trunk, description: 'גזע הפיקוס העתיק וקיר האבן בחצר' },
   { id: 'ficus-window', title: 'הפיקוס מבעד לחלון', category: 'details', categoryLabel: 'פרטים', image: IMAGES.ficus_window, description: 'עץ הפיקוס נשקף מבעד לחלון, לצד עציץ על אדן החלון' },
   { id: '3', title: 'יין וגבינות מקומיים', category: 'details', categoryLabel: 'תמונת אווירה', image: IMAGES.wine_cheese, description: 'בקבוק יין מקומי, כוסות ומגש גבינות' },
   { id: '6', title: 'העבר על הקיר. החיים ממשיכים לפרוח.', category: 'details', categoryLabel: 'פרטים', image: IMAGES.flowers_wall, description: 'פרחים לבנים מול קיר תמונות המשפחה' },
   { id: '7', title: 'חומרים מתקופות שונות. סיפור אחד.', category: 'details', categoryLabel: 'פרטים', image: IMAGES.corridor_shutter, description: 'מסדרון עם קיר אבן, תמונות משפחה ותריס ירוק' },
+  { id: 'ficus-swings-daylight', title: 'הנדנדות בכניסה', category: 'courtyard', categoryLabel: 'חצר הבית', image: IMAGES.ficus_swings_daylight, description: 'שתי נדנדות קלועות בצל עץ הפיקוס באור יום' },
 ];
 
 export const LOCAL_PLACES: LocalPlace[] = [

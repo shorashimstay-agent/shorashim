@@ -94,7 +94,7 @@ export default function Hero({ audience = 'holiday' }: { audience?: 'holiday' | 
           */}
           <div className="pr-2 sm:pr-8 mt-4 sm:mt-7">
             <div className="font-sans text-[13px] sm:text-[14px] lg:text-[15px] hero-descriptor tracking-[0.16em] text-[#DED5C8]/70 font-light select-none">
-              סוויטה בלב המושבה בזכרון יעקב<br />{audience === 'bride' ? 'להתארגנות כלה ולרגעים של יום החתונה' : 'לחופשה זוגית באווירה שקטה ואינטימית'}
+              סוויטת בוטיק בלב זכרון יעקב<br />{audience === 'bride' ? 'להתארגנות כלה ולרגעים של יום החתונה' : 'לחופשה זוגית שקטה ליד המדרחוב'}
             </div>
           </div>
 
