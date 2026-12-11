@@ -32,6 +32,10 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
   const form = useBookingForm(stayType);
   const { ids, errors, submission, wedding, nights, adultsCount } = form;
   const pkg = STAY_PACKAGES[form.stayType];
+  const price = form.estimate === null
+    ? 'מחיר בתיאום אישי'
+    : <bdi dir="ltr">₪{form.estimate.toLocaleString('he-IL')}</bdi>;
+  const showStayPrice = form.stayType === 'couple' && nights > 0 && !errors.dates;
 
   const closeField = (element: HTMLElement) => {
     if (expanded) return;
@@ -127,11 +131,21 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
                   className={`choice text-right ${form.stayType === p.id ? 'selected' : ''}`}
                 >
                   <span>
-                    <span className="block">{p.title}</span>
-                    {p.id === 'bride_day' && <span className="block text-sm mt-1">ללא לינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול, כולל הכלה, המלוות ואנשי המקצוע</span>}
-                    {p.id === 'bride_night_day' && <span className="block text-sm mt-1">עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול ביום ההתארגנות, כולל הכלה, המלוות ואנשי המקצוע</span>}
+                    <span className="block">{form.stayType !== 'couple' && p.id === 'bride_day' ? 'התארגנות כלה בשורשים' : p.title}</span>
+                    {p.id === 'bride_day' && <>
+                      <span className="block text-sm mt-1">התחילי את בוקר החתונה בנחת, עם האנשים הקרובים אלייך וארוחת בוקר זכרונית שמוגשת בבית.</span>
+                      <span className="block text-sm mt-2">עד {MAX_DAY_PARTICIPANTS} משתתפים בהתארגנות · ללא לינה</span>
+                    </>}
+                              {p.id === 'bride_night_day' && <>
+                      <span className="block text-sm mt-1">הגיעי כבר בערב שלפני, לוני בשורשים והתעוררי במקום שבו תתארגני לחתונה. בבוקר תוגש ארוחת בוקר זכרונית.</span>
+                      <span className="block text-sm mt-2">עד {MAX_DAY_PARTICIPANTS} משתתפים בהתארגנות · עד {MAX_ADULTS} מבוגרים ללינה</span>
+                    </>}
                     {p.id === 'wedding_night' && <span className="block text-sm mt-1 leading-relaxed">הגעה אחרי האירוע בתיאום · יציאה ב־13:00 · שובר לארוחת בוקר זכרונית</span>}
-                    {p.id === 'bride_day_wedding_night' && <span className="block text-sm mt-1 leading-relaxed">הגעה ב־{PREP_START} ביום החתונה · עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול בהתארגנות, כולל הכלה, המלוות ואנשי המקצוע · חזרה ללינה אחרי החתונה ויציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת</span>}
+                    {p.id === 'bride_day_wedding_night' && <>
+                      <span className="block text-sm mt-1">התארגני בשורשים עם ארוחת בוקר זכרונית, ואחרי החגיגה חזרו לכאן יחד לליל הכלולות.</span>
+                      <span className="block text-sm mt-2">עד {MAX_DAY_PARTICIPANTS} משתתפים בהתארגנות · עד {MAX_ADULTS} מבוגרים ללינה</span>
+                      <span className="block text-sm mt-1">הגעה ב־{PREP_START} ביום החתונה · יציאה עד 13:00 למחרת</span>
+                    </>}
                     {p.id === 'bride_combined' && <span className="block text-sm mt-1 leading-relaxed">שני לילות: הגעה ב־{COMBINED_CHECK_IN} ביום שלפני החתונה, יום התארגנות עם ארוחת בוקר זכרונית, וליל כלולות · יציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה · עד {MAX_ADULTS} מבוגרים ללינה · עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול בהתארגנות</span>}
                   </span>
                 </button>
@@ -243,8 +257,14 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
           {!expanded && <p className="sr-only" role="status" aria-live="polite">{form.announcement}</p>}
           <button type="button" className="primary-action booking-bar-continue" aria-haspopup="dialog" aria-busy={checking || undefined} aria-disabled={checking || undefined} onClick={() => { if (!checking) void form.continueToDetails(); }}>{checking ? <><Loader2 className="w-4 h-4 motion-safe:animate-spin" /> בודקים זמינות…</> : 'להזמנה'}</button>
           </div>
-          
-          
+          <div role="status" aria-atomic="true">
+            {showStayPrice && (
+              <p className="mt-3 text-center text-sm text-[#5E574D]">
+                {form.estimate === null ? price : <>מחיר משוער לשהייה <strong className="text-[#1E1D1A]">{price}</strong></>}
+              </p>
+            )}
+          </div>
+
           <dialog ref={gatePanel} className="booking-gate" role="alertdialog" aria-labelledby="booking-gate-heading" aria-describedby="booking-gate-text">
             {gate.state === 'checking' ? (
               <>
@@ -358,7 +378,7 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
               )}
               <div className="quote-total">
                 <dt>מחיר</dt>
-                <dd>{form.estimate === null ? 'מחיר בתיאום אישי' : <span dir="ltr">₪{form.estimate.toLocaleString('he-IL')}</span>}</dd>
+                <dd>{price}</dd>
               </div>
             </dl>
             {form.stayType === 'bride_night_day' && form.checkIn && <p className="text-sm mt-3 text-[#665548]">לילה אחד ויום התארגנות. הגעה ב־{NIGHT_BEFORE_CHECK_IN} ביום שלפני החתונה ויציאה ב־{PREP_GUEST_END} ביום החתונה.</p>}
