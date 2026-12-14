@@ -143,6 +143,20 @@ A page for the owner, made for the phone, at **https://shorashimstay.com/admin**
   cannot tell callers apart). The sheet and older emails' signed decision links keep working meanwhile.
 - **Sessions do not expire.** "ניתוק מכל המכשירים" (in the status panel) logs out every device, and
   so does setting a new password.
+- **The WhatsApp bot's panel ("הבוט").** The guest bot posts its status to the `botStatus` action
+  (`BotStatus.js`): at startup, every 20 minutes while it is on, when its mode or health changes, and
+  once when it is switched off. The message is `{ action: 'botStatus', v: 1, t, status, sig }`, `sig`
+  being HMAC-SHA256 with `CONFIG.botStatusSecret` (its own secret, at least 32 characters, in each
+  booking config; not the HMAC secret) over `botStatus:<t>:<status>`, web-safe base64 without `=`.
+  `status` is JSON of at most 6,000 bytes with states and the last 4 digits of numbers only, never
+  message text. A report older than 5 minutes, or not newer than the stored one, is refused; a stored
+  one is answered `{ ok: true, stored: t }`. The store step takes the script lock for at most 2 s;
+  during a long price run the answer is `busy`, which is expected: the bot retries later. The latest report is kept in two Script Properties and
+  shown in the console (`overview` → `health.bot`): grey before the first report or while off, red
+  when the bot should be on and has not reported for 45 minutes, or reports a WhatsApp, inbox or
+  drafting problem. Nothing here calls the bot: the panel's buttons open WhatsApp with an owner
+  command (`#כבה`, `#טיוטות`, `#פעיל`, `#מצב`) typed in, to be sent from an owner number.
+  `apps-script/botstatus.test.mjs` checks the signature against the same test vector as the bot.
 - **Set or change the password** (forgotten, leaked, or routine):
   ```
   python3 apps-script/deploy.py --set-console-password     # asks without echo; stores only the hash

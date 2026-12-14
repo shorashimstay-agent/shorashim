@@ -62,6 +62,8 @@ function doPost(e) {
     var priced = pricesSignedAction_(body);
     if (priced) return json_(priced);
     if (body.action === 'console') return json_(consoleRequest_(body));
+    // The WhatsApp bot's status report, signed with its own secret (BotStatus.js).
+    if (body.action === 'botStatus') return json_(receiveBotStatus_(body));
     if (body.action === 'testResetConsoleLock' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
       CacheService.getScriptCache().remove(CONSOLE_FAILS_KEY);
       return json_({ ok: true, reset: true });
@@ -1367,6 +1369,8 @@ function consoleOverview_() {
       staging: CONFIG.testHooks === true,
       mirrorsRefreshedAt: props.getProperty(MIRRORS_REFRESHED_KEY) || '',
       pricesVersion: overviewPrices.version,
+      // The WhatsApp bot's last status report (BotStatus.js), or null before the first one.
+      bot: botStatusForConsole_(),
       triggers: ScriptApp.getProjectTriggers().map(function (tr) {
         return tr.getHandlerFunction();
       }),

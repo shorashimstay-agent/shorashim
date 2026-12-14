@@ -1,6 +1,7 @@
 import { GENERATED_IMAGES } from './generatedImages';
 import { Amenity, BridePackage, FaqItem, GalleryItem, LocalPlace } from '../types';
 import { CANCELLATION_POLICY, STAY_PACKAGES } from './booking';
+import { WHATSAPP_NUMBER } from '../../shared/contact.js';
 
 export const BRAND_DATA = {
   name: 'שורשים',
@@ -10,7 +11,7 @@ export const BRAND_DATA = {
   locationDetails: 'כמה בתים מהמדרחוב, מבתי הקפה, המסעדות, הפאבים, הגלידריות ובית הכנסת',
   phone: '0515006613',
   phoneFormatted: '051-500-6613',
-  whatsappNumber: '972515006613',
+  whatsappNumber: WHATSAPP_NUMBER,
   instagram: 'https://instagram.com/shorashim.zichron',
   size: 'כ־80 מ״ר',
   capacity: 'אירוח בוטיק למבוגרים בלבד | לזוגות או לעד שלושה אורחים',

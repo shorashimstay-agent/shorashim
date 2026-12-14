@@ -70,6 +70,7 @@
   .banner.info { background: var(--paper); border-color: var(--line); color: var(--ink); }
   .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .name { font-family: var(--serif); font-weight: 400; font-size: 23px; line-height: 1.2; margin: 0; }
+  .muted { color: var(--muted); font-size: 13px; }
   .ref { font-size: 12px; color: var(--muted); letter-spacing: .08em; direction: ltr; unicode-bidi: isolate; }
   .kind { font-size: 11px; letter-spacing: .2em; color: var(--accent); margin-top: 6px; }
   dl.meta { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 16px 0; padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
@@ -229,6 +230,9 @@
       <button type="button" class="health" id="health-btn" aria-controls="health-panel" aria-expanded="false">
         <span class="dot unknown" id="health-dot"></span><span id="health-text">בודקים…</span>
       </button>
+      <button type="button" class="health" id="bot-btn" aria-controls="bot-panel" aria-expanded="false">
+        <span class="dot unknown" id="bot-dot"></span><span id="bot-text">הבוט</span>
+      </button>
       <button type="button" class="btn quiet icon" id="refresh-btn" aria-label="רענון">
         <svg id="refresh-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>
       </button>
@@ -250,6 +254,7 @@
       </form>
     </section>
     <div id="health-panel" class="panel" hidden></div>
+    <div id="bot-panel" class="panel" hidden></div>
     <div id="status" role="status" aria-live="polite" class="sr-only"></div>
     <div id="error"></div>
 
@@ -345,6 +350,7 @@
 <script type="module">
   // Built by Vite (vite.config.ts), so the console prices with the same shared rules as the website
   // and the web app: one place for the price logic.
+  import { WHATSAPP_NUMBER } from '../shared/contact.js';
   import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
   var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null };
@@ -498,6 +504,7 @@
 
   function render() {
     renderHealth();
+    renderBot();
     renderRequests();
     renderCalendar();
     renderBookings();
@@ -520,6 +527,73 @@
       '<div class="row"><span>גרסת המחירים באתר</span><span class="pill plain ref">' + esc(h.pricesVersion) + '</span></div>' +
       '<div class="row" style="margin-top:16px"><button type="button" class="btn quiet" id="logout-all">ניתוק מכל המכשירים</button></div>';
     $('logout-all').onclick = logoutAll;
+  }
+
+  // ---- The WhatsApp bot. It posts its status here (apps-script/src/BotStatus.js); nothing here
+  // calls it. The buttons open WhatsApp with an owner command typed in, sent from an owner number.
+  var BOT_MODES = { OFF: 'כבוי', SHADOW: 'טיוטות בלבד', LIVE: 'פעיל' };
+  var BOT_STATES = {
+    needsHuman: 'ממתינה לך', deferred: 'ממתינה לניסיון חוזר', answered: 'נענתה', observed: 'התקבלה', sending: 'נשלחת',
+    sent: 'נשלחה', unconfirmed: 'לא אושרה שליחה', failed: 'השליחה נכשלה', not_sent: 'לא נשלחה', blocked: 'נחסמה'
+  };
+  var BOT_COMMANDS = [['כבה', '#כבה'], ['טיוטות בלבד', '#טיוטות'], ['פעיל', '#פעיל'], ['מצב', '#מצב']];
+  function botAge(ms) {
+    var min = Math.round((Date.now() - ms) / 60000);
+    return min < 1 ? 'עכשיו' : min < 60 ? 'לפני ' + min + ' דק׳' : 'לפני ' + Math.round(min / 60) + ' שע׳';
+  }
+  function botTime(ms) { return ms ? new Date(ms).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; }
+  function botSetBy(by) {
+    by = String(by || '');
+    return by.indexOf('command:') === 0 ? 'פקודה מ-' + by.slice(8) : by === 'dashboard' ? 'הלוח המקומי' : 'הגדרות ההפעלה';
+  }
+  // Grey before the first report and while off; red when a bot that should be on has not
+  // reported for 45 minutes or reports a problem; green otherwise.
+  function botHealth(bot) {
+    if (!bot || !bot.status || typeof bot.status !== 'object') return { tone: 'unknown', text: 'לא מחובר' };
+    var s = bot.status;
+    var age = Date.now() - Date.parse(bot.receivedAt);
+    if (s.mode === 'OFF') return { tone: 'unknown', text: 'כבוי' };
+    if (age > 45 * 60000) return { tone: 'bad', text: 'לא מדווח' };
+    if (s.whatsapp !== 'ready' || s.inbox === 'blind' || (s.drafting && s.drafting.state === 'failing')) return { tone: 'bad', text: 'יש בעיה' };
+    return { tone: 'ok', text: BOT_MODES[s.mode] || s.mode };
+  }
+  function botList(title, items) {
+    if (!Array.isArray(items) || !items.length) return '';
+    return '<h4 style="margin:14px 0 6px">' + esc(title) + '</h4>' + items.filter(function (it) { return it && typeof it === 'object'; }).slice(0, 12).map(function (it) {
+      return '<div class="row"><span>•' + esc(it.contact) + ' · ' + esc(BOT_STATES[it.state] || it.state) +
+        (it.reason ? ' · ' + esc(String(it.reason).replace(/_/g, ' ')) : '') + '</span><span class="muted">' + esc(botTime(it.time)) + '</span></div>';
+    }).join('');
+  }
+  // A malformed report must never blank the rest of the console.
+  function renderBot() {
+    try { renderBotPanel(); } catch (err) {
+      $('bot-dot').className = 'dot bad';
+      $('bot-text').textContent = 'הבוט · דיווח לא תקין';
+      $('bot-panel').innerHTML = '<h3>הבוט</h3><p class="muted">הדיווח האחרון של הבוט לא תקין.</p>';
+    }
+  }
+  function renderBotPanel() {
+    var bot = state.data.health && state.data.health.bot;
+    var h = botHealth(bot);
+    $('bot-dot').className = 'dot' + (h.tone === 'ok' ? '' : ' ' + h.tone);
+    $('bot-text').textContent = 'הבוט · ' + h.text;
+    var s = bot && bot.status;
+    var buttons = '<div class="row" style="margin-top:14px;justify-content:flex-start">' + BOT_COMMANDS.map(function (c) {
+      return '<a class="btn quiet" href="https://wa.me/' + WHATSAPP_NUMBER + '?text=' + encodeURIComponent(c[1]) + '" target="_blank" rel="noopener">' + esc(c[0]) + '</a>';
+    }).join(' ') + '</div><p class="muted" style="margin-top:6px">הכפתורים פותחים וואטסאפ עם הפקודה; יש לשלוח מאחד ממספרי הבעלים.</p>';
+    if (!s) {
+      $('bot-panel').innerHTML = '<h3>הבוט</h3><p class="muted">לא התקבל דיווח מהבוט.</p>' + buttons;
+      return;
+    }
+    var c = (s.counts && typeof s.counts === 'object') ? s.counts : {};
+    $('bot-panel').innerHTML = '<h3>הבוט</h3>' +
+      '<div class="row"><span>מצב</span><span class="pill ' + (h.tone === 'bad' ? 'bad' : h.tone === 'ok' ? 'ok' : 'plain') + '">' + esc(BOT_MODES[s.mode] || s.mode) + '</span></div>' +
+      '<div class="row"><span>נקבע</span><span>' + esc(botTime(s.modeSetAt)) + ' · ' + esc(botSetBy(s.modeSetBy)) + '</span></div>' +
+      '<div class="row"><span>דיווח אחרון</span><span class="pill ' + (h.text === 'לא מדווח' ? 'bad' : 'plain') + '">' + esc(botAge(Date.parse(bot.receivedAt))) + '</span></div>' +
+      '<div class="row"><span>וואטסאפ</span><span class="pill ' + (s.whatsapp === 'ready' ? 'ok' : 'bad') + '">' + (s.whatsapp === 'ready' ? 'מחובר' : esc(s.whatsapp)) + '</span></div>' +
+      '<div class="row"><span>ניסוח תשובות</span><span class="pill ' + (s.drafting && s.drafting.state === 'failing' ? 'bad' : 'ok') + '">' + (s.drafting && s.drafting.state === 'failing' ? 'נכשל' : 'תקין') + '</span></div>' +
+      '<div class="row"><span>ממתינות לך · לניסיון חוזר · לא אושרו · נענו היום</span><span>' + [c.needsHuman, c.deferred, c.unconfirmed, c.answeredToday].map(function (n) { return esc(n || 0); }).join(' · ') + '</span></div>' +
+      botList('בתור', s.queue) + botList('הודעות אחרונות', s.incoming) + buttons;
   }
 
   // ---- Requests
@@ -2076,6 +2150,11 @@
     });
   });
   $('refresh-btn').onclick = function () { load(); if (state.tab === 'prices') loadPrices(); };
+  $('bot-btn').onclick = function () {
+    var p = $('bot-panel');
+    p.hidden = !p.hidden;
+    $('bot-btn').setAttribute('aria-expanded', String(!p.hidden));
+  };
   $('health-btn').onclick = function () {
     var p = $('health-panel');
     p.hidden = !p.hidden;
