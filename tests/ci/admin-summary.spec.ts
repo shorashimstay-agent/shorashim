@@ -563,8 +563,8 @@ test('the edit is refused plainly: taken nights, the combined arrival, a stale c
 });
 
 test('an email change whose invitation failed offers to invite again, with the card\'s state and a new requestId', async ({ page }) => {
-  const after = brideCard({ email: 'new@example.com', hash: 'h3', edit: { ...brideCard().edit, email: 'new@example.com' }, request: { ...BRIDE_REQ, email: 'new@example.com' } });
-  const calls = await fakeConsole(page, { found: [brideCard()], update: [{ answer: { ok: true, ref: '1010', hash: 'h3', invited: false, whatsapp: 'https://wa.me/972501234567?text=x' }, card: after }, { answer: { ok: true, ref: '1010', hash: 'h3', invited: true, retried: true } }] });
+  const after = brideCard({ email: 'new@example.com', hash: 'h3', invitePending: true, edit: { ...brideCard().edit, email: 'new@example.com' }, request: { ...BRIDE_REQ, email: 'new@example.com' } });
+  const calls = await fakeConsole(page, { found: [brideCard()], update: [{ answer: { ok: true, ref: '1010', hash: 'h3', invited: false, whatsapp: 'https://wa.me/972501234567?text=x' }, card: after }, { answer: { ok: true, ref: '1010', hash: 'h3', invited: true, retried: true }, card: { ...after, invitePending: false } }] });
   const card = await openCard(page, 'כלה', /כלה בדיקה/);
   await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
   const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
@@ -574,6 +574,7 @@ test('an email change whose invitation failed offers to invite again, with the c
   await expect(card.locator('#edit-result')).toContainText('הזימון ליומן לכתובת החדשה לא נשלח');
   await card.getByRole('button', { name: 'לשלוח את הזימון שוב' }).click();
   await expect(card).toContainText('הזימון נשלח.');
+  await expect(card.getByRole('button', { name: 'לשלוח את הזימון שוב' }), 'sent: no longer offered').toHaveCount(0);
   const saves = calls.filter((c) => c.op === 'updateBooking');
   expect(saves[0].args).toMatchObject({ notifyGuest: true, changes: { email: 'new@example.com' } });
   expect(saves[1].args).toMatchObject({ hash: 'h3', changes: { email: 'new@example.com', name: 'כלה בדיקה' } });
@@ -692,4 +693,56 @@ test('approval with a price agreed on the request: the card is filled with it, a
   await card.getByRole('button', { name: 'כן, לאשר' }).click();
   await expect(page.locator('[data-result-for="req-1"]')).toContainText('אושרה');
   expect(calls.find((c) => c.op === 'decide')!.args).toEqual({ agreedPrice: 'none' });
+});
+
+test('a pending invitation is offered on the card itself, after the result was closed or on a later visit', async ({ page }) => {
+  const pending = brideCard({ email: 'new@example.com', invitePending: true, edit: { ...brideCard().edit, email: 'new@example.com' }, request: { ...BRIDE_REQ, email: 'new@example.com' } });
+  const calls = await fakeConsole(page, { found: [pending], update: [{ answer: { ok: true, ref: '1010', hash: 'h1', invited: true, retried: true }, card: { ...pending, invitePending: false } }] });
+  const card = await openCard(page, 'כלה', /כלה בדיקה/);
+  await expect(card).toContainText('הזימון ליומן לכתובת המעודכנת עוד לא נשלח');
+  await axe(page);
+  await card.getByRole('button', { name: 'לשלוח את הזימון שוב' }).click();
+  await expect(card).toContainText('הזימון נשלח.');
+  await expect(card.getByRole('button', { name: 'לשלוח את הזימון שוב' })).toHaveCount(0);
+  expect(calls.find((c) => c.op === 'updateBooking')!.args).toMatchObject({ hash: 'h1', changes: { email: 'new@example.com' } });
+});
+
+test('field and service errors follow the form: a new service row is not an error until typed in; a fixed date clears its error', async ({ page }) => {
+  await fakeConsole(page, { found: [coupleCard()] });
+  const card = await openCard(page, 'זוג', /זוג בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  await form.getByRole('button', { name: '＋ שירות נוסף' }).click();
+  const extrasError = form.locator('#ef-extras-err');
+  await expect(extrasError, 'no error for a row not typed in yet').toBeHidden();
+  await form.getByLabel('שירות 1', { exact: true }).fill('יין');
+  await expect(extrasError, 'a price is still missing').toBeVisible();
+  await form.getByLabel('מחיר ₪').fill('150');
+  await expect(extrasError).toBeHidden();
+  const out = form.getByLabel('עזיבה');
+  await out.fill('2027-03-08');
+  await expect(out).toHaveAttribute('aria-invalid', 'true');
+  await expect(form.locator('#ef-checkOut-err')).toBeVisible();
+  await axe(page);
+  await out.fill('2027-03-12');
+  await expect(out).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(form.locator('#ef-checkOut-err')).toBeHidden();
+  await expect(form.locator('#edit-preview')).toContainText('₪3,450');
+});
+
+test('an agreed night before + prep day switched to the combined package without a list price keeps its previous total', async ({ page }) => {
+  const req = { ...BRIDE_REQ, stayType: 'bride_night_day', estimate: 2650 };
+  const nightDay = brideCard({ stayType: 'bride_night_day', stayLabel: 'לילה לפני + יום כלה', estimate: 2650, agreedPrice: 2650, priceNow: 2650, request: req, edit: { ...brideCard().edit, stayType: 'bride_night_day' } });
+  const calls = await fakeConsole(page, { found: [nightDay] });
+  const card = await openCard(page, 'כלה', /כלה בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  await form.getByLabel('ליל החתונה (לילה אחרי ההתארגנות)').check();
+  await expect(form).toContainText('למסלול החדש אין מחיר במחירון');
+  await form.getByRole('button', { name: 'להשאיר את המחיר הקודם (₪2,650)' }).click();
+  await expect(form.getByRole('button', { name: /להוסיף את התוספות למחיר הידני/ }), 'no manual total before: no add/keep pair').toHaveCount(0);
+  await expect(form.locator('#edit-preview')).toContainText('₪2,650');
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
+  expect(calls.find((c) => c.op === 'updateBooking')!.args).toMatchObject({ final: 2650, changes: { stayType: 'bride_combined', manualPrice: 2650, manualChoice: 'kept' } });
 });

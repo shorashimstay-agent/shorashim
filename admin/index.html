@@ -800,7 +800,7 @@
       html += '<div class="actions"><button type="button" class="btn primary" data-action="approve"' + (conflict ? ' disabled' : '') + '>✓ אישור</button>' +
         '<button type="button" class="btn danger" data-action="decline">דחייה</button>' +
         (r.whatsapp ? '<a class="btn wa icon" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(r.name) + '">' + waIcon() + '</a>' : '<span></span>') + '</div>' +
-        (r.hash ? '<button type="button" class="btn quiet" data-action="edit" style="margin-top:8px" aria-label="עריכת הפרטים של ' + esc(r.name) + '">עריכת פרטים</button>' : '');
+        (r.hash && (!r.status || r.status === 'pending' || r.status === 'expired') ? '<button type="button" class="btn quiet" data-action="edit" style="margin-top:8px" aria-label="עריכת הפרטים של ' + esc(r.name) + '">עריכת פרטים</button>' : '');
     }
     return html + '</article>';
   }
@@ -869,6 +869,7 @@
             focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [role="alert"]');
           });
         } else if (res.error === 'not_found') e.error = 'הבקשה כבר לא ביומן: היא טופלה.';
+        else if (res.error === 'not_pending') e.error = 'הבקשה כבר טופלה (אושרה או נדחתה), ולכן אי אפשר לערוך אותה כאן.';
         else e.error = 'לא ידוע אם נשמר. הרשימה מתרעננת; בדקו לפני שמנסים שוב.';
         renderRequests();
         focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [role="alert"]');
@@ -1493,7 +1494,7 @@
           return load(true);
         }
         // A lost answer may still have saved; keep the same requestId so a retry returns that result.
-        if (res.error === 'unavailable' || res.error === 'invalid' || res.error === 'not_found') b.requestId = requestId();
+        if (res.error === 'unavailable' || res.error === 'invalid' || res.error === 'not_found' || res.error === 'price_needed') b.requestId = requestId();
         if (res.error === 'unavailable') {
           b.step = 'pick';
           announce('חלק מהלילות כבר תפוסים');
@@ -1506,6 +1507,7 @@
           Object.keys(res.fields || {}).forEach(function (k) { if (map[k]) f.errors[k] = 'הערך לא תקין.'; });
           b.error = Object.keys(f.errors).length ? '' : 'התאריכים או הפרטים לא תקינים. בדקי ונסי שוב.';
         } else if (res.error === 'not_found') b.error = 'השמירה הזמנית כבר לא קיימת (נפתחה או פג תוקפה).';
+        else if (res.error === 'price_needed') b.error = 'אין מחיר במחירון לחשב ממנו את ההזמנה הזו. הקלידו מחיר (או 0 לשמירת התאריכים בלי מחיר), ולא נשמר דבר.';
         else b.error = 'לא הצלחנו לוודא שהשמירה עברה. רענני ובדקי ביומן לפני שמנסים שוב.';
         renderCalendar();
         if (res.error === 'network') load(true);
@@ -1901,6 +1903,7 @@
       '</dl>' + priceBreakdown(b) +
       (b.notes ? '<div class="note">' + esc(b.notes) + '</div>' : '') +
       (state.editResult && state.editResult.id === b.id ? editResultBlock(b) : '') +
+      (b.invitePending ? '<p class="warnline">⚠ הזימון ליומן לכתובת המעודכנת עוד לא נשלח.</p><button type="button" class="btn" data-edit="invite">לשלוח את הזימון שוב</button>' : '') +
       (state.edit && state.edit.id === b.id ? editFormBlock(b) : '') +
       (b.kind === 'cancelled' ? '' : noteBlock(b)) +
       '<div id="card-history">' + historyBlock() + '</div>' +
@@ -2011,7 +2014,7 @@
     delete copy.manualChoice;
     ['extraNights', 'adults', 'participants', 'discountPct', 'manualPrice'].forEach(function (k) { copy[k] = String(copy[k] === null || copy[k] === undefined ? '' : copy[k]); });
     // A cleared discount is no discount: not a change.
-    if (copy.discountPct === '') copy.discountPct = '0';
+    ['discountPct', 'extraNights', 'participants'].forEach(function (k) { if (copy[k] === '') copy[k] = '0'; });
     copy.extras = copy.extras.map(function (x) { return { label: String(x.label), price: String(x.price) }; });
     return JSON.stringify(copy);
   }
@@ -2048,20 +2051,60 @@
     not_found: 'ההזמנה כבר לא ביומן.',
     invalid: 'חלק מהערכים לא תקינים. לא נשמר דבר.',
   };
+  var EDIT_FIELD_NAMES = { name: 'שם', phone: 'טלפון', email: 'מייל', notes: 'הערות', checkIn: 'תאריך', checkOut: 'עזיבה', extraNights: 'לילות נוספים', adults: 'מבוגרים', participants: 'משתתפי יום', stay: 'השהייה', stayType: 'מסלול', extras: 'שירותים נוספים', discountPct: 'הנחה', manualPrice: 'מחיר ידני', final: 'סה"כ' };
   var WARNINGS = {
     added_over_list: 'תוספת הלילות גבוהה ממחיר הלילות שנוספו לפי המחירון (מבצע של שני לילות כבר לא חל). כדאי לבדוק.',
     below_minimum: 'במחירון יש מינימום לילות לתאריכים האלה. זו אזהרה בלבד.',
   };
 
+  /** A field with its error line, which stays in place (empty and hidden while the field is valid). */
   function editField(id, label, type, value, err, attrs) {
     return '<label for="ef-' + id + '">' + label + '</label><input id="ef-' + id + '" data-ef="' + id + '" type="' + type + '" value="' + esc(value) + '"' + (attrs || '') +
-      (err ? ' aria-invalid="true" aria-describedby="ef-' + id + '-err"' : '') + '>' + (err ? '<p class="fielderr" id="ef-' + id + '-err">' + esc(err) + '</p>' : '');
+      (err ? ' aria-invalid="true" aria-describedby="ef-' + id + '-err"' : '') + '>' + errorLine(id, err);
+  }
+  function errorLine(id, err) {
+    return '<p class="fielderr" id="ef-' + id + '-err"' + (err ? '' : ' hidden') + '>' + esc(err || '') + '</p>';
+  }
+
+  // The fields whose error lines are kept up to date while typing (applyEditErrors).
+  var EDIT_ERROR_FIELDS = ['name', 'phone', 'email', 'notes', 'checkIn', 'checkOut', 'extraNights', 'participants', 'adults', 'stay', 'extras', 'discountPct', 'manualPrice'];
+
+  /**
+   * The form's errors as the owner reads them, by field: the rules' (validateEdit, priceEdit) for the
+   * form as it is. The services' error waits until a service was typed in or a save was tried.
+   */
+  function editErrors(ed, pv) {
+    var errs = pv.v.ok ? {} : pv.v.errors, perr = pv.p.errors || {}, out = {};
+    var say = function (code) { return EDIT_FIELD_ERRORS[code] || 'הערך לא תקין.'; };
+    ['name', 'phone', 'email', 'notes', 'checkIn', 'checkOut', 'extraNights', 'participants', 'adults'].forEach(function (k) { if (errs[k]) out[k] = say(errs[k]); });
+    if (errs.stay) out.stay = say(errs.stay);
+    else if (errs.stayType) out.stay = 'החלפת מסלול: רק בין מסלולי הכלה. אחרת מבטלים ומזמינים מחדש.';
+    if (perr.discountPct) out.discountPct = 'אחוזים שלמים, 0 עד 100.';
+    if (perr.manualPrice) out.manualPrice = 'מחיר בשקלים שלמים, 1 עד ' + PHONE_PRICE_MAX.toLocaleString('en-US') + '.';
+    else if (perr.final) out.manualPrice = EDIT_FIELD_ERRORS.too_high;
+    if (perr.extras && (ed.extrasTouched || ed.saveTried)) out.extras = perr.extras === 'invalid' ? 'לכל שירות צריך תיאור ומחיר בשקלים שלמים (0 ומעלה).' : perr.extras === 'too_long' ? 'פירוט המחיר ארוך מדי לשמירה. לקצר את התיאורים.' : say(perr.extras);
+    return out;
+  }
+
+  /** Writes the error lines in place, and aria-invalid only on fields that are invalid now. */
+  function applyEditErrors(map) {
+    EDIT_ERROR_FIELDS.forEach(function (k) {
+      var box = $('ef-' + k + '-err');
+      if (!box) return;
+      var msg = map[k] || '';
+      if (box.textContent !== msg) box.textContent = msg;
+      box.hidden = !msg;
+      var input = $('ef-' + k);
+      if (!input) return;
+      if (msg) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', box.id); }
+      else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); }
+    });
   }
 
   /** The stay part of the form: dates, or the wedding date with the night before / after and extra nights. */
-  function editStayBlock(b, ed, errs) {
+  function editStayBlock(b, ed, m) {
     var f = ed.f;
-    var said = function (k) { return errs[k] ? EDIT_FIELD_ERRORS[errs[k]] || 'הערך לא תקין.' : ''; };
+    var said = function (k) { return m[k] || ''; };
     if (b.stayShape) return '<p class="where">את התאריכים של ההזמנה הזו (שהשתנו ביומן Google) אי אפשר לערוך כאן: לשנות ביומן Google, או לבטל ולהזמין מחדש.</p>';
     if (b.ended) return '<p class="where">השהייה הסתיימה: אפשר לשנות רק את התוספות והמחיר.</p>';
     var started = !!b.started, ro = started ? ' disabled' : '';
@@ -2080,9 +2123,7 @@
       html += editField('checkIn', 'הגעה', 'date', f.checkIn, said('checkIn'), ro) + editField('checkOut', 'עזיבה', 'date', f.checkOut, said('checkOut'), '');
       if (started) html += '<p class="hint">השהייה התחילה: אפשר לשנות רק את יום העזיבה.</p>';
     }
-    if (errs.stay) html += '<p class="fielderr" role="alert">' + esc(EDIT_FIELD_ERRORS[errs.stay] || errs.stay) + '</p>';
-    if (errs.stayType) html += '<p class="fielderr">החלפת מסלול: רק בין מסלולי הכלה. אחרת מבטלים ומזמינים מחדש.</p>';
-    return html;
+    return html + errorLine('stay', m.stay);
   }
 
   /** The preview's lines: nights, price, availability, and the guest summary's rows. */
@@ -2115,28 +2156,28 @@
   }
 
   function editFormBlock(b) {
-    var ed = state.edit, f = ed.f, pv = editPreview(b, ed), errs = pv.v.ok ? {} : pv.v.errors, perr = pv.p.errors || {};
+    var ed = state.edit, f = ed.f, pv = editPreview(b, ed), m = editErrors(ed, pv);
     var html = '<div class="panel blockform editform" role="group" aria-labelledby="ef-title"><h3 id="ef-title">עריכת ההזמנה</h3>' +
       '<h4>פרטי האורח/ת</h4>' +
-      editField('name', 'שם', 'text', f.name, errs.name && EDIT_FIELD_ERRORS[errs.name], ' maxlength="80" autocomplete="off"') +
-      editField('phone', 'טלפון', 'tel', f.phone, errs.phone && EDIT_FIELD_ERRORS[errs.phone], ' dir="ltr" autocomplete="off"') +
-      editField('email', 'מייל (לא חובה)', 'email', f.email, errs.email && EDIT_FIELD_ERRORS[errs.email], ' dir="ltr" autocomplete="off"') +
-      '<label for="ef-notes">הערות האורח/ת</label><textarea id="ef-notes" data-ef="notes" maxlength="' + NOTES_MAX + '">' + esc(f.notes) + '</textarea>' +
-      '<h4>השהייה</h4>' + editStayBlock(b, ed, errs) +
+      editField('name', 'שם', 'text', f.name, m.name, ' maxlength="80" autocomplete="off"') +
+      editField('phone', 'טלפון', 'tel', f.phone, m.phone, ' dir="ltr" autocomplete="off"') +
+      editField('email', 'מייל (לא חובה)', 'email', f.email, m.email, ' dir="ltr" autocomplete="off"') +
+      '<label for="ef-notes">הערות האורח/ת</label><textarea id="ef-notes" data-ef="notes" maxlength="' + NOTES_MAX + '"' + (m.notes ? ' aria-invalid="true" aria-describedby="ef-notes-err"' : '') + '>' + esc(f.notes) + '</textarea>' + errorLine('notes', m.notes) +
+      '<h4>השהייה</h4>' + editStayBlock(b, ed, m) +
       '<span class="label" id="ef-adults-l">מבוגרים</span><div class="choices" role="group" aria-labelledby="ef-adults-l">' +
       [1, 2, 3].map(function (a) { return '<button type="button" data-ef-choice="adults" data-value="' + a + '" aria-pressed="' + (Number(f.adults) === a) + '"' + (b.started ? ' disabled' : '') + '>' + a + '</button>'; }).join('') + '</div>' +
-      (errs.adults ? '<p class="fielderr">' + esc(EDIT_FIELD_ERRORS[errs.adults] || '') + '</p>' : '') +
-      (WEDDING[f.stayType] ? editField('participants', 'משתתפי יום, כולל הכלה (0 עד ' + MAX_DAY_PARTICIPANTS + ')', 'number', f.participants, errs.participants && EDIT_FIELD_ERRORS[errs.participants], ' inputmode="numeric" min="0" max="' + MAX_DAY_PARTICIPANTS + '" step="1"' + (b.started ? ' disabled' : '')) : '') +
+      errorLine('adults', m.adults) +
+      (WEDDING[f.stayType] ? editField('participants', 'משתתפי יום, כולל הכלה (0 עד ' + MAX_DAY_PARTICIPANTS + ')', 'number', f.participants, m.participants, ' inputmode="numeric" min="0" max="' + MAX_DAY_PARTICIPANTS + '" step="1"' + (b.started ? ' disabled' : '')) : '') +
       '<h4>שירותים נוספים ומחיר</h4>' +
       f.extras.map(function (x, i) {
         return '<div class="extra-row"><div><label for="ef-xl-' + i + '">שירות ' + (i + 1) + '</label><input id="ef-xl-' + i + '" type="text" data-ef-extra="label" data-i="' + i + '" maxlength="' + EXTRA_LABEL_MAX + '" value="' + esc(x.label) + '"></div>' +
           '<div><label for="ef-xp-' + i + '">מחיר ₪</label><input id="ef-xp-' + i + '" type="number" inputmode="numeric" min="0" step="1" data-ef-extra="price" data-i="' + i + '" value="' + esc(x.price) + '"></div>' +
           '<button type="button" class="btn quiet" data-edit="remove-extra" data-i="' + i + '" aria-label="הסרת שירות ' + (i + 1) + '">הסרה</button></div>';
       }).join('') +
-      (perr.extras ? '<p class="fielderr" role="alert">' + esc(perr.extras === 'invalid' ? 'לכל שירות צריך תיאור ומחיר בשקלים שלמים (0 ומעלה).' : perr.extras === 'too_long' ? 'פירוט המחיר ארוך מדי לשמירה. לקצר את התיאורים.' : EDIT_FIELD_ERRORS[perr.extras] || '') + '</p>' : '') +
+      errorLine('extras', m.extras) +
       (f.extras.length < EXTRAS_MAX ? '<button type="button" class="btn quiet" data-edit="add-extra" style="margin-top:8px">＋ שירות נוסף</button>' : '') +
-      editField('discountPct', 'הנחה ב-%', 'number', f.discountPct, perr.discountPct ? 'אחוזים שלמים, 0 עד 100.' : '', ' inputmode="numeric" min="0" max="100" step="1"') +
-      editField('manualPrice', 'מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)', 'number', f.manualPrice, perr.manualPrice ? 'מחיר בשקלים שלמים, 1 עד ' + PHONE_PRICE_MAX.toLocaleString('en-US') + '.' : perr.final ? EDIT_FIELD_ERRORS.too_high : '', ' inputmode="numeric" min="1" step="1"');
+      editField('discountPct', 'הנחה ב-%', 'number', f.discountPct, m.discountPct, ' inputmode="numeric" min="0" max="100" step="1"') +
+      editField('manualPrice', 'מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)', 'number', f.manualPrice, m.manualPrice, ' inputmode="numeric" min="1" step="1"');
     html += editChoicesBlock(b, ed, pv);
     html += editPreviewBlock(b, ed, pv) +
       '<p class="where">שמירה כותבת מחדש את תיאור האירוע ביומן (בלי מחיר ובלי ההערה הפנימית).</p>' +
@@ -2156,7 +2197,8 @@
   function editChoicesBlock(b, ed, pv) {
     var f = ed.f, html = '';
     var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
-    if (pv.p.needs === 'manual_choice' || f.manualChoice === 'add' || f.manualChoice === 'keep') {
+    // The add/keep pair is about a manual total the booking already has.
+    if (seed.manualPrice !== null && (pv.p.needs === 'manual_choice' || f.manualChoice === 'add' || f.manualChoice === 'keep')) {
       var adds = manualAdditions(b, pv);
       html += '<span class="label" id="ef-mc-l">המחיר הידני אחרי השינוי</span><div class="choices" role="group" aria-labelledby="ef-mc-l">' +
         '<button type="button" data-edit="manual-add" data-add="' + adds + '" aria-pressed="' + (f.manualChoice === 'add') + '">להוסיף את התוספות למחיר הידני (' + money0(seed.manualPrice + adds) + ')</button>' +
@@ -2174,7 +2216,8 @@
   function editResultBlock(b) {
     var r = state.editResult;
     var html = '<div class="result ok" id="edit-result"><p class="title" tabindex="-1">✓ השינויים נשמרו' + (r.retried ? ' (כבר נשמרו קודם)' : '') + '</p>';
-    if (r.invited === false) html += '<p class="warnline">⚠ הזימון ליומן לכתובת החדשה לא נשלח.</p><button type="button" class="btn" data-edit="invite">לשלוח את הזימון שוב</button> ';
+    // The card offers to send it again while it is pending (invitePending); an older web app says nothing.
+    if (r.invited === false) html += '<p class="warnline">⚠ הזימון ליומן לכתובת החדשה לא נשלח.</p>' + (b.invitePending === undefined ? '<button type="button" class="btn" data-edit="invite">לשלוח את הזימון שוב</button> ' : '');
     else if (r.invited) html += '<p>נשלח זימון ליומן לכתובת החדשה.</p>';
     if (r.summaryAsked) html += summaryLine(r.emailed, r.emailError);
     if (r.whatsapp) html += '<a class="btn wa primary" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener">' + waIcon() + 'שליחת עדכון ב-WhatsApp</a><p class="hint">ההודעה כוללת את פרטי השהייה בלבד: בלי מחיר ובלי תנאים.</p>';
@@ -2219,6 +2262,7 @@
     if (!b || !ed) return;
     var pv = editPreview(b, ed), box = $('edit-preview'), choices = $('edit-choices');
     if (box) box.innerHTML = editPreviewInner(b, ed, pv);
+    applyEditErrors(editErrors(ed, pv));
     if (choices && !choices.contains(document.activeElement)) choices.outerHTML = editChoicesBlock(b, ed, pv);
     var save = document.querySelector('#booking-card [data-edit="save"]');
     if (save) {
@@ -2271,6 +2315,7 @@
   function saveEdit() {
     var b = state.card, ed = state.edit;
     var pv = editPreview(b, ed);
+    ed.saveTried = true;
     if (!pv.v.ok || !pv.p.ok) { ed.error = 'יש שדות לתקן.'; renderCard(); focusFirst('#booking-card [aria-invalid="true"], #ef-error'); return; }
     if (pv.p.needs === 'price_needed' || pv.p.needs === 'manual_choice') { ed.error = EDIT_ERRORS[pv.p.needs]; renderCard(); focusFirst('#ef-error'); return; }
     var email = !!ed.f.email.trim();
@@ -2297,7 +2342,7 @@
           ed.error = 'המחירון השתנה מאז התצוגה: הסכום עכשיו ' + money0(res.final) + '. לא נשמר דבר; התצוגה מתעדכנת, בדקו ושמרו שוב.';
           load(true).then(function () { refreshEditPreview(); });
         } else if (res.error === 'invalid') {
-          ed.error = EDIT_ERRORS.invalid + ' (' + Object.keys(res.fields || {}).join(', ') + ')';
+          ed.error = EDIT_ERRORS.invalid + ' (' + Object.keys(res.fields || {}).map(function (k) { return EDIT_FIELD_NAMES[k] || k; }).join(', ') + ')';
         } else if (EDIT_ERRORS[res.error]) {
           ed.error = EDIT_ERRORS[res.error];
           ed.reload = res.error === 'stale';
@@ -2313,13 +2358,13 @@
 
   /** "Invite again": the card's own state as the target, under a new requestId; the web app sees only the invitation missing. */
   function inviteAgain(b) {
-    var f = editStart(b), r = state.editResult;
-    r.inviting = true;
+    var f = editStart(b), r = state.editResult || {};
+    state.inviting = true;
     call('updateBooking', { id: b.id, args: { hash: b.hash, changes: editChanges(f), requestId: requestId() } })
       .then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; })
       .then(function (res) {
+        state.inviting = false;
         if (state.card !== b) return;
-        r.inviting = false;
         if (res.ok) r.invited = res.invited !== false;
         state.cardNote = res.ok ? (r.invited ? 'הזימון נשלח.' : 'הזימון עדיין לא נשלח. נסו שוב מאוחר יותר.') : 'לא הצלחנו לשלוח את הזימון. טענו את הכרטיס מחדש ונסו שוב.';
         announce(state.cardNote);
@@ -2350,8 +2395,10 @@
       ed.f[k] = t.value;
       // A total typed by hand is the owner's choice after a change.
       if (k === 'manualPrice') ed.f.manualChoice = t.value === '' ? '' : 'typed';
-    } else if (x) ed.f.extras[Number(t.getAttribute('data-i'))][x] = t.value;
-    else return;
+    } else if (x) {
+      ed.f.extras[Number(t.getAttribute('data-i'))][x] = t.value;
+      ed.extrasTouched = true;
+    } else return;
     if (x === 'price' || ['checkIn', 'checkOut', 'extraNights'].indexOf(k) >= 0) priceInputsChanged(state.card, ed);
     refreshEditPreview();
     if (k !== 'discountPct' && k !== 'manualPrice' && !x) scheduleEditCheck();
@@ -2392,7 +2439,7 @@
     if (!btn) return;
     var act = btn.getAttribute('data-edit');
     if (act === 'result-close') { state.editResult = null; renderCard(); focusFirst('#booking-card [data-card="edit"]'); return; }
-    if (act === 'invite') { if (state.editResult && !state.editResult.inviting) inviteAgain(b); return; }
+    if (act === 'invite') { if (!state.inviting) inviteAgain(b); return; }
     if (!ed) return;
     if (act === 'reload') {
       state.edit = null;
@@ -2419,7 +2466,7 @@
     var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
     if (act === 'manual-add') { ed.f.manualChoice = 'add'; ed.f.manualPrice = String(seed.manualPrice + Number(btn.getAttribute('data-add'))); }
     else if (act === 'manual-keep') { ed.f.manualChoice = 'keep'; ed.f.manualPrice = String(seed.manualPrice); }
-    else if (act === 'keep-price') { ed.f.manualChoice = 'keep'; ed.f.manualPrice = String(btn.getAttribute('data-price')); }
+    else if (act === 'keep-price') { ed.f.manualChoice = 'kept'; ed.f.manualPrice = String(btn.getAttribute('data-price')); }
     else return;
     renderCard();
     focusFirst(act === 'keep-price' ? '#ef-manualPrice' : '#booking-card [data-edit="' + act + '"]');

@@ -154,7 +154,11 @@ function editPatch_(cur, plan, args) {
   // A title the owner edited in Google Calendar is kept unless the name changes.
   if (String(plan.req.name) !== String(cur.req.name || '')) patch.summary = 'שורשים · ' + plan.req.name;
   if (KEEP_DESCRIPTION_SHAPES.indexOf(cur.shape) === -1) patch.description = guestDescription_(plan.req, plan.range);
-  else if (String(plan.req.notes || '') !== String(cur.req.notes || '')) patch.description = notesInDescription_(cur.item.description, cur.req.notes, plan.req.notes);
+  else if (String(plan.req.notes || '') !== String(cur.req.notes || '')) {
+    patch.description = notesInDescription_(cur.item.description, cur.req.notes, plan.req.notes, function () {
+      return guestDescription_(plan.req, plan.range);
+    });
+  }
   // An email change removes the old address quietly (it never gets a cancellation); the new one is
   // invited by a second PATCH after this one.
   if (plan.emailChanged) {
@@ -163,9 +167,6 @@ function editPatch_(cur, plan, args) {
     patch.attendees = (cur.item.attendees || [])
       .filter(function (a) {
         return String(a.email || '').toLowerCase() !== plan.oldEmail.toLowerCase();
-      })
-      .map(function (a) {
-        return { email: a.email };
       });
   }
   var notify = !plan.emailChanged && args.notifyGuest === true;
@@ -175,15 +176,27 @@ function editPatch_(cur, plan, args) {
 /**
  * The description of a shape the form can't express (kept as it is) with only its "הערות:" line
  * changed: replaced, removed when the notes are cleared, or added before the address. A description
- * edited in Google Calendar's web page is HTML, its lines broken by <br>.
+ * edited in Google Calendar's web page is HTML, its lines broken by <br> and its text escaped, so the
+ * old line is also looked for in its escaped forms. When the old line can't be found at all, the
+ * description is rebuilt (`rebuild`) rather than left with two notes lines or the old one.
  */
-function notesInDescription_(description, oldNotes, newNotes) {
+function notesInDescription_(description, oldNotes, newNotes, rebuild) {
   var text = String(description || '');
   var html = /<[a-z][^>]*>/i.test(text);
   var br = html ? '<br>' : '\n';
-  var line = newNotes ? 'הערות: ' + (html ? esc_(newNotes).replace(/\n/g, '<br>') : newNotes) : '';
-  var old = oldNotes ? 'הערות: ' + (html ? esc_(oldNotes).replace(/\n/g, '<br>') : oldNotes) : '';
-  if (old && text.indexOf(old) >= 0) {
+  var asHtml = function (v) {
+    return esc_(v).replace(/\n/g, '<br>');
+  };
+  var line = newNotes ? 'הערות: ' + (html ? asHtml(newNotes) : newNotes) : '';
+  if (oldNotes) {
+    var forms = [oldNotes, oldNotes.replace(/\n/g, '<br>'), asHtml(oldNotes), asHtml(oldNotes).replace(/'/g, '&#39;'), asHtml(oldNotes).replace(/'/g, '&#039;')];
+    var old = '';
+    forms.forEach(function (form) {
+      ['הערות: ', 'הערות:&nbsp;'].forEach(function (label) {
+        if (!old && text.indexOf(label + form) >= 0) old = label + form;
+      });
+    });
+    if (!old) return rebuild ? rebuild() : text;
     if (line) return text.replace(old, function () { return line; });
     var at = text.indexOf(old);
     var after = text.slice(at + old.length);
@@ -199,12 +212,12 @@ function notesInDescription_(description, oldNotes, newNotes) {
  * Invites the booking's (new) email address: Google emails only that address, and the booking
  * remembers it was invited (`invitedEmail`). Never throws.
  */
-function inviteGuest_(item, email) {
+function inviteGuest_(item, email, oldEmail) {
   try {
+    // The other attendees' entries as they are; the old address (if still there) and the new one out.
+    var drop = [email.toLowerCase(), String(oldEmail || '').toLowerCase()];
     var keep = (item.attendees || []).filter(function (a) {
-      return String(a.email || '').toLowerCase() !== email.toLowerCase();
-    }).map(function (a) {
-      return { email: a.email };
+      return drop.indexOf(String(a.email || '').toLowerCase()) === -1;
     });
     calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'all', fields: 'id' }, { attendees: keep.concat([{ email: email }]), extendedProperties: { private: { invitedEmail: email } } }));
     return true;
@@ -338,7 +351,7 @@ function updateBooking_(id, args) {
     plan = editPlan_(cur, args, list);
     if (plan.equal && !plan.error) {
       // A run that died after its PATCH: only the invitation of a changed address may be missing.
-      if (!plan.attendeesMatch) invited = inviteGuest_(item, plan.newEmail);
+      if (!plan.attendeesMatch) invited = inviteGuest_(item, plan.newEmail, cur.props.invitedEmail);
       invalidateAvailability_();
       patched = item;
     } else {
@@ -352,7 +365,7 @@ function updateBooking_(id, args) {
       assertEventFits_(patch.body);
       patched = calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), patch.query, patch.body));
       notified = patch.notified;
-      if (plan.emailChanged && plan.newEmail) invited = inviteGuest_(patched, plan.newEmail);
+      if (plan.emailChanged && plan.newEmail) invited = inviteGuest_(patched, plan.newEmail, plan.oldEmail);
       invalidateAvailability_();
     }
   } finally {
@@ -459,6 +472,8 @@ function editInfo_(item) {
     editable: cur.editable,
     stayShape: cur.shape,
     edit: cur.editable ? editForm(cur.req, cur.range) : null,
+    // An email change whose invitation has not gone out yet: the card offers to send it again.
+    invitePending: !!cur.req.email && cur.props.invitedEmail !== undefined && String(cur.props.invitedEmail).toLowerCase() !== String(cur.req.email).toLowerCase(),
     request: cur.editable ? cur.req : null,
     range: { start: cur.range.start, end: cur.range.end },
     stay: span.allDay ? null : { start: span.start, end: span.end },
@@ -491,7 +506,8 @@ function updateRequest_(id, args) {
     item = findRequest_(id);
     if (!item) return { ok: false, error: 'not_found' };
     var props = eventProps_(item);
-    if (props.status !== 'pending') return { ok: false, error: 'stale' };
+    // A pending request, or one whose hold ran out (still approvable); anything else is decided.
+    if (props.status !== 'pending' && props.status !== 'expired') return { ok: false, error: 'not_pending' };
     req = requestOf_(props);
     if (!req.stayType) return { ok: false, error: 'not_found' };
     var agreedNow = sharedAgreedPrice_(props);

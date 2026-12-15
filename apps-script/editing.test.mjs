@@ -407,7 +407,10 @@ test('a pending request\'s limited edit: name, contact, notes and an agreed pric
   assert.equal(h.ctx.updateRequest_('q1', { hash: r.hash, changes: { agreedPrice: 1.5 } }).fields.agreedPrice, 'invalid');
   assert.equal(h.ctx.updateRequest_('q1', { hash: r.hash, changes: { email: 'x' } }).fields.email, 'invalid');
   h.reqCal.get('q1').extendedProperties.shared.status = 'expired';
-  assert.equal(h.ctx.updateRequest_('q1', { hash: r.hash, changes: { name: 'שוב' } }).error, 'stale', 'no longer pending');
+  const expired = h.ctx.updateRequest_('q1', { hash: r.hash, changes: { name: 'שוב' } });
+  assert.equal(expired.ok, true, 'a request whose hold ran out may still be approved, and edited');
+  h.reqCal.get('q1').extendedProperties.shared.status = 'declined';
+  assert.equal(h.ctx.updateRequest_('q1', { hash: expired.hash, changes: { name: 'שוב ושוב' } }).error, 'not_pending', 'anything else is decided');
   assert.equal(h.ctx.updateRequest_('nope', { changes: {} }).error, 'not_found');
 });
 
@@ -590,4 +593,41 @@ test('a pending request opened from search shows its agreed price', () => {
   h.ctx.cancelledRows_ = () => [];
   const card = h.ctx.getBooking_('1080').booking;
   assert.deepEqual([card.priceNow, card.priceAgreed, card.agreedPrice], [1900, true, 1900]);
+});
+
+test('a failed invitation stays pending on the card until it goes out; the invitation keeps the other attendees\' entries', () => {
+  const others = [{ email: 'dana@example.com', responseStatus: 'accepted' }, { email: 'friend@example.com', responseStatus: 'accepted' }];
+  const h = harness({ events: [booking('b1', couple(), ['2027-03-09', '2027-03-11'], { attendees: others })], failInvite: true });
+  const r = edit(h, 'b1', { email: 'new@example.com' });
+  assert.equal(r.invited, false);
+  assert.equal(h.ctx.getBooking_('', 'b1').booking.invitePending, true, 'still offered after the result is closed');
+  const fixed = harness({ events: [clone(h.event('b1'))] });
+  edit(fixed, 'b1', {});
+  assert.deepEqual(fixed.seen.patches[0].body.attendees, [{ email: 'friend@example.com', responseStatus: 'accepted' }, { email: 'new@example.com' }], 'the friend\'s entry kept as it was');
+  assert.equal(fixed.ctx.getBooking_('', 'b1').booking.invitePending, false);
+  const plain = harness({ events: [booking('b2', couple({ ref: '1005' }), ['2027-03-09', '2027-03-11'])] });
+  assert.equal(plain.ctx.getBooking_('', 'b2').booking.invitePending, false, 'an email never changed: nothing pending');
+  const cased = harness({ events: [booking('b3', couple({ ref: '1006', email: 'New@Example.com' }), ['2027-03-09', '2027-03-11'], { priv: { invitedEmail: 'new@example.com' } })] });
+  assert.equal(cased.ctx.getBooking_('', 'b3').booking.invitePending, false, 'case-insensitive');
+});
+
+test('a manual booking asked for the list\'s price is refused when there is no list price to quote', () => {
+  const h = harness({ list: null });
+  h.ctx.newRef_ = () => '1090';
+  h.ctx.conflictsFor_ = () => [];
+  const r = h.ctx.closeDates_({ kind: 'phone', start: '2027-03-09', end: '2027-03-10', stayType: 'couple', name: 'טל', phone: '0501111111', email: '', adults: 2, price: 1050, useListPrice: true, note: '' });
+  assert.deepEqual({ ...r }, { ok: false, error: 'price_needed' });
+  assert.equal(h.seen.posts.length, 0);
+  const combined = harness();
+  combined.ctx.conflictsFor_ = () => [];
+  assert.equal(combined.ctx.closeDates_({ kind: 'phone', start: '2027-03-08', end: '2027-03-10', stayType: 'bride_combined', name: 'כלה', phone: '0501111111', email: '', adults: 2, price: 1, useListPrice: true, note: '' }).error, 'price_needed', 'the package has no list price');
+});
+
+test('the notes line is found in an escaped HTML description; one that can\'t be found has the description rebuilt', () => {
+  const ctx = harness().ctx;
+  const html = 'א<br>הערות:&nbsp;&quot;מאוחר&quot; &amp; שקט<br><br>כתובת: ב';
+  assert.equal(ctx.notesInDescription_(html, '"מאוחר" & שקט', 'מוקדם'), 'א<br>הערות: מוקדם<br><br>כתובת: ב');
+  assert.equal(ctx.notesInDescription_("א<br>הערות: it&#39;s<br>כתובת", "it's", ''), 'א<br>כתובת');
+  assert.equal(ctx.notesInDescription_('א\nשונה ביד\n\nכתובת: ב', 'ישן', '', () => 'נבנה מחדש'), 'נבנה מחדש', 'cleared, the old line not there: rebuilt');
+  assert.equal(ctx.notesInDescription_('א\nשונה ביד', 'ישן', 'חדש', () => 'נבנה מחדש'), 'נבנה מחדש', 'never two notes lines');
 });

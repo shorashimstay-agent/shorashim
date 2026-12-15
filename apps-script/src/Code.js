@@ -1098,6 +1098,8 @@ function adminData_() {
       // card starts from it. And the hash the request's limited edit is checked against.
       agreedPrice: sharedAgreedPrice_(props),
       hash: requestHash_(props),
+      // pending or expired (both may still be approved and edited).
+      status: String(props.status || ''),
       createdAt: createdAt,
       whatsapp: req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', קיבלנו את בקשת ההזמנה שלך בשורשים') : '',
       campaign: campaignLabel(campaignOf_(props.campaign)),
@@ -1695,7 +1697,9 @@ function closeDates_(args) {
     var base = c.price;
     if (c.useListPrice) {
       var quoted = stayQuote(currentPrices_('').prices, { stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end, adults: c.adults }, { start: c.start, end: c.end });
-      base = quoted && quoted.price !== null ? quoted.price : 0;
+      // No list to quote from (or no list price for the package): refused, so the owner types one.
+      if (!quoted || quoted.price === null) return { ok: false, error: 'price_needed' };
+      base = quoted.price;
     }
     pricing = createPricing(base, c.discountPct);
     if (pricing.final !== null && pricing.final > PHONE_PRICE_MAX) return { ok: false, error: 'invalid', fields: { price: 'invalid' } };
