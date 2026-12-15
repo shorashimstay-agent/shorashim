@@ -184,7 +184,8 @@ function getBooking_(ref, id) {
   card.agreedPrice = agreedOf_(x.props);
   card.source = x.props.source || (x.kind === 'request' ? 'website' : 'manual');
   card.numbered = isNumericRef_(x.ref);
-  card.summaryPending = !!(x.ref && pendingSummaries_()[x.ref]);
+  var pendingNow = pendingSummaries_();
+  card.summaryPending = !!((x.ref && pendingNow[x.ref]) || (x.refAlias && pendingNow[x.refAlias]));
   card.whatsapp = req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', ') : '';
   return { ok: true, booking: card };
 }
@@ -251,7 +252,7 @@ function numberedDescription_(description, ref) {
   var line = 'מספר הזמנה: ' + ref;
   // A description edited in Google Calendar's web page is HTML, its lines broken by <br>: the number
   // line is found after the start, a line break or a <br>, and ends at the next line break or tag.
-  var found = /(^|\n|<br\s*\/?>)מספר הזמנה: [^<\n]*/;
+  var found = /(^|\n|<br\s*\/?>|>)מספר הזמנה:(?: |&nbsp;)[^<\n]*/i;
   if (found.test(text)) return text.replace(found, function (all, before) { return before + line; });
   var html = /<[a-z][^>]*>/i.test(text);
   return text ? text + (html ? '<br>' : '\n') + line : line;
