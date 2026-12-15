@@ -91,7 +91,7 @@ function sameStay_(a, b) {
  * The WhatsApp text the owner sends on approving a website request: the facts and a friendly line,
  * nothing from the terms (guest communication stays clean, user decision 15.12.2026).
  */
-function approvalText_(req, agreedPrice) {
+function approvalText_(req) {
   var what = STAY_TYPES[req.stayType].label + ', ' + stayDatesShort_(req);
   // No price either: prices are discussed with the owner, not stated in messages (user, 15.12.2026).
   return 'שלום ' + req.name + ', ההזמנה שלכם בשורשים אושרה (' + what + '). מחכים לכם!';
@@ -116,7 +116,7 @@ function declineText_(req) {
 function decisionWhatsapp_(d) {
   if (!d || !d.phone || !STAY_TYPES[d.stayType]) return '';
   try {
-    return waLink_(d.phone, d.result === 'approved' ? approvalText_(d, d.agreed) : declineText_(d));
+    return waLink_(d.phone, d.result === 'approved' ? approvalText_(d) : declineText_(d));
   } catch (e) {
     // One odd entry must never break the console overview or the sheet mirror.
     return '';
@@ -129,22 +129,12 @@ function shekels_(n) {
 }
 
 /**
- * The price line of a summary. An agreed price (set on approval, or a booking made in the console,
- * whose amount is what was agreed) is the total; a website estimate is labelled as one; no price at
- * all (0 or missing) says it will be agreed.
+ * Whether a booking's price is agreed: set on approval, or a booking made in the console (whose
+ * amount is what was agreed). It decides the email's opening line; the price itself is never sent.
  */
-function summaryPriceRow_(req, props) {
-  var pricing = null;
-  try {
-    pricing = props && props.pricing ? JSON.parse(props.pricing) : null;
-  } catch (e) {
-    pricing = null;
-  }
-  if (pricing && pricing.agreed && Number(pricing.final) > 0) return ['מחיר כולל', shekels_(pricing.final)];
-  var estimate = Number(req.estimate) || 0;
-  if (props && props.source === 'console' && estimate > 0) return ['מחיר כולל', shekels_(estimate)];
-  if (estimate > 0) return ['הערכת מחיר', shekels_(estimate) + ' (לפי האתר; את המחיר הסופי נסכם איתכם)'];
-  return ['מחיר', 'נסכם איתכם'];
+function agreedBooking_(req, props) {
+  if (agreedOf_(props) > 0) return true;
+  return !!(props && props.source === 'console' && Number(req.estimate) > 0);
 }
 
 /** The summary's subject, lines and rows for a stored booking. */
@@ -156,7 +146,7 @@ function summaryContent_(req, props) {
     else rows.push(['', line]);
   });
   // The price decides the opening line only; it is not stated in the email (user decision, 15.12.2026).
-  var agreedRow = summaryPriceRow_(req, props)[0] === 'מחיר כולל';
+  var agreedRow = agreedBooking_(req, props);
   rows.push(['כתובת', ADDRESS]);
   rows.push(['טלפון ו-WhatsApp', CONTACT_PHONE]);
   rows.push(['תנאי ההזמנה', TERMS_URL]);

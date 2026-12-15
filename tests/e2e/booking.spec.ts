@@ -350,7 +350,8 @@ test('S1: owner approves from the admin sheet', async ({ page }) => {
   // The checkbox path refreshes the sheet before returning.
   expect((await requestRows(cfg)).find((r) => r.ref === ref)?.status).toBe('אושרה ✓');
   expect((await bookingRows(cfg)).some((r) => r.ref === ref)).toBe(true);
-  if (guestA) await waitFor('invite email to guest A', async () => (await guestA!.messages(`"${name}" newer_than:1d`))[0], 180_000);
+  // The invitation is the message with a calendar part (the summary names the guest too).
+  if (guestA) await waitFor('invite email to guest A', async () => (await guestA!.messages(`"${name}" newer_than:1d`)).find((m) => m.types.includes('text/calendar')), 180_000);
 });
 
 test('S3 + S2: ticking ביצוע without an action does nothing; then the owner declines from the sheet', async ({ page }) => {
@@ -804,7 +805,7 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
     expect(mail.text).toContain(`מספר הזמנה: ${ref}`);
     expect(mail.text).toContain('מ-15:00');
     expect(mail.text).toContain('עד 11:00');
-    expect(mail.text, 'no price in guest messages').not.toContain('₪');
+    expect(mail.text, 'no price in guest messages').not.toMatch(/₪|מחיר/);
     expect(mail.text).toContain('051-500-6613');
     expect(mail.text).not.toContain(notes.slice(0, 40));
   });
@@ -831,7 +832,7 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
         const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
         return found.length ? found : null;
       }, 180_000);
-      expect(mail.text, 'no price in guest messages').not.toContain('₪');
+      expect(mail.text, 'no price in guest messages').not.toMatch(/₪|מחיר/);
     }
     // Without the flag (an unticked box, or an older console page): booked, no summary.
     const quiet = await api.console('block', { args: { requestId: `e2e-phone-nosum-${runTag}`, kind: 'phone', start: addDays(slot(14), 3), end: addDays(slot(14), 4), stayType: 'couple', name: guestName('בלי סיכום'), phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '' } });

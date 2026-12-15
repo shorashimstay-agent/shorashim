@@ -684,8 +684,8 @@
     return '<div><dt>הגעה</dt><dd>' + he(r.start) + ' · 15:00</dd></div><div><dt>עזיבה</dt><dd>' + he(r.end) + ' · 11:00</dd></div>';
   }
 
-  // Under the agreed price: what the guest will see as the total, and a warning when it is far from the
-  // site's estimate (a typo like 38000 for 3800).
+  // Under the agreed price: what will be stored, and a warning when it is far from the site's estimate
+  // (a typo like 38000 for 3800).
   function agreedEcho(price, estimate) {
     if (!(price > 0)) return '';
     var far = estimate > 0 && (price > estimate * 2 || price < estimate / 2);
@@ -716,7 +716,7 @@
           '<input id="agreed-' + index + '" data-agreed type="number" inputmode="numeric" min="1" step="1" value="' + esc(state.confirming.agreed || '') + '" aria-describedby="agreed-hint-' + index + (state.confirming.agreedError ? ' agreed-err-' + index + '" aria-invalid="true"' : '"') + (busy ? ' disabled' : '') + '>' +
           (state.confirming.agreedError ? '<p class="fielderr" id="agreed-err-' + index + '">' + esc(state.confirming.agreedError) + '</p>' : '') +
           '<div data-agreed-echo>' + agreedEcho(Number(state.confirming.agreed), r.estimate) + '</div>' +
-          '<p class="hint" id="agreed-hint-' + index + '">יישמר בהזמנה ויופיע כאן ובכרטיס ההזמנה. המחיר לא נשלח לאורח/ת.</p>' : '') +
+          '<p class="hint" id="agreed-hint-' + index + '">יישמר בהזמנה ויופיע כאן ובכרטיס ההזמנה. המחיר ותנאי הביטול לא נשלחים לאורח/ת; אותם מסכמים בשיחה.</p>' : '') +
         '<div class="actions two"><button type="button" class="btn ' + (approve ? 'primary' : 'danger primary') + '" data-action="confirm" ' + (busy ? 'disabled' : '') + '>' +
         (busy ? 'שומרים…' : approve ? 'כן, לאשר' : 'כן, לדחות') + '</button>' +
         '<button type="button" class="btn quiet" data-action="cancel" ' + (busy ? 'disabled' : '') + '>ביטול</button></div></div>';
@@ -753,7 +753,7 @@
         (res.invited ? summaryLine(res.emailed, res.emailError) : '') +
         (res.agreedIgnored ? '<p class="warnline">⚠ המחיר שהוזן עכשיו לא נשמר: ההזמנה נוצרה כבר בניסיון הקודם, ' + (res.agreedKept ? 'עם המחיר ' + money(res.agreedKept) + '.' : 'בלי מחיר מוסכם.') + '</p>' : '');
     } else if (res.kind === 'invalid') {
-      html += '<p class="title">המחיר המוסכם לא תקין, והבקשה לא אושרה. מחיר בשקלים שלמים, בין 1 ל-100,000.</p>';
+      html += '<p class="title">המחיר המוסכם לא תקין, והבקשה לא אושרה. מחיר בשקלים שלמים, בין 1 ל-' + PHONE_PRICE_MAX.toLocaleString('en-US') + '.</p>';
     } else if (res.kind === 'already_approved') {
       html += '<p class="title">הבקשה של ' + esc(res.name) + ' כבר אושרה, וההזמנה נמצאת ביומן. אי אפשר לדחות אותה מכאן; לביטול יש להשתמש בלשונית ההזמנות.</p><p>אם לאורח/ת לא נשלח סיכום, אפשר לשלוח אותו מלשונית ההזמנות.</p>';
     } else if (res.kind === 'declined') {
@@ -767,7 +767,8 @@
     }
     if (res.whatsapp) {
       html += '<a class="btn wa primary" href="' + esc(res.whatsapp) + '" target="_blank" rel="noopener">' + waIcon() +
-        (res.kind === 'approved' ? 'שליחת אישור ב-WhatsApp' : 'שליחת דחייה ב-WhatsApp') + '</a> ';
+        (res.kind === 'approved' ? 'שליחת אישור ב-WhatsApp' : 'שליחת דחייה ב-WhatsApp') + '</a> ' +
+        (res.kind === 'approved' ? '<p class="hint">ההודעה לא כוללת מחיר ותנאי ביטול; אותם מסכמים עם האורח/ת בשיחה.</p>' : '');
     }
     return html + '<button type="button" class="btn quiet" data-dismiss="' + esc(res.id) + '">סגירה</button></div>';
   }
