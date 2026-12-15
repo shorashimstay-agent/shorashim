@@ -1666,6 +1666,7 @@
   function openBooking(ref, id, opener) {
     var seq = state.cardSeq = (state.cardSeq || 0) + 1;
     state.cardOpener = opener || null;
+    state.card = null; // answers for the previous card no longer apply
     $('booking-card').innerHTML = '<div class="panel"><p class="what">טוענים…</p></div>';
     call('getBooking', { id: id, args: { ref: ref } }).then(function (res) {
       if (seq !== state.cardSeq) return; // a newer card was asked for
@@ -1674,7 +1675,7 @@
       renderCard();
       var h = document.querySelector('#booking-card h3');
       if (h) { h.setAttribute('tabindex', '-1'); h.focus(); }
-    }, function () { $('booking-card').innerHTML = '<div class="panel"><p class="warnline">אין חיבור. נסו שוב.</p></div>'; });
+    }, function () { if (seq === state.cardSeq) $('booking-card').innerHTML = '<div class="panel"><p class="warnline">אין חיבור. נסו שוב.</p></div>'; });
   }
   function renderCard() {
     var b = state.card;
@@ -1721,7 +1722,7 @@
       focusFirst('#booking-card [data-card="number"]');
       call('assignNumber', { id: b.id, args: { requestId: requestId() } }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
         state.cardBusy = false;
-        if (state.card !== b) { if (res.ok) load(true); return; } // another card is open now
+        if (state.card !== b) { if (state.card) renderCard(); if (res.ok) load(true); return; } // another card is open now
         if (res.ok) { b.refAlias = res.refAlias || b.ref; b.ref = res.ref; b.numbered = true; state.cardNote = 'הוקצה מספר ' + res.ref + '.'; }
         else state.cardNote = res.error === 'in_progress' ? 'ההקצאה עוד מתבצעת. רעננו בעוד רגע ובדקו.' : 'לא הצלחנו להקצות מספר. נסו שוב.';
         renderCard();

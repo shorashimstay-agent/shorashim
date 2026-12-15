@@ -197,7 +197,7 @@ test('numbering rewrites only the number line of the description as the event ha
   const { ctx, props } = load();
   const { bookings } = calendar(ctx);
   bookings[2].description = 'הגעה: 21.12.2026 מ-15:00 (הוזז ביד)\nמשהו שהבעלים כתבה\nמספר הזמנה: SH-AB12C';
-  props.setProperty('summaryPending:SH-AB12C', new Date().toISOString());
+  props.setProperty('summaryPending:SH-AB12C', new Date(Date.now() - 600000).toISOString()); // not a send still running
   const patches = [];
   ctx.calendarRequest_ = (key, method, p, query, body) => ({ body });
   ctx.calendarCall_ = (r) => { patches.push(r); return {}; };
@@ -217,4 +217,32 @@ test('indexing never overwrites a shared request that no longer reads; it is lis
   const r = ctx.indexRefs_(false);
   assert.deepEqual([...r.skipped], ['b6']);
   assert.equal(patched.some((x) => x.p === '/b6'), false);
+});
+
+test('the number line is found in a description edited in Google Calendar (HTML, <br> lines)', () => {
+  const { ctx } = load();
+  assert.equal(ctx.numberedDescription_('הגעה: 1.1<br>מספר הזמנה: SH-AB12C<br>הערה שלי', '1050'), 'הגעה: 1.1<br>מספר הזמנה: 1050<br>הערה שלי');
+  assert.equal(ctx.numberedDescription_('<b>שלום</b>', '1050'), '<b>שלום</b><br>מספר הזמנה: 1050');
+  assert.equal(ctx.numberedDescription_('שורה\nמספר הזמנה: SH-X', '1050'), 'שורה\nמספר הזמנה: 1050');
+  assert.equal(ctx.numberedDescription_('', '1050'), 'מספר הזמנה: 1050');
+});
+
+test('numbering: a hand-made event gets only its ref; an unreadable shared request is never overwritten; a refused patch takes no number', () => {
+  const { ctx, props } = load();
+  const { bookings } = calendar(ctx);
+  bookings.push({ id: 'm1', iCalUID: 'm1', summary: 'ידני', start: { date: '2027-06-01' }, end: { date: '2027-06-02' }, extendedProperties: {} });
+  bookings.push({ id: 'u1', iCalUID: 'u1', start: { date: '2027-06-05' }, end: { date: '2027-06-06' }, extendedProperties: { private: {}, shared: { source: 'website', request: '{"cut' } } });
+  const patches = [];
+  ctx.calendarRequest_ = (k, m, p, q, body) => ({ body });
+  ctx.calendarCall_ = (r) => { patches.push(r); return {}; };
+  ctx.assignNumber_('m1');
+  assert.deepEqual(Object.keys(patches[0].body.extendedProperties.private), ['ref']);
+  assert.equal(patches[0].body.description, undefined);
+  ctx.assignNumber_('u1');
+  assert.equal(patches[1].body.extendedProperties.private.request, undefined, 'the cut shared request stays as it is');
+  assert.equal(patches[1].body.extendedProperties.shared, undefined);
+  const before = props.getProperty('bookingSeq');
+  ctx.assertEventFits_ = () => { throw new Error('property_too_long:request'); };
+  assert.throws(() => ctx.assignNumber_('b3'));
+  assert.equal(props.getProperty('bookingSeq'), before, 'no number used up');
 });

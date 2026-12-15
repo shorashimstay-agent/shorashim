@@ -205,7 +205,7 @@ function assignNumber_(id) {
     var req = requestOf_(props);
     var current = String(props.ref || req.ref || '');
     if (isNumericRef_(current)) return { ok: true, ref: current, unchanged: true };
-    var ref = nextBookingNumber_();
+    var ref = 'pending';
     var priv = { ref: ref };
     if (current) priv.refAlias = current;
     var patch = { extendedProperties: { private: priv } };
@@ -222,12 +222,17 @@ function assignNumber_(id) {
       patch.description = numberedDescription_(item.description, ref);
     }
     assertEventFits_(patch);
+    // The number is taken only now, once the patch is known to fit: a refused patch leaves no gap.
+    ref = nextBookingNumber_();
+    priv.ref = ref;
+    if (priv.request) priv.request = JSON.stringify(Object.assign(JSON.parse(priv.request), { ref: ref }));
+    if (patch.description) patch.description = numberedDescription_(item.description, ref);
     calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, patch));
     logEvent_('booking.numbered', { ref: ref, id: item.iCalUID, why: current ? 'was ' + current : '' }, 'console');
     // An unfinished summary's marker follows the booking to its new number.
     var store = PropertiesService.getScriptProperties();
     var marker = current ? store.getProperty(SUMMARY_PENDING_PREFIX + current) : null;
-    if (marker) {
+    if (marker && Date.now() - Date.parse(marker) >= 120000) {
       store.setProperty(SUMMARY_PENDING_PREFIX + ref, marker);
       store.deleteProperty(SUMMARY_PENDING_PREFIX + current);
     }
@@ -244,8 +249,12 @@ function assignNumber_(id) {
 function numberedDescription_(description, ref) {
   var text = String(description || '');
   var line = 'מספר הזמנה: ' + ref;
-  if (/^מספר הזמנה: .*$/m.test(text)) return text.replace(/^מספר הזמנה: .*$/m, line);
-  return text ? text + '\n' + line : line;
+  // A description edited in Google Calendar's web page is HTML, its lines broken by <br>: the number
+  // line is found after the start, a line break or a <br>, and ends at the next line break or tag.
+  var found = /(^|\n|<br\s*\/?>)מספר הזמנה: [^<\n]*/;
+  if (found.test(text)) return text.replace(found, function (all, before) { return before + line; });
+  var html = /<[a-z][^>]*>/i.test(text);
+  return text ? text + (html ? '<br>' : '\n') + line : line;
 }
 
 /**
