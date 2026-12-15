@@ -17,6 +17,7 @@ function load(globals = {}) {
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Code.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/EventLog.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(here, 'src/Summary.js'), 'utf8'), ctx);
   return ctx;
 }
 
@@ -403,7 +404,7 @@ test('the campaign tag is its own property, and a booking keeps the request priv
   assert.deepEqual(JSON.parse(props.campaign), { source: 'meta', campaign: 'כלות' });
   assert.equal(JSON.parse(props.request).campaign, undefined, 'the tag never grows the request property');
   assert.equal(ctx.requestProps_({ ref: 'SH-2' }, null).campaign, undefined);
-  assert.deepEqual(JSON.parse(JSON.stringify(ctx.bookingPrivate_('{"ref":"SH-1"}', '{"source":"meta"}'))), { request: '{"ref":"SH-1"}', campaign: '{"source":"meta"}' });
-  assert.deepEqual(JSON.parse(JSON.stringify(ctx.bookingPrivate_('{"ref":"SH-1"}', ''))), { request: '{"ref":"SH-1"}' });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.bookingPrivate_({ ref: 'SH-1' }, '{"source":"meta"}'))), { request: '{"ref":"SH-1"}', ref: 'SH-1', campaign: '{"source":"meta"}' });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.bookingPrivate_({ ref: 'SH-1' }, ''))), { request: '{"ref":"SH-1"}', ref: 'SH-1' });
   assert.equal(ctx.campaignOf_('not json'), null);
 });

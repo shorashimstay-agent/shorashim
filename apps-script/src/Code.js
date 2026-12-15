@@ -69,6 +69,10 @@ function doPost(e) {
     if (body.action === 'testFireHoldReminder' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
       return json_(testFireHoldReminder_(String(body.ref || '')));
     }
+    if (body.action === 'testFailRequestDelete' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+      PropertiesService.getScriptProperties().setProperty(TEST_FAIL_REQUEST_DELETE_KEY, '1');
+      return json_({ ok: true });
+    }
     if (body.action === 'testResetConsoleLock' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
       CacheService.getScriptCache().remove(CONSOLE_FAILS_KEY);
       return json_({ ok: true, reset: true });
@@ -260,7 +264,7 @@ function itemSpanEvent_(item) {
   var props = eventProps_(item);
   if (props.request) {
     try {
-      var req = JSON.parse(props.request);
+      var req = requestOf_(props);
       if (req && STAY_TYPES[req.stayType]) {
         var range = itemRange_(item);
         // From the event's dates as they are now: the owner may have moved it in Google Calendar.
@@ -386,7 +390,7 @@ function markExpired_(item) {
   // This can run under the script lock (conflictsFor_). Logging adds tens of milliseconds, once per
   // expired request, so it stays here rather than being carried out of the lock.
   try {
-    var req = JSON.parse(props.request || '{}');
+    var req = requestOf_(props);
     logEvent_('request.expired', { ref: req.ref, id: item.iCalUID, start: req.start, end: req.end, nights: req.nights });
   } catch (ignored) {}
 }
@@ -931,10 +935,19 @@ function recordDecision_(result, req, whatsapp, campaignSource) {
   props.setProperty(DECISIONS_KEY, fitDecisions_(list));
 }
 
-/** A website booking's private properties: the request and, when there is one, the campaign tag. */
-function bookingPrivate_(request, campaignRaw) {
-  var priv = { request: request };
+/**
+ * A website booking's private properties: the request (notes in their own property), its number as an
+ * index (`ref`, which the Calendar API can filter on), the campaign tag when there is one, and the
+ * pricing when the owner set an agreed price on approval.
+ */
+function bookingPrivate_(req, campaignRaw, agreedPrice) {
+  var parts = splitRequest_(req);
+  var priv = { request: parts.request, ref: String(req.ref || '') };
+  if (parts.notes) priv.notes = parts.notes;
   if (campaignOf_(campaignRaw)) priv.campaign = campaignRaw;
+  if (Number(agreedPrice) > 0) {
+    priv.pricing = JSON.stringify({ base: Number(req.estimate) || 0, extras: [], discountPct: 0, manualPrice: Number(agreedPrice), final: Number(agreedPrice), agreed: true });
+  }
   return priv;
 }
 
@@ -1011,7 +1024,7 @@ function adminData_() {
   var reminders = remindersForConsole_();
   var requests = lists.requests.map(function (item) {
     var props = eventProps_(item);
-    var req = JSON.parse(props.request || '{}');
+    var req = requestOf_(props);
     var range = itemRange_(item);
     var createdAt = props.createdAt || '';
     return {
@@ -1064,9 +1077,10 @@ function adminData_() {
         campaignSource: d.campaignSource || '',
       };
     });
+  var pendingSummary = pendingSummaries_();
   var bookings = lists.bookings.map(function (item) {
     var props = eventProps_(item);
-    var req = JSON.parse(props.request || '{}');
+    var req = requestOf_(props);
     var range = itemRange_(item);
     var startsAt = itemSpanEvent_(item).start;
     var cancellable = isCancellable_(item, props) && nowLocal < startsAt;
@@ -1107,6 +1121,8 @@ function adminData_() {
       notes: req.notes || (props.kind === 'phone' ? props.note || '' : ''),
       estimate: req.estimate || 0,
       ref: req.ref || '',
+      // The summary email was started and never finished (an execution that died mid-send).
+      summaryPending: !!(req.ref && pendingSummary[req.ref]),
       whatsapp: req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', ') : '',
     };
   });
@@ -1267,7 +1283,15 @@ function consoleSigned_(body) {
 
 function consoleCall_(body) {
   if (body.op === 'overview') return consoleOverview_();
-  if (body.op === 'decide') return decideAndRecord_(body.decision, String(body.id || ''), false, 'console');
+  if (body.op === 'decide') return decideAndRecord_(body.decision, String(body.id || ''), false, 'console', body.args || {});
+  // The booking summary, on demand from the bookings list (unlimited, once per click).
+  if (body.op === 'sendSummary') return consoleOnce_('sendSummary', body.args && body.args.requestId, function () {
+    var item = findBooking_(String(body.id || ''));
+    if (!item) return { ok: false, error: 'not_found' };
+    return logConsole_('sendSummary', body.id, sendBookingSummary_(item, 'console'));
+  });
+  // Read-only: which future stays the new hours rules would change, and any clash (Summary.js).
+  if (body.op === 'hoursReport') return hoursReport_();
   // Logged inside consoleOnce_, so a retry that only replays the stored result is not logged again.
   if (body.op === 'block') return consoleOnce_('block', body.args && body.args.requestId, function () {
     return logConsole_('block', '', closeDates_(body.args || {}));
@@ -1536,8 +1560,9 @@ function closingEvent_(c, ref) {
     estimate: c.price,
     ref: ref,
   };
-  // Private: the guest may be invited, and attendees can see shared properties.
-  priv.request = JSON.stringify(req);
+  // Private: the guest may be invited, and attendees can see shared properties. The ref is an index.
+  priv.request = splitRequest_(req).request;
+  if (ref) priv.ref = String(ref);
   var booking = {
     summary: 'שורשים · ' + c.name,
     description: guestDescription_(req),
@@ -1575,6 +1600,7 @@ function closeDates_(args) {
     if (conflicts.length) return { ok: false, error: 'unavailable', nights: conflicts };
     var ref = c.kind === 'phone' ? newRef_() : '';
     var event = closingEvent_(c, ref);
+    assertEventFits_(event);
     var query = { fields: 'id,iCalUID', sendUpdates: c.kind === 'phone' && c.email ? 'all' : 'none' };
     created = calendarCall_(calendarRequest_('bookings', 'post', '', query, event));
     if (replaced) calendarCall_(calendarRequest_('bookings', 'delete', '/' + encodeURIComponent(replaced.id), { sendUpdates: 'none' }));
@@ -1591,6 +1617,13 @@ function closeDates_(args) {
     result.ref = ref;
     result.invited = !!c.email;
     result.whatsapp = waLink_(c.phone, 'שלום ' + c.name + ', ההזמנה שלך בשורשים נקבעה (' + stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end }) + '). מחכים לכם!');
+    // The summary only when the owner ticked it; an older console page sends no flag and gets none.
+    if (c.email && args.sendSummary === true) {
+      var made = findBooking_(created.iCalUID);
+      var sent = made ? sendBookingSummary_(made, 'console') : { ok: false, emailed: false, error: 'not_found' };
+      result.emailed = !!sent.emailed;
+      if (!sent.emailed) result.emailError = sent.error || 'send';
+    }
   }
   return result;
 }
@@ -1685,7 +1718,7 @@ function cancelBooking_(id, args) {
     props = eventProps_(item);
     if (!isCancellable_(item, props)) return { ok: false, error: 'not_cancellable' };
     range = itemRange_(item);
-    req = JSON.parse(props.request || '{}');
+    req = requestOf_(props);
     var nowLocal = fmt_(new Date(), "yyyy-MM-dd'T'HH:mm");
     var startsAt = itemSpanEvent_(item).start;
     if (nowLocal >= startsAt) return { ok: false, error: 'started' };
@@ -1952,7 +1985,7 @@ function createRequestOnce_(body) {
         start: { date: req.start },
         end: { date: req.end },
         // The campaign tag is its own property, so it never grows the request's.
-        extendedProperties: { shared: requestProps_(req, check.campaign, createdAt) },
+        extendedProperties: { shared: fittedProps_(requestProps_(req, check.campaign, createdAt)) },
       })
     ).iCalUID;
     mark('createEvent');
@@ -2057,8 +2090,8 @@ function stayLines_(req) {
     lines.push('עזיבה: ' + heDate_(req.checkOut) + ' עד ' + WEDDING_NIGHT_CHECK_OUT);
   } else {
     var nights = daysBetween(req.checkIn, req.checkOut);
-    lines.push('הגעה: ' + heDate_(req.checkIn) + ' מ-15:00');
-    lines.push('עזיבה: ' + heDate_(req.checkOut) + ' עד 11:00 (' + (nights === 1 ? 'לילה אחד' : nights + ' לילות') + ')');
+    lines.push('הגעה: ' + heDate_(req.checkIn) + ' מ-' + hhmm(CHECK_IN_MINUTES));
+    lines.push('עזיבה: ' + heDate_(req.checkOut) + ' עד ' + hhmm(CHECK_OUT_MINUTES) + ' (' + (nights === 1 ? 'לילה אחד' : nights + ' לילות') + ')');
   }
   lines.push('מספר אורחים: ' + req.adults);
   if (req.participants) lines.push('משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): ' + req.participants);
@@ -2072,7 +2105,11 @@ function fridayNote_(date) {
 
 /** The request event's properties: the request, its state, and the campaign tag when there is one. */
 function requestProps_(req, campaign, createdAt) {
-  var props = { request: JSON.stringify(req), createdAt: createdAt || new Date().toISOString(), status: 'pending' };
+  // The notes are their own property, so a note full of quotes or line breaks can't push the request's
+  // JSON past Google's 1024 characters; the ref is shared too, as an index for lookups.
+  var parts = splitRequest_(req);
+  var props = { request: parts.request, ref: String(req.ref || ''), createdAt: createdAt || new Date().toISOString(), status: 'pending' };
+  if (parts.notes) props.notes = parts.notes;
   if (campaign) props.campaign = JSON.stringify(campaign);
   return props;
 }
@@ -2195,7 +2232,7 @@ function decisionState_(id, sig) {
   if (!requestIsLive_(id)) return { status: 'not_found' };
   var ev = calendar_('requests').getEventById(id);
   if (!ev) return { status: 'not_found' };
-  var req = JSON.parse(ev.getTag('request') || '{}');
+  var req = requestOf_({ request: ev.getTag('request'), notes: ev.getTag('notes') });
   if (!req.stayType) return { status: 'not_found' };
   return {
     status: 'open',
@@ -2222,8 +2259,13 @@ function decide(action, id, sig) {
 /**
  * syncMirrors: refresh the spreadsheets before returning (the sheet's own checkbox) or shortly after.
  * actor (email, console or sheet) is where the owner decided, for the event log.
+ * args.agreedPrice (console only): the price agreed with the guest, stored on the booking and shown
+ * as the total in the summary.
+ * After a fresh approval the guest gets the booking summary by email. It is sent after the decision
+ * is cached and outside the lock: a retry replays the cached result and sends nothing, and a failed
+ * send never undoes the approval. The cached result is then updated with the outcome.
  */
-function decideAndRecord_(action, id, syncMirrors, actor) {
+function decideAndRecord_(action, id, syncMirrors, actor, args) {
   if (action !== 'approve' && action !== 'decline') return { ok: false, error: 'bad_request' };
   var cache = CacheService.getScriptCache();
   var key = 'decided:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(id)));
@@ -2232,11 +2274,21 @@ function decideAndRecord_(action, id, syncMirrors, actor) {
     var stored = JSON.parse(previous);
     return stored.action === action ? stored.result : { ok: false, error: 'not_found' };
   }
-  var result = decideOnce_(action, id);
+  var agreed = args && Number(args.agreedPrice) > 0 ? Math.round(Number(args.agreedPrice)) : 0;
+  var result = decideOnce_(action, id, agreed);
+  var booked = result.bookingId || '';
+  delete result.bookingId;
   if (result.ok) logEvent_('request.' + result.result, { ref: result.ref, id: id, start: result.start, end: result.end, nights: result.nights, invited: result.invited }, actor);
   else logEvent_('request.decision_failed', { id: id, action: action, error: result.error }, actor);
   if (result.ok) {
     cache.put(key, JSON.stringify({ action: action, result: result }), 3600);
+    if (result.result === 'approved' && result.invited && booked) {
+      var item = findBooking_(booked);
+      var sent = item ? sendBookingSummary_(item, actor) : { ok: false, emailed: false, error: 'not_found' };
+      result.emailed = !!sent.emailed;
+      if (!sent.emailed) result.emailError = sent.error || 'send';
+      cache.put(key, JSON.stringify({ action: action, result: result }), 3600);
+    }
     if (syncMirrors) refreshMirrors_('sheet decision');
     else scheduleMirrorRefresh_();
   }
@@ -2252,18 +2304,32 @@ function forgetReminder_(id) {
   }
 }
 
-function decideOnce_(action, id) {
+function decideOnce_(action, id, agreedPrice) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     if (!requestIsLive_(id)) return { ok: false, error: 'not_found' };
     var ev = calendar_('requests').getEventById(id);
     if (!ev) return { ok: false, error: 'not_found' };
-    var req = JSON.parse(ev.getTag('request') || '{}');
+    var req = requestOf_({ request: ev.getTag('request'), notes: ev.getTag('notes') });
     if (!req.stayType) return { ok: false, error: 'not_found' };
     var campaignRaw = ev.getTag('campaign');
     var campaign = campaignOf_(campaignRaw);
     var campaignSource = campaign ? campaign.source || '' : '';
+    var approveLink = waLink_(req.phone, 'שלום ' + req.name + ', ההזמנה שלך בשורשים אושרה (' + stayDatesShort_(req) + '). מחכים לכם!');
+
+    // An earlier approval that created the booking and then failed to delete the request: the booking
+    // exists, so finish that approval rather than refusing the retry as "unavailable". A decline in
+    // this state can't undo the booking; it reports that and also releases the leftover request.
+    var existing = req.ref ? findBookingByRef_(req.ref) : null;
+    if (existing) {
+      ev.deleteEvent();
+      forgetReminder_(id);
+      invalidateAvailability_();
+      recordDecision_('approved', req, approveLink, campaignSource);
+      if (action === 'decline') return { ok: false, error: 'already_approved', ref: req.ref };
+      return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, bookingId: existing.iCalUID, retried: true };
+    }
 
     if (action === 'decline') {
       ev.deleteEvent();
@@ -2284,17 +2350,19 @@ function decideOnce_(action, id) {
       start: { date: req.start },
       end: { date: req.end },
       // The guest is invited to this event and attendees can see shared properties: the request
-      // (name, phone, notes) and the campaign tag are private, readable only from this account.
-      extendedProperties: { shared: { source: 'website' }, private: bookingPrivate_(ev.getTag('request'), campaignRaw) },
+      // (name, phone, notes), the ref index, the pricing and the campaign tag are private, readable
+      // only from this account.
+      extendedProperties: { shared: { source: 'website' }, private: bookingPrivate_(req, campaignRaw, agreedPrice) },
     };
+    assertEventFits_(booking);
     if (req.email) booking.attendees = [{ email: req.email }];
-    calendarCall_(calendarRequest_('bookings', 'post', '', { sendUpdates: req.email ? 'all' : 'none', fields: 'id' }, booking));
+    var created = calendarCall_(calendarRequest_('bookings', 'post', '', { sendUpdates: req.email ? 'all' : 'none', fields: 'id,iCalUID' }, booking));
+    testFailRequestDeleteOnce_();
     ev.deleteEvent();
     forgetReminder_(id);
     invalidateAvailability_();
-    var approveLink = waLink_(req.phone, 'שלום ' + req.name + ', ההזמנה שלך בשורשים אושרה (' + stayDatesShort_(req) + '). מחכים לכם!');
     recordDecision_('approved', req, approveLink, campaignSource);
-    return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights };
+    return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, bookingId: created.iCalUID };
   } finally {
     lock.releaseLock();
   }

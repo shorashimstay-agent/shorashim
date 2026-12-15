@@ -1,0 +1,229 @@
+// The booking summary (Summary.js) and the request storage it relies on, run in Node with stand-ins
+// for the Google services. The staging suite (tests/e2e) checks the real email and calendar.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+function load(globals = {}) {
+  const ctx = vm.createContext({ console: { log() {}, warn() {}, error() {} }, CONFIG: { adminSheetId: 'sheet', ownerEmail: 'owner@example.com' }, ...globals });
+  vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
+  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  return ctx;
+}
+
+/** Script Properties in memory. */
+function memoryProps() {
+  const m = new Map();
+  return {
+    getProperty: (k) => (m.has(k) ? m.get(k) : null),
+    setProperty: (k, v) => m.set(k, String(v)),
+    deleteProperty: (k) => m.delete(k),
+    getProperties: () => Object.fromEntries(m),
+    map: m,
+  };
+}
+
+const longNotes = (kind) => (kind === 'quotes' ? '"'.repeat(450) : kind === 'backslashes' ? '\\'.repeat(450) : 'א\n'.repeat(225));
+
+test('a request with the longest notes still fits: the notes are their own property', () => {
+  const ctx = load();
+  for (const kind of ['quotes', 'backslashes', 'lines']) {
+    const req = { stayType: 'bride_combined', checkIn: '2027-06-09', checkOut: '2027-06-10', start: '2027-06-08', end: '2027-06-10', nights: 2, adults: 3, participants: 6,
+      name: 'א'.repeat(80), phone: '+972 (52) 123-4567-890', email: 'a'.repeat(100) + '@example.com', notes: longNotes(kind), lang: 'he', estimate: 3800, ref: '1001' };
+    assert.ok(JSON.stringify(req).length > 1024, 'the old single property would have been cut by Google');
+    const props = ctx.requestProps_(req, null, '2026-12-16T10:00:00Z');
+    assert.doesNotThrow(() => ctx.fittedProps_(props), kind);
+    assert.equal(JSON.parse(props.request).notes, undefined);
+    assert.equal(props.notes, req.notes);
+    assert.equal(props.ref, '1001');
+    assert.equal(ctx.requestOf_(props).notes, req.notes, 'read back whole');
+    const priv = ctx.bookingPrivate_(req, '', 0);
+    assert.doesNotThrow(() => ctx.assertPropsFit_(priv), kind);
+    assert.equal(ctx.requestOf_(priv).notes, req.notes);
+  }
+});
+
+test('older events keep their notes inside the request, and are read the same way', () => {
+  const ctx = load();
+  assert.equal(ctx.requestOf_({ request: JSON.stringify({ ref: 'SH-ABCDE', notes: 'ישן' }) }).notes, 'ישן');
+  assert.equal(ctx.requestOf_({ request: 'not json' }).ref, undefined);
+  assert.equal(ctx.requestOf_({}).ref, undefined);
+});
+
+test('a value longer than the calendar keeps is refused, never written cut', () => {
+  const ctx = load();
+  assert.doesNotThrow(() => ctx.assertPropsFit_({ a: 'x'.repeat(1024) }));
+  assert.throws(() => ctx.assertPropsFit_({ a: 'x'.repeat(1025) }), /property_too_long:a/);
+  assert.throws(() => ctx.assertEventFits_({ extendedProperties: { private: { request: 'x'.repeat(2000) } } }), /property_too_long:request/);
+});
+
+test('an agreed price on approval is stored as the booking pricing', () => {
+  const ctx = load();
+  const priv = ctx.bookingPrivate_({ ref: '1002', estimate: 3400 }, '', 3800);
+  assert.deepEqual(JSON.parse(priv.pricing), { base: 3400, extras: [], discountPct: 0, manualPrice: 3800, final: 3800, agreed: true });
+  assert.equal(ctx.bookingPrivate_({ ref: '1002', estimate: 3400 }, '', 0).pricing, undefined);
+});
+
+test('the summary price line: agreed total, a console price, a labelled estimate, or none', () => {
+  const ctx = load();
+  const agreed = JSON.stringify({ final: 3800, agreed: true });
+  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 3400 }, { pricing: agreed })], ['מחיר כולל', '₪3,800']);
+  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'console' })], ['מחיר כולל', '₪1,200']);
+  assert.match(ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'website' })[1], /^הערכת מחיר לפי האתר: ₪1,200\. המחיר הסופי כפי שסוכם איתך\.$/);
+  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 0 }, { source: 'console' })], ['מחיר', 'המחיר ייקבע איתך']);
+  assert.deepEqual([...ctx.summaryPriceRow_({}, { pricing: JSON.stringify({ final: 0, agreed: true }) })], ['מחיר', 'המחיר ייקבע איתך']);
+});
+
+test('the summary carries the number, the hours from the rules, the price, and nothing internal', () => {
+  const sent = [];
+  const props = memoryProps();
+  const ctx = load({
+    MailApp: { sendEmail: (o) => sent.push(o) },
+    PropertiesService: { getScriptProperties: () => props },
+  });
+  ctx.logEvent_ = () => {};
+  const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-04', start: '2027-09-02', end: '2027-09-04', nights: 2, adults: 2, participants: 0, name: 'דנה', phone: '0521234567', email: 'guest@example.com', estimate: 1500, ref: '1003' };
+  const item = { extendedProperties: { shared: { source: 'console', kind: 'phone' }, private: { request: JSON.stringify(req), note: 'סוד פנימי', ref: '1003' } } };
+  const r = ctx.sendBookingSummary_(item, 'console');
+  assert.deepEqual({ ...r }, { ok: true, emailed: true });
+  assert.equal(sent.length, 1);
+  const m = sent[0];
+  assert.equal(m.to, 'guest@example.com');
+  assert.equal(m.name, 'שורשים');
+  assert.equal(m.replyTo, 'owner@example.com');
+  assert.match(m.subject, /1003/);
+  assert.match(m.body, /מספר הזמנה: 1003/);
+  assert.match(m.body, /מ-15:00/);
+  assert.match(m.body, /עד 11:00/);
+  assert.match(m.body, /מחיר כולל: ₪1,500/);
+  assert.doesNotMatch(m.body + m.htmlBody, /סוד פנימי/, 'the internal note never reaches the guest');
+  assert.doesNotMatch(m.body, /0521234567/, "the guest's own phone is not repeated");
+  assert.equal(props.map.size, 0, 'the pending marker is cleared after sending');
+});
+
+test('a failed send says why, clears its marker, and throws nothing', () => {
+  const props = memoryProps();
+  const ctx = load({
+    MailApp: { sendEmail: () => { throw new Error('Service invoked too many times for one day: email.'); } },
+    PropertiesService: { getScriptProperties: () => props },
+  });
+  ctx.logEvent_ = () => {};
+  const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', email: 'g@example.com', ref: '1004' };
+  const r = ctx.sendBookingSummary_({ extendedProperties: { shared: {}, private: { request: JSON.stringify(req) } } }, 'console');
+  assert.deepEqual({ ...r }, { ok: false, emailed: false, error: 'quota' });
+  assert.equal(props.map.size, 0);
+  const none = ctx.sendBookingSummary_({ extendedProperties: { private: { request: JSON.stringify({ ...req, email: '' }) } } }, 'console');
+  assert.equal(none.error, 'no_email');
+});
+
+test('a summary that never finished shows as pending', () => {
+  const props = memoryProps();
+  props.setProperty('summaryPending:1005', '2026-12-16T10:00:00Z');
+  props.setProperty('other', 'x');
+  const ctx = load({ PropertiesService: { getScriptProperties: () => props } });
+  assert.deepEqual({ ...ctx.pendingSummaries_() }, { 1005: '2026-12-16T10:00:00Z' });
+});
+
+/** decideAndRecord_ with decideOnce_ and the summary stubbed: what is sent and what is cached. */
+function decideHarness(decided, summary) {
+  const cache = new Map();
+  const ctx = load({
+    CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v) }) },
+    Utilities: { base64EncodeWebSafe: (b) => String(b), computeDigest: (_a, s) => s, DigestAlgorithm: { SHA_256: 'sha' } },
+  });
+  const calls = { once: 0, sent: 0, agreed: [] };
+  ctx.logEvent_ = () => {};
+  ctx.scheduleMirrorRefresh_ = () => {};
+  ctx.decideOnce_ = (_a, _id, agreed) => { calls.once++; calls.agreed.push(agreed); return { ...decided }; };
+  ctx.findBooking_ = (id) => ({ id });
+  ctx.sendBookingSummary_ = () => { calls.sent++; return summary; };
+  return { ctx, calls, cache };
+}
+
+test('approval sends the summary once; a retry replays the result and sends nothing', () => {
+  const { ctx, calls } = decideHarness({ ok: true, result: 'approved', invited: true, ref: '1006', bookingId: 'b1' }, { ok: true, emailed: true });
+  const first = ctx.decideAndRecord_('approve', 'r1', false, 'console', { agreedPrice: '3800' });
+  assert.equal(first.emailed, true);
+  assert.equal(first.bookingId, undefined, 'the internal booking id is not returned');
+  const again = ctx.decideAndRecord_('approve', 'r1', false, 'console', {});
+  assert.equal(again.emailed, true, 'the cached result carries the outcome');
+  assert.equal(calls.once, 1);
+  assert.equal(calls.sent, 1);
+  assert.deepEqual(calls.agreed, [3800]);
+});
+
+test('a failed summary never undoes the approval, and the outcome is cached', () => {
+  const { ctx } = decideHarness({ ok: true, result: 'approved', invited: true, ref: '1007', bookingId: 'b2' }, { ok: false, emailed: false, error: 'send' });
+  const r = ctx.decideAndRecord_('approve', 'r2', false, 'sheet');
+  assert.equal(r.ok, true);
+  assert.equal(r.result, 'approved');
+  assert.equal(r.emailed, false);
+  assert.equal(r.emailError, 'send');
+  assert.equal(ctx.decideAndRecord_('approve', 'r2', false, 'sheet').emailError, 'send');
+});
+
+test('no email, or a decline, sends no summary', () => {
+  const a = decideHarness({ ok: true, result: 'approved', invited: false, ref: '1008', bookingId: 'b3' }, { ok: true, emailed: true });
+  a.ctx.decideAndRecord_('approve', 'r3', false, 'email');
+  assert.equal(a.calls.sent, 0);
+  const d = decideHarness({ ok: true, result: 'declined', ref: '1009' }, { ok: true, emailed: true });
+  d.ctx.decideAndRecord_('decline', 'r4', false, 'console');
+  assert.equal(d.calls.sent, 0);
+});
+
+test('the hours report: the new rules, incl. Friday, against the current spans', () => {
+  const ctx = load();
+  const span = (t, w) => ({ ...ctx.newStaySpan_(t, w, '') });
+  // Wednesday 24.02.2027 (SH-DTSDT's wedding): the combined package now arrives at 15:00.
+  assert.deepEqual(span('bride_combined', '2027-02-24'), { start: '2027-02-23T15:00', end: '2027-02-25T13:00' });
+  assert.deepEqual(span('bride_night_day', '2027-02-24'), { start: '2027-02-23T15:00', end: '2027-02-24T16:00' });
+  assert.deepEqual(span('bride_day', '2027-02-24'), { start: '2027-02-24T08:00', end: '2027-02-24T16:00' });
+  assert.deepEqual(span('bride_day_wedding_night', '2027-02-24'), { start: '2027-02-24T08:00', end: '2027-02-25T13:00' });
+  // Friday 26.02.2027: Thursday 15:00, out Friday 11:00 or Saturday 13:00.
+  assert.deepEqual(span('bride_day', '2027-02-26'), { start: '2027-02-25T15:00', end: '2027-02-26T11:00' });
+  assert.deepEqual(span('bride_night_day', '2027-02-26'), { start: '2027-02-25T15:00', end: '2027-02-26T11:00' });
+  assert.deepEqual(span('bride_day_wedding_night', '2027-02-26'), { start: '2027-02-25T15:00', end: '2027-02-27T13:00' });
+  assert.deepEqual(span('bride_combined', '2027-02-26'), { start: '2027-02-25T15:00', end: '2027-02-27T13:00' });
+  // Couple stays and wedding nights are unchanged.
+  assert.deepEqual({ ...ctx.newStaySpan_('couple', '2027-09-02', '2027-09-03') }, { ...ctx.staySpan('couple', '2027-09-02', '2027-09-03') });
+  assert.deepEqual({ ...ctx.newStaySpan_('wedding_night', '2027-02-26', '2027-02-27') }, { ...ctx.staySpan('wedding_night', '2027-02-26', '2027-02-27') });
+});
+
+/** decideOnce_ against an approval whose booking already exists (the earlier try failed mid-way). */
+function retryHarness() {
+  const ctx = load({ LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) } });
+  const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', ref: '1010' };
+  const seen = { deleted: 0, posted: 0, forgot: 0, recorded: [] };
+  ctx.requestIsLive_ = () => true;
+  ctx.calendar_ = () => ({ getEventById: () => ({ getTag: (k) => (k === 'request' ? JSON.stringify(req) : null), deleteEvent: () => seen.deleted++ }) });
+  ctx.findBookingByRef_ = (ref) => (ref === '1010' ? { iCalUID: 'existing' } : null);
+  ctx.conflictsFor_ = () => ['2027-09-02'];
+  ctx.calendarCall_ = () => { seen.posted++; return {}; };
+  ctx.forgetReminder_ = () => seen.forgot++;
+  ctx.invalidateAvailability_ = () => {};
+  ctx.recordDecision_ = (r) => seen.recorded.push(r);
+  return { ctx, seen };
+}
+
+test('a retried approval whose booking exists finishes it instead of reporting a conflict', () => {
+  const { ctx, seen } = retryHarness();
+  const r = ctx.decideOnce_('approve', 'req1', 0);
+  assert.equal(r.ok, true);
+  assert.equal(r.result, 'approved');
+  assert.equal(r.bookingId, 'existing');
+  assert.equal(r.retried, true);
+  assert.deepEqual(seen, { deleted: 1, posted: 0, forgot: 1, recorded: ['approved'] });
+});
+
+test('a decline after such a half-done approval reports it and releases the leftover request', () => {
+  const { ctx, seen } = retryHarness();
+  const r = ctx.decideOnce_('decline', 'req1', 0);
+  assert.deepEqual({ ...r }, { ok: false, error: 'already_approved', ref: '1010' });
+  assert.equal(seen.deleted, 1, 'the request stops blocking');
+  assert.equal(seen.forgot, 1, 'and gets no hold reminder');
+});

@@ -1,0 +1,263 @@
+/**
+ * The booking summary emailed to the guest (ClickUp z8r3fec8mu), and the helpers it needs:
+ * - reading a stored request (its notes now live in their own property, see requestOf_);
+ * - guarding calendar property sizes (Google keeps 1024 characters of a value and silently drops the
+ *   rest, measured on staging 15.12.2026, so an over-long value is refused before it is written);
+ * - finding a booking by its number (the `ref` property index);
+ * - the read-only hours report the hours change (P2) is gated on.
+ * The email goes out through guestEmail_ (GuestMail.js), never inside the script lock, and never
+ * undoes the approval or booking that sent it.
+ */
+
+var PROPERTY_MAX_CHARS = 1024;
+var SUMMARY_PENDING_PREFIX = 'summaryPending:';
+var TERMS_URL = 'https://shorashimstay.com/terms/';
+
+/**
+ * The request stored on an event. Its guest notes are a separate property (`notes`) on events made
+ * since 16.12.2026, because notes full of quotes or line breaks could push the request's JSON past the
+ * property limit; older events still carry them inside the JSON.
+ */
+function requestOf_(props) {
+  var req;
+  try {
+    req = JSON.parse((props && props.request) || '{}');
+  } catch (e) {
+    req = {};
+  }
+  if (!req || typeof req !== 'object') req = {};
+  if (props && typeof props.notes === 'string') req.notes = props.notes;
+  return req;
+}
+
+/** The request's JSON without its notes, and the notes on their own: what an event stores. */
+function splitRequest_(req) {
+  var copy = {};
+  Object.keys(req).forEach(function (k) {
+    if (k !== 'notes') copy[k] = req[k];
+  });
+  return { request: JSON.stringify(copy), notes: String(req.notes || '') };
+}
+
+/** Throws when a property value would be cut by Google, naming the key; never writes a cut value. */
+function assertPropsFit_(props) {
+  Object.keys(props || {}).forEach(function (k) {
+    var v = props[k];
+    if (v !== null && v !== undefined && String(v).length > PROPERTY_MAX_CHARS) throw new Error('property_too_long:' + k);
+  });
+}
+
+/** Every extended-property map of an event body, checked. */
+function assertEventFits_(body) {
+  var ext = (body && body.extendedProperties) || {};
+  assertPropsFit_(ext.shared);
+  assertPropsFit_(ext.private);
+}
+
+/**
+ * The booking event with this number in the bookings calendar, or null. New events carry a private
+ * `ref` property, which the Calendar API can filter on; older ones only have it inside the request, so
+ * those are found by reading the calendar's bookings from a year back.
+ */
+function findBookingByRef_(ref) {
+  ref = String(ref || '');
+  if (!ref) return null;
+  var page = calendarCall_(calendarRequest_('bookings', 'get', '', {
+    privateExtendedProperty: 'ref=' + ref,
+    showDeleted: 'false',
+    singleEvents: 'true',
+    fields: 'items(id,iCalUID,status,summary,created,start,end,extendedProperties,attendees(email),recurringEventId)',
+  }));
+  var hit = (page.items || []).filter(function (item) {
+    return item.status !== 'cancelled';
+  })[0];
+  if (hit) return hit;
+  var lists = listEvents_(['bookings'], addDays(today_(), -365), addDays(today_(), 800));
+  return (lists.bookings || []).filter(function (item) {
+    return requestOf_(eventProps_(item)).ref === ref;
+  })[0] || null;
+}
+
+/** ₪1,234 */
+function shekels_(n) {
+  return '₪' + Number(n).toLocaleString('en-US');
+}
+
+/**
+ * The price line of a summary. An agreed price (set on approval, or a booking made in the console,
+ * whose amount is what was agreed) is the total; a website estimate is labelled as one; no price at
+ * all (0 or missing) says it will be agreed.
+ */
+function summaryPriceRow_(req, props) {
+  var pricing = null;
+  try {
+    pricing = props && props.pricing ? JSON.parse(props.pricing) : null;
+  } catch (e) {
+    pricing = null;
+  }
+  if (pricing && pricing.agreed && Number(pricing.final) > 0) return ['מחיר כולל', shekels_(pricing.final)];
+  var estimate = Number(req.estimate) || 0;
+  if (props && props.source === 'console' && estimate > 0) return ['מחיר כולל', shekels_(estimate)];
+  if (estimate > 0) return ['מחיר', 'הערכת מחיר לפי האתר: ' + shekels_(estimate) + '. המחיר הסופי כפי שסוכם איתך.'];
+  return ['מחיר', 'המחיר ייקבע איתך'];
+}
+
+/** The summary's subject, lines and rows for a stored booking. */
+function summaryContent_(req, props) {
+  var rows = [['מספר הזמנה', String(req.ref || '')]];
+  stayLines_(req).forEach(function (line) {
+    var at = line.indexOf(': ');
+    if (at > 0) rows.push([line.slice(0, at), line.slice(at + 2)]);
+    else rows.push(['', line]);
+  });
+  rows.push(summaryPriceRow_(req, props));
+  rows.push(['כתובת', ADDRESS]);
+  rows.push(['טלפון ו-WhatsApp', CONTACT_PHONE]);
+  rows.push(['תנאי ההזמנה והביטול', TERMS_URL]);
+  return {
+    subject: 'ההזמנה שלך בשורשים אושרה · מספר ' + req.ref,
+    // guestEmail_ puts the lines first and the table after them, so everything said in prose comes first.
+    lines: [
+      'שלום ' + req.name + ',',
+      'שמחים לאשר את ההזמנה שלך בשורשים. הפרטים מופיעים למטה.',
+      'לשינויים או לשאלות אפשר להשיב למייל הזה או לכתוב לנו ב-WhatsApp למספר ' + CONTACT_PHONE + '. מחכים לך!',
+    ],
+    rows: rows,
+  };
+}
+
+/**
+ * Emails the summary of a booking event to its guest. Never throws. Marks the booking "summary
+ * pending" (a Script Property) before sending and clears it after, so if the execution dies mid-way
+ * the console shows the summary was not sent. Logged without personal data.
+ * @returns {{ ok: boolean, emailed: boolean, error?: string }}
+ */
+function sendBookingSummary_(item, actor) {
+  var props = eventProps_(item);
+  var req = requestOf_(props);
+  if (!req.ref || !STAY_TYPES[req.stayType]) return { ok: false, emailed: false, error: 'not_a_booking' };
+  if (!req.email) return { ok: false, emailed: false, error: 'no_email' };
+  var store = PropertiesService.getScriptProperties();
+  var marker = SUMMARY_PENDING_PREFIX + req.ref;
+  try {
+    store.setProperty(marker, new Date().toISOString());
+  } catch (e) {
+    console.error('summary marker not set', e);
+  }
+  var content = summaryContent_(req, props);
+  // Hebrew only for now: the stay lines are Hebrew, and the form doesn't send lang 'en' yet.
+  var sent = guestEmail_(req.email, 'he', content.subject, content.lines, { rows: content.rows });
+  try {
+    store.deleteProperty(marker);
+  } catch (e) {
+    console.error('summary marker not cleared', e);
+  }
+  logEvent_(sent.ok ? 'summary.sent' : 'summary.failed', { ref: req.ref, emailed: !!sent.ok, error: sent.error || '' }, actor || 'console');
+  return sent.ok ? { ok: true, emailed: true } : { ok: false, emailed: false, error: sent.error };
+}
+
+/** The refs whose summary was started and never finished (an execution that died mid-send). */
+function pendingSummaries_() {
+  var all = PropertiesService.getScriptProperties().getProperties();
+  var out = {};
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf(SUMMARY_PENDING_PREFIX) === 0) out[k.slice(SUMMARY_PENDING_PREFIX.length)] = all[k];
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hours report (read-only). The owner's new hours rules (ClickUp z8r3feb5cv, 15.12.2026) take effect
+// in a later release; this report shows, before that release, which future bookings and requests
+// would change and whether any would clash. NEW_HOURS_ is a copy of the new rules kept here on
+// purpose, so the report can compare the live rules with them.
+
+var NEW_HOURS_ = {
+  prepStart: '08:00',
+  prepEnd: '16:00',
+  nightBeforeIn: '15:00',
+  combinedIn: '15:00',
+  weddingNightOut: '13:00',
+  fridayIn: '15:00',
+  fridayNoNightOut: '11:00',
+};
+
+/** The span a stay type would hold under the new rules, keyed by the wedding date. */
+function newStaySpan_(stayType, checkIn, checkOut) {
+  var h = NEW_HOURS_;
+  var type = STAY_TYPES[stayType];
+  if (type && type.wedding && stayType !== 'wedding_night') {
+    var friday = new Date(toDayNumber(checkIn) * 86400000).getUTCDay() === 5;
+    var withNight = stayType === 'bride_day_wedding_night' || stayType === 'bride_combined';
+    if (friday) {
+      return withNight
+        ? { start: addDays(checkIn, -1) + 'T' + h.fridayIn, end: addDays(checkIn, 1) + 'T' + h.weddingNightOut }
+        : { start: addDays(checkIn, -1) + 'T' + h.fridayIn, end: checkIn + 'T' + h.fridayNoNightOut };
+    }
+    if (stayType === 'bride_day') return { start: checkIn + 'T' + h.prepStart, end: checkIn + 'T' + h.prepEnd };
+    if (stayType === 'bride_night_day') return { start: addDays(checkIn, -1) + 'T' + h.nightBeforeIn, end: checkIn + 'T' + h.prepEnd };
+    if (stayType === 'bride_day_wedding_night') return { start: checkIn + 'T' + h.prepStart, end: addDays(checkIn, 1) + 'T' + h.weddingNightOut };
+    return { start: addDays(checkIn, -1) + 'T' + h.combinedIn, end: addDays(checkIn, 1) + 'T' + h.weddingNightOut };
+  }
+  return staySpan(stayType, checkIn, checkOut);
+}
+
+/**
+ * Future bookings and requests: each one's span now and under the new rules, the ones that change,
+ * and every pair that would overlap under the new rules. No personal data beyond the ref and type.
+ */
+function hoursReport_() {
+  var today = today_();
+  var lists = listEvents_(['bookings', 'requests', 'channels'], today, addDays(today, 800));
+  var rows = [];
+  ['bookings', 'requests', 'channels'].forEach(function (key) {
+    (lists[key] || []).forEach(function (item) {
+      var props = eventProps_(item);
+      if (key === 'requests' && props.status === 'expired') return;
+      var range = itemRange_(item);
+      var now = itemSpanEvent_(item);
+      var req = requestOf_(props);
+      var next = now;
+      var stored = STAY_TYPES[req.stayType] && range.nights <= 2 && (!STAY_TYPES[req.stayType].wedding || (range.start < req.checkIn && req.checkIn < range.end));
+      if (stored) next = spanEvent(newStaySpan_(req.stayType, req.checkIn, req.checkOut));
+      rows.push({
+        calendar: key,
+        ref: req.ref || '',
+        kind: props.kind || (props.source === 'website' ? 'website' : ''),
+        stayType: req.stayType || '',
+        weddingDate: STAY_TYPES[req.stayType] && STAY_TYPES[req.stayType].wedding ? req.checkIn : '',
+        friday: !!(STAY_TYPES[req.stayType] && STAY_TYPES[req.stayType].wedding && new Date(toDayNumber(req.checkIn) * 86400000).getUTCDay() === 5),
+        now: { start: now.start, end: now.end },
+        next: { start: next.start, end: next.end },
+        changes: now.start !== next.start || now.end !== next.end,
+      });
+    });
+  });
+  var clashes = [];
+  for (var i = 0; i < rows.length; i++) {
+    for (var j = i + 1; j < rows.length; j++) {
+      var a = rows[i].next;
+      var b = rows[j].next;
+      if (a.start < b.end && b.start < a.end) clashes.push([rows[i].ref || rows[i].calendar, rows[j].ref || rows[j].calendar]);
+    }
+  }
+  return { ok: true, today: today, rows: rows, changed: rows.filter(function (r) { return r.changes; }), clashes: clashes };
+}
+
+/** The props, checked against the property limit (throws rather than letting Google cut a value). */
+function fittedProps_(props) {
+  assertPropsFit_(props);
+  return props;
+}
+
+// Staging only: one approval fails right after creating the booking, before deleting the request, so
+// the suite can check that the retry finishes the approval (tests/e2e). Armed by the signed
+// testFailRequestDelete hook; never set in production (CONFIG.testHooks is false there).
+var TEST_FAIL_REQUEST_DELETE_KEY = 'testFailRequestDelete';
+function testFailRequestDeleteOnce_() {
+  if (CONFIG.testHooks !== true) return;
+  var store = PropertiesService.getScriptProperties();
+  if (store.getProperty(TEST_FAIL_REQUEST_DELETE_KEY) !== '1') return;
+  store.deleteProperty(TEST_FAIL_REQUEST_DELETE_KEY);
+  throw new Error('test: request delete failed');
+}
