@@ -69,13 +69,13 @@ function historyAdd_(ref, eventId, action, field, oldValue, newValue, actor) {
 
 /** The pending rows, as { id, ...row }, oldest first. */
 function pendingHistory_() {
-  var store = PropertiesService.getScriptProperties();
-  return store.getKeys().filter(function (k) {
+  var all = PropertiesService.getScriptProperties().getProperties();
+  return Object.keys(all).filter(function (k) {
     return k.indexOf(HISTORY_PREFIX) === 0;
   }).sort().map(function (k) {
     var row = {};
     try {
-      row = JSON.parse(store.getProperty(k) || '{}');
+      row = JSON.parse(all[k] || '{}');
     } catch (e) {
       row = {};
     }
@@ -133,6 +133,9 @@ function flushHistory_() {
       return !known[r.id] && r.ts && !isNaN(Date.parse(r.ts));
     });
     if (fresh.length) {
+      // getRange never grows a sheet (a new tab has 1000 rows): add rows first, or the flush fails forever.
+      var need = last + fresh.length - sheet.getMaxRows();
+      if (need > 0) sheet.insertRowsAfter(sheet.getMaxRows(), Math.max(need, 500));
       sheet.getRange(last + 1, 1, fresh.length, HISTORY_COLUMNS.length).setValues(fresh.map(function (r) {
         return [r.id, r.ts, fmt_(new Date(r.ts), 'dd.MM.yyyy HH:mm:ss'), r.ref, r.eventId, r.actor, r.action, r.field, r.old, r.new].map(text_);
       }));
@@ -160,6 +163,7 @@ function flushHistory_() {
  * HISTORY_MAX_ROWS_SHOWN. "אושרה" and "פג תוקף" are kept once.
  */
 function historyOf_(keys) {
+  var partial = false;
   var want = {};
   keys.filter(Boolean).forEach(function (k) {
     want[String(k)] = true;
@@ -182,6 +186,7 @@ function historyOf_(keys) {
       }
     } catch (err) {
       console.error('history not read', err);
+      partial = true;
     }
   }
   pendingHistory_().forEach(function (r) {
@@ -201,7 +206,7 @@ function historyOf_(keys) {
     }
     out.push({ ts: r.ts, actor: r.actor, action: r.action, field: r.field, old: r.old, new: r.new });
   });
-  return { rows: out.slice(-HISTORY_MAX_ROWS_SHOWN), cut: out.length > HISTORY_MAX_ROWS_SHOWN };
+  return { rows: out.slice(-HISTORY_MAX_ROWS_SHOWN), cut: out.length > HISTORY_MAX_ROWS_SHOWN, partial: partial };
 }
 
 // ---------------------------------------------------------------------------------------------
