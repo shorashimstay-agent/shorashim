@@ -175,7 +175,7 @@ function editPatch_(cur, plan, args) {
     var kept = desc;
     if (normText_(plan.req.notes) !== normText_(cur.req.notes)) desc = notesInDescription_(desc, normText_(cur.req.notes), normText_(plan.req.notes), rebuild);
     if (Number(plan.req.adults) !== Number(cur.req.adults)) desc = lineInDescription_(desc, 'מספר אורחים:', cur.req.adults, plan.req.adults, rebuild);
-    if (Number(plan.req.participants || 0) !== Number(cur.req.participants || 0)) desc = lineInDescription_(desc, 'משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע):', cur.req.participants || '', plan.req.participants || '', rebuild);
+    if (Number(plan.req.participants || 0) !== Number(cur.req.participants || 0)) desc = lineInDescription_(desc, 'משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע):', cur.req.participants || '', plan.req.participants || '', rebuild, 'הערות:');
     if (desc !== kept) patch.description = desc;
   }
   // An email change removes the old address quietly (it never gets a cancellation); the new one is
@@ -199,9 +199,9 @@ function editPatch_(cur, plan, args) {
  * added before the address. A description edited in Google Calendar's web page is HTML, its lines
  * broken by <br> and its text escaped, so the old line is also looked for in its escaped forms. When
  * the old line can't be found at all, the description is rebuilt (`rebuild`) rather than left with
- * two such lines or the old one.
+ * two such lines or the old one. A new line goes before `beforeLabel`'s line when there is one.
  */
-function lineInDescription_(description, label, oldValue, newValue, rebuild) {
+function lineInDescription_(description, label, oldValue, newValue, rebuild, beforeLabel) {
   var text = String(description || '');
   var html = /<[a-z][^>]*>/i.test(text);
   var br = html ? '<br>' : '\n';
@@ -226,6 +226,9 @@ function lineInDescription_(description, label, oldValue, newValue, rebuild) {
     return text.slice(0, at) + (after.indexOf(br) === 0 ? after.slice(br.length) : after);
   }
   if (!line) return text;
+  // A new line goes before `beforeLabel`'s line when there is one (stayLines_' order), else before the address.
+  var next = beforeLabel ? text.indexOf(br + beforeLabel) : -1;
+  if (next >= 0) return text.slice(0, next) + br + line + text.slice(next);
   var address = text.indexOf(br + br + 'כתובת:');
   if (address >= 0) return text.slice(0, address) + br + line + text.slice(address);
   return text ? text + br + line : line;

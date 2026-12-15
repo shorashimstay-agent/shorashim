@@ -697,3 +697,11 @@ test('read-only shapes: a guests or participants change replaces only those line
   edit(h, 's1', { name: 'שם' });
   assert.equal(h.seen.patches.at(-1).body.description, undefined, 'a name edit leaves it alone');
 });
+
+test('read-only shapes: a participants line added goes before the notes line, as the stay lines order them', () => {
+  const desc = 'סוג האירוח: x\nמספר אורחים: 2\nהערות: מאוחר\n\nכתובת: משק';
+  const ev = { ...booking('s1', bride('bride_combined', { participants: 0, notes: 'מאוחר' }), ['2027-03-07', '2027-03-10']), description: desc };
+  const h = harness({ events: [ev] });
+  edit(h, 's1', { participants: 3 });
+  assert.equal(h.event('s1').description, 'סוג האירוח: x\nמספר אורחים: 2\nמשתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): 3\nהערות: מאוחר\n\nכתובת: משק');
+});

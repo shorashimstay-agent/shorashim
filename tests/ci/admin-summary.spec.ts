@@ -765,10 +765,14 @@ test('a number the browser cannot read (a comma, a letter) is refused in both ed
   const agreed = req.getByLabel('מחיר מוסכם ב-₪ (לא חובה; ממלא מראש את האישור)');
   await agreed.pressSequentially('1e');
   expect(await agreed.evaluate((el: HTMLInputElement) => el.validity.badInput), 'the browser could not read it').toBe(true);
-  await req.getByRole('button', { name: 'שמירת הפרטים' }).click();
-  await expect(req).toContainText('מספר שלם בלבד');
-  await expect(agreed).toHaveAttribute('aria-invalid', 'true');
-  expect(calls.filter((c) => c.op === 'updateRequest')).toHaveLength(0);
+  const unread = (el: HTMLInputElement) => el.validity.badInput;
+  for (let click = 0; click < 2; click++) {
+    await req.getByRole('button', { name: 'שמירת הפרטים' }).click();
+    await expect(req).toContainText('מספר שלם בלבד');
+    await expect(agreed).toHaveAttribute('aria-invalid', 'true');
+    expect(await agreed.evaluate(unread), 'the typed text is still in the field').toBe(true);
+  }
+  expect(calls.filter((c) => c.op === 'updateRequest'), 'a second save sends nothing either').toHaveLength(0);
 
   const card = await openCard(page, 'זוג', /זוג בדיקה/);
   await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
@@ -778,7 +782,27 @@ test('a number the browser cannot read (a comma, a letter) is refused in both ed
   await discount.pressSequentially('1e');
   await expect(form.locator('#ef-discountPct-err')).toContainText('מספר שלם בלבד');
   await expect(discount).toHaveAttribute('aria-invalid', 'true');
+  for (let click = 0; click < 2; click++) {
+    await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+    await expect(form.getByRole('alert')).toContainText('יש שדות לתקן');
+    expect(await discount.evaluate(unread), 'the typed text is still in the field').toBe(true);
+    await expect(discount).toHaveAttribute('aria-invalid', 'true');
+  }
+  const manual = form.getByLabel('מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)');
+  await manual.pressSequentially('2e');
   await form.getByRole('button', { name: 'שמירת השינויים' }).click();
-  await expect(form.getByRole('alert')).toContainText('יש שדות לתקן');
-  expect(calls.filter((c) => c.op === 'updateBooking')).toHaveLength(0);
+  expect(await manual.evaluate(unread)).toBe(true);
+  await expect(form.locator('#ef-manualPrice-err')).toContainText('מספר שלם בלבד');
+  expect(calls.filter((c) => c.op === 'updateBooking'), 'nothing saved').toHaveLength(0);
+
+  // The manual booking's form: the same.
+  await phoneForm(page, '2026-12-20', '2026-12-21');
+  const disc = page.locator('#bf-discountPct');
+  await disc.pressSequentially('1e');
+  for (let click = 0; click < 2; click++) {
+    await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
+    await expect(page.locator('#bf-discountPct-err')).toContainText('מספר שלם בלבד');
+    expect(await disc.evaluate(unread)).toBe(true);
+  }
+  expect(calls.filter((c) => c.op === 'block')).toHaveLength(0);
 });
