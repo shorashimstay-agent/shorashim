@@ -66,6 +66,8 @@ function calendar(ctx) {
   const requests = [ev('r1', '2027-04-01', '2027-04-02', {}, { request: req('1003', 'רון בקשה'), ref: '1003', status: 'pending', createdAt: new Date().toISOString() })];
   ctx.listEvents_ = (keys) => ({ bookings: keys.includes('bookings') ? bookings : [], requests: keys.includes('requests') ? requests : [] });
   ctx.cancelledRows_ = () => [{ cancelledAt: '10.12.2026', ref: '1000', name: 'מרים בוטלה', stayLabel: 'חופשה זוגית', start: '01.01.2027', end: '02.01.2027', nights: '1', price: '₪900', by: 'האורח', id: 'gone' }];
+  ctx.findBooking_ = (id) => bookings.find((b) => b.iCalUID === id) ?? null;
+  ctx.findBookingByRef_ = (ref) => bookings.find((b) => b.extendedProperties.private.ref === ref) ?? null;
   return { bookings, requests };
 }
 
@@ -106,7 +108,6 @@ test('the card: a booking with its contact and price, by number or old alias; a 
 test('giving an old booking a number keeps the old one as an alias and rewrites the guest description', () => {
   const { ctx } = load();
   const { bookings } = calendar(ctx);
-  ctx.findBooking_ = (id) => bookings.find((b) => b.iCalUID === id) ?? null;
   const patches = [];
   ctx.calendarRequest_ = (key, method, p, query, body) => ({ key, method, p, query, body });
   ctx.calendarCall_ = (r) => { patches.push(r); return { id: 'x' }; };
@@ -127,9 +128,9 @@ test('indexing writes the ref on older bookings only, and a dry run writes nothi
   const patched = [];
   ctx.calendarRequest_ = (key, method, p, query, body) => ({ p, body });
   ctx.calendarCall_ = (r) => { patched.push(r); return {}; };
-  assert.deepEqual({ ...ctx.indexRefs_(true) }, { ok: true, dryRun: true, found: 1, indexed: 0 });
+  assert.deepEqual({ ...ctx.indexRefs_(true) }, { ok: true, dryRun: true, found: 1, indexed: 0, moved: 0 });
   assert.equal(patched.length, 0);
-  assert.deepEqual({ ...ctx.indexRefs_(false) }, { ok: true, dryRun: false, found: 1, indexed: 1 });
+  assert.deepEqual({ ...ctx.indexRefs_(false) }, { ok: true, dryRun: false, found: 1, indexed: 1, moved: 0 });
   assert.equal(patched[0].p, '/b3');
   assert.deepEqual({ ...patched[0].body.extendedProperties.private }, { ref: 'SH-AB12C' });
 });
@@ -147,4 +148,47 @@ test('the console routes search and the card read-only, and numbering once per c
   assert.equal(ctx.consoleCall_({ op: 'indexRefs', args: { requestId: 'r2' } }).dryRun, true, 'a dry run unless asked otherwise');
   assert.equal(ctx.consoleCall_({ op: 'indexRefs', args: { requestId: 'r3', dryRun: false } }).dryRun, false);
   assert.equal(once, 3);
+});
+
+test('numbering an old booking keeps the guest notes inside or beside its request', () => {
+  const { ctx } = load();
+  const { bookings } = calendar(ctx);
+  const old = bookings[2];
+  old.extendedProperties.private.request = JSON.stringify({ ...JSON.parse(old.extendedProperties.private.request), notes: 'מגיעים עם תינוק' });
+  const patches = [];
+  ctx.calendarRequest_ = (key, method, p, query, body) => ({ body });
+  ctx.calendarCall_ = (r) => { patches.push(r); return {}; };
+  ctx.assignNumber_('b3');
+  assert.equal(patches[0].body.extendedProperties.private.notes, 'מגיעים עם תינוק');
+  assert.match(patches[0].body.description, /מגיעים עם תינוק/);
+});
+
+test('an old booking with its request in shared properties: numbering and indexing move it to private', () => {
+  const { ctx } = load();
+  const { bookings } = calendar(ctx);
+  const req = JSON.stringify({ stayType: 'couple', checkIn: '2027-05-01', checkOut: '2027-05-02', start: '2027-05-01', end: '2027-05-02', nights: 1, adults: 2, name: 'ישן משותף', phone: '0529999999', notes: 'הערה', ref: 'SH-SHARD' });
+  bookings.push({ id: 'b5', iCalUID: 'b5', start: { date: '2027-05-01' }, end: { date: '2027-05-02' }, extendedProperties: { private: {}, shared: { source: 'website', request: req } } });
+  const patches = [];
+  ctx.calendarRequest_ = (key, method, p, query, body) => ({ p, body });
+  ctx.calendarCall_ = (r) => { patches.push(r); return {}; };
+  const r = ctx.indexRefs_(false);
+  assert.equal(r.moved, 1);
+  const b5 = patches.find((x) => x.p === '/b5').body;
+  assert.deepEqual({ ...b5.extendedProperties.shared }, { request: null, notes: null }, 'removed from what attendees see');
+  assert.equal(JSON.parse(b5.extendedProperties.private.request).ref, 'SH-SHARD');
+  assert.equal(b5.extendedProperties.private.notes, 'הערה');
+  patches.length = 0;
+  ctx.assignNumber_('b5');
+  assert.deepEqual({ ...patches[0].body.extendedProperties.shared }, { request: null, notes: null });
+  assert.equal(JSON.parse(patches[0].body.extendedProperties.private.request).ref, '1001');
+});
+
+test('numbering refuses closings and holds; a corrupted counter throws instead of reusing numbers', () => {
+  const { ctx, props } = load();
+  const { bookings } = calendar(ctx);
+  ctx.calendarCall_ = () => { throw new Error('must not write'); };
+  assert.equal(ctx.assignNumber_('b4').error, 'not_found');
+  props.setProperty('bookingSeq', 'garbage');
+  assert.throws(() => ctx.nextBookingNumber_(), /bookingSeq/);
+  void bookings;
 });

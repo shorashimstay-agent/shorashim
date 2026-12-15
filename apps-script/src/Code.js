@@ -1151,9 +1151,9 @@ function adminData_() {
       estimate: req.estimate || 0,
       // The price agreed on approval (website bookings), shown like a phone booking's price.
       agreedPrice: agreedOf_(props),
-      ref: req.ref || '',
+      ref: String(props.ref || req.ref || ''),
       // The summary email was started and never finished (an execution that died mid-send).
-      summaryPending: !!(req.ref && pendingSummary[req.ref]),
+      summaryPending: !!(pendingSummary[String(props.ref || req.ref || '')]),
       whatsapp: req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', ') : '',
     };
   });

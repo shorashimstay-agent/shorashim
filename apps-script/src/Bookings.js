@@ -24,7 +24,9 @@ function bookingSeqStart_() {
  */
 function nextBookingNumber_() {
   var store = PropertiesService.getScriptProperties();
-  var last = Number(store.getProperty(BOOKING_SEQ_KEY)) || 0;
+  var raw = store.getProperty(BOOKING_SEQ_KEY);
+  var last = raw === null ? 0 : Number(raw);
+  if (!(last >= 0) || Math.floor(last) !== last) throw new Error('bookingSeq is not a whole number: ' + raw);
   var next = Math.max(last + 1, bookingSeqStart_());
   store.setProperty(BOOKING_SEQ_KEY, String(next));
   return String(next);
@@ -80,8 +82,14 @@ function cancelledRows_() {
 function findableItems_() {
   var today = today_();
   var lists = listEvents_(['bookings', 'requests'], localDate_(addDays(today, -730)), localDate_(addDays(today, 800)));
+  return findableItemsOf_(lists.bookings || [], lists.requests || [], cancelledRows_());
+}
+
+/** Bookings, requests and cancellation rows as the search and the card see them. */
+function findableItemsOf_(bookings, requests, cancelled) {
+  var today = today_();
   var out = [];
-  (lists.requests || []).forEach(function (item) {
+  requests.forEach(function (item) {
     var props = eventProps_(item);
     var req = requestOf_(props);
     if (!req.ref) return;
@@ -89,7 +97,7 @@ function findableItems_() {
     var expired = props.status !== 'pending' || !isHoldActive(props.createdAt, Date.now());
     out.push({ kind: 'request', id: item.iCalUID, ref: String(req.ref), refAlias: '', name: req.name || '', stayType: req.stayType || '', start: range.start, end: range.end, status: bookingStatus_('request', range.end, today, expired), item: item, req: req, props: props });
   });
-  (lists.bookings || []).forEach(function (item) {
+  bookings.forEach(function (item) {
     var props = eventProps_(item);
     if (props.source === 'console' && props.kind !== 'phone') return; // closings and holds
     var req = requestOf_(props);
@@ -97,7 +105,7 @@ function findableItems_() {
     var ref = String(props.ref || req.ref || '');
     out.push({ kind: 'booking', id: item.iCalUID, ref: ref, refAlias: String(props.refAlias || ''), name: req.name || (props.source ? '' : String(item.summary || '')), stayType: req.stayType || '', start: range.start, end: range.end, status: bookingStatus_('booking', range.end, today), item: item, req: req, props: props });
   });
-  cancelledRows_().forEach(function (row) {
+  cancelled.forEach(function (row) {
     out.push({ kind: 'cancelled', id: row.id, ref: String(row.ref || ''), refAlias: '', name: row.name, stayType: '', stayLabel: row.stayLabel, start: row.start, end: row.end, status: 'בוטלה', row: row });
   });
   return out;
@@ -147,7 +155,9 @@ function searchBookings_(q) {
 /** The booking card, read-only: everything about one booking, request or cancelled booking. */
 function getBooking_(ref, id) {
   var key = String(ref || '').toUpperCase();
-  var items = findableItems_();
+  // A booking opened from the list (by id) or by a new number: one indexed read, not the full scan.
+  var direct = id ? findBooking_(String(id)) : isNumericRef_(key) ? findBookingByRef_(key, '', '') : null;
+  var items = direct ? findableItemsOf_([direct], [], []) : findableItems_();
   var x = items.filter(function (i) {
     return id ? i.id === String(id) : i.ref.toUpperCase() === key || i.refAlias.toUpperCase() === key;
   })[0];
@@ -191,6 +201,7 @@ function assignNumber_(id) {
     var item = findBooking_(String(id || ''));
     if (!item) return { ok: false, error: 'not_found' };
     var props = eventProps_(item);
+    if (props.source === 'console' && props.kind !== 'phone') return { ok: false, error: 'not_found' };
     var req = requestOf_(props);
     var current = String(props.ref || req.ref || '');
     if (isNumericRef_(current)) return { ok: true, ref: current, unchanged: true };
@@ -200,12 +211,19 @@ function assignNumber_(id) {
     var patch = { extendedProperties: { private: priv } };
     if (req.stayType) {
       req.ref = ref;
-      priv.request = splitRequest_(req).request;
+      // The notes stay with the request (older bookings keep them inside its JSON).
+      var parts = splitRequest_(req);
+      priv.request = parts.request;
+      if (parts.notes) priv.notes = parts.notes;
+      // Bookings approved before 15.11.2026 hold the request in a shared property, which invited guests
+      // can read and which eventProps_ prefers: move it to private in the same PATCH.
+      var shared = (item.extendedProperties || {}).shared || {};
+      if (shared.request !== undefined || shared.notes !== undefined) patch.extendedProperties.shared = { request: null, notes: null };
       patch.description = guestDescription_(req);
     }
     assertEventFits_(patch);
     calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, patch));
-    logEvent_('booking.numbered', { ref: ref, id: item.iCalUID }, 'console');
+    logEvent_('booking.numbered', { ref: ref, id: item.iCalUID, why: current ? 'was ' + current : '' }, 'console');
     return { ok: true, ref: ref, refAlias: current };
   } finally {
     lock.releaseLock();
@@ -219,18 +237,43 @@ function assignNumber_(id) {
 function indexRefs_(dryRun) {
   var today = today_();
   var lists = listEvents_(['bookings'], localDate_(addDays(today, -730)), localDate_(addDays(today, 800)));
-  var todo = (lists.bookings || []).filter(function (item) {
+  var needs = function (item) {
     var props = eventProps_(item);
-    return !props.ref && requestOf_(props).ref;
-  });
+    var shared = (item.extendedProperties || {}).shared || {};
+    return (!props.ref && !!requestOf_(props).ref) || shared.request !== undefined;
+  };
+  var todo = (lists.bookings || []).filter(needs);
   var done = 0;
-  if (!dryRun) {
-    todo.forEach(function (item) {
-      var ref = String(requestOf_(eventProps_(item)).ref);
-      calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, { extendedProperties: { private: { ref: ref } } }));
-      done++;
-    });
-    logEvent_('booking.indexed', { result: String(done) }, 'console');
+  var moved = 0;
+  if (!dryRun && todo.length) {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try {
+      todo.forEach(function (listed) {
+        // Re-read under the lock: an assignNumber_ meanwhile must not be overwritten.
+        var item = findBooking_(listed.iCalUID);
+        if (!item || !needs(item)) return;
+        var props = eventProps_(item);
+        var req = requestOf_(props);
+        var priv = {};
+        if (!props.ref && req.ref) priv.ref = String(req.ref);
+        var patch = { extendedProperties: { private: priv } };
+        var shared = (item.extendedProperties || {}).shared || {};
+        if (shared.request !== undefined) {
+          // Approved before 15.11.2026: the request (name, phone, notes) moves out of what attendees see.
+          var parts = splitRequest_(req);
+          priv.request = parts.request;
+          if (parts.notes) priv.notes = parts.notes;
+          patch.extendedProperties.shared = { request: null, notes: null };
+          moved++;
+        }
+        calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, patch));
+        done++;
+      });
+    } finally {
+      lock.releaseLock();
+    }
+    logEvent_('booking.indexed', { result: String(done), counts: String(moved) }, 'console');
   }
-  return { ok: true, dryRun: !!dryRun, found: todo.length, indexed: done };
+  return { ok: true, dryRun: !!dryRun, found: todo.length, indexed: done, moved: moved };
 }

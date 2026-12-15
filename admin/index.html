@@ -102,7 +102,7 @@
   .search input { flex: 1; min-width: 0; min-height: 44px; padding: 9px 10px; font: inherit; font-size: 16px; border: 1px solid #CFC4B4; border-radius: 2px; background: #fff; color: var(--ink); }
   .linkish { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; min-height: 24px; }
   .result-btn { display: block; width: 100%; text-align: start; background: var(--paper); border: 1px solid var(--line); padding: 10px 12px; min-height: 44px; font: inherit; color: var(--ink); cursor: pointer; margin: 0 0 6px; }
-  .day .who { top: 18px; bottom: auto; font-size: 9px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 2px; }
+  .day .mark.who { top: 18px; bottom: auto; font-size: 9px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 2px; }
   .confirm input[type=number] { width: 100%; max-width: 220px; min-height: 44px; padding: 9px 10px; font: inherit; font-size: 16px; border: 1px solid #CFC4B4; border-radius: 2px; background: #fff; color: var(--ink); }
   .blockform label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; letter-spacing: 0; color: var(--ink); min-height: 44px; }
   .actions { display: grid; grid-template-columns: 1fr 1fr 52px; gap: 8px; }
@@ -1676,9 +1676,9 @@
   function renderCard() {
     var b = state.card;
     if (!b) { $('booking-card').innerHTML = ''; return; }
-    var number = (b.ref || 'ללא מספר') + (b.refAlias ? ' (קודם: ' + b.refAlias + ')' : '');
+    var number = (b.ref ? '<span dir="ltr">' + esc(b.ref) + '</span>' : 'ללא מספר') + (b.refAlias ? ' (קודם: <span dir="ltr">' + esc(b.refAlias) + '</span>)' : '');
     var html = '<div class="panel" role="region" aria-labelledby="card-h"><h3 id="card-h">' + esc(b.name || 'הזמנה') + '</h3><dl class="meta">' +
-      '<div><dt>מספר הזמנה</dt><dd dir="ltr">' + esc(number) + '</dd></div>' +
+      '<div><dt>מספר הזמנה</dt><dd>' + number + '</dd></div>' +
       '<div><dt>מצב</dt><dd>' + statusPill(b.status) + '</dd></div>' +
       (b.stayLabel ? '<div><dt>מסלול</dt><dd>' + esc(b.stayLabel) + '</dd></div>' : '') +
       '<div><dt>תאריכים</dt><dd>' + datesOf(b) + (b.nights ? ' · ' + nightsText(Number(b.nights)) : '') + '</dd></div>' +
@@ -1710,6 +1710,7 @@
       state.cardBusy = true;
       call('assignNumber', { id: b.id, args: { requestId: requestId() } }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
         state.cardBusy = false;
+        if (state.card !== b) { if (res.ok) load(true); return; } // another card is open now
         if (res.ok) { b.refAlias = res.refAlias || b.ref; b.ref = res.ref; b.numbered = true; state.cardNote = 'הוקצה מספר ' + res.ref + '.'; }
         else state.cardNote = 'לא הצלחנו להקצות מספר. נסו שוב.';
         renderCard();
