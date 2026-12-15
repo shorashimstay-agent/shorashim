@@ -323,3 +323,18 @@ test('guestEmail_ never throws, sets reply-to, and can add a table of rows', () 
   h.ctx.MailApp.sendEmail = () => { throw new Error('<script>'); };
   assert.deepEqual({ ...h.ctx.guestEmail_('guest@example.com', 'en', 's', ['<b>']) }, { ok: false, error: 'send' });
 });
+
+test('staging\'s test hook makes a reminder claimable now; without testHooks the request\'s own time rules', () => {
+  const h = load();
+  h.request('aaa@google.com');
+  h.ctx.CONFIG.testHooks = true;
+  h.ctx.testFireHoldReminder_('SH-AAA@G');
+  const claim = h.bridge('claimReminder', { id: 'aaa@google.com' });
+  assert.equal(claim.ok, true, JSON.stringify(claim));
+  const p = load();
+  p.request('bbb@google.com');
+  const line = JSON.parse(p.props.get('hr:bbb@google.com'));
+  line.testNow = true; line.remindAt = T0;
+  p.props.set('hr:bbb@google.com', JSON.stringify(line));
+  assert.equal(p.bridge('claimReminder', { id: 'bbb@google.com' }).error, 'early');
+});
