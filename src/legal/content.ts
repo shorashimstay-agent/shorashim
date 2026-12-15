@@ -43,7 +43,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'בקשת הזמנה',
           body: [
             `טופס ההזמנה באתר שולח בקשה, ואינו הזמנה מחייבת. לאחר השליחה התאריכים שביקשתם מוחזקים עבורכם באופן זמני למשך ${HOLD_HOURS} שעות, עד שנבדוק את הבקשה.`,
-            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל לאחר האישור גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם, ונתקן את הסיכום. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
+            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל בדרך כלל, כשאנחנו מאשרים את הבקשה, גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם ואינו מחליף את האישור המפורש של שני הצדדים; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם, ונתקן את הסיכום. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
             'אנחנו רשאים לדחות בקשה, למשל כשהתאריכים אינם פנויים. הודעה על דחייה תימסר לכם בטלפון או ב-WhatsApp.',
           ],
         },
@@ -93,7 +93,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'המידע באתר',
           body: [
-            'אנחנו משתדלים שהמידע באתר, כולל התמונות, התיאורים והזמינות, יהיה מדויק ועדכני. ייתכנו שינויים בין התיאור באתר לבין המצב בפועל, והמידע המחייב הוא זה שנמסר לכם עם אישור ההזמנה.',
+            'אנחנו משתדלים שהמידע באתר, כולל התמונות, התיאורים והזמינות, יהיה מדויק ועדכני. ייתכנו שינויים בין התיאור באתר לבין המצב בפועל, והמידע המחייב הוא מה שסוכם איתכם באישור ההזמנה (ראו "בקשת הזמנה").',
             'ההמלצות על מקומות בזכרון יעקב והסביבה הן המלצות אישיות שלנו. איננו אחראים לשירות, למחירים או לזמינות של העסקים המומלצים.',
             'האתר מקשר לשירותים חיצוניים כמו WhatsApp, אינסטגרם ו-Google. השימוש בהם כפוף לתנאים שלהם.',
           ],
@@ -126,7 +126,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'Booking requests',
           body: [
             `The booking form sends a request, not a binding reservation. After you send it, the dates you asked for are held for you temporarily, for ${HOLD_HOURS} hours, while we check the request.`,
-            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, after the confirmation you also receive a booking summary by email (in Hebrew) and a calendar invitation. The summary is sent for your convenience; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails, and we will correct the summary. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
+            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, when we approve the request you will usually also receive a booking summary by email (in Hebrew) and a calendar invitation. The summary is sent for your convenience and does not replace the explicit confirmation by both sides; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails, and we will correct the summary. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
             'We may decline a request, for example when the dates are not available. We will tell you by phone or WhatsApp.',
           ],
         },
@@ -176,7 +176,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'Information on the site',
           body: [
-            'We try to keep the information on the site, including photos, descriptions and availability, accurate and up to date. Details may differ from the actual state, and the information given to you with the booking confirmation is binding.',
+            'We try to keep the information on the site, including photos, descriptions and availability, accurate and up to date. Details may differ from the actual state, and what is binding is what was agreed with you in the booking confirmation (see "Booking requests").',
             'Recommendations of places in and around Zichron Ya’akov are our personal recommendations. We are not responsible for the service, prices or availability of the businesses we recommend.',
             'The site links to external services such as WhatsApp, Instagram and Google, whose own terms apply.',
           ],
@@ -213,6 +213,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             'כשאתם שולחים בקשת הזמנה, אנחנו מקבלים את הפרטים שמילאתם בטופס:',
             ['שם מלא ומספר טלפון (חובה)', 'כתובת דוא"ל (לא חובה)', 'סוג האירוח, התאריכים, מספר האורחים ובמסלולי יום הכלה גם מספר משתתפי היום', 'הערות או בקשות מיוחדות שכתבתם'],
+            'כשאתם מזמינים בטלפון או ב-WhatsApp, אנחנו רושמים את השם, מספר הטלפון, כתובת הדוא"ל אם מסרתם, המסלול, התאריכים, מספר האורחים והמחיר שסוכם, ולעיתים הערה פנימית שלנו לצורך ניהול השהות. המידע נשמר ומשמש כמו בקשה שנשלחה באתר.',
             'אין חובה חוקית למסור לנו מידע. בלי שם ומספר טלפון לא נוכל לטפל בבקשת ההזמנה.',
             'איננו מבקשים ואיננו שומרים פרטי תשלום.',
             'אם תאשרו זאת בבאנר העוגיות, נאסף גם מידע על השימוש באתר, ופרטי הקשר שמסרתם יכולים לעבור בצורה מגובבת, באמצעות כלי שיווק ופרסום (ראו "שיווק ופרסום"). בלי אישורכם, כלים אלה אינם מופעלים.',
@@ -224,7 +225,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             [
               'כדי לטפל בבקשת ההזמנה, לחזור אליכם ולנהל את השהות שלכם',
-              'כדי לשלוח לכם, לאחר אישור ההזמנה, סיכום הזמנה בדוא"ל וזימון ליומן, אם מסרתם כתובת דוא"ל',
+              'כדי לשלוח לכם, כשאנחנו מאשרים את הבקשה, סיכום הזמנה בדוא"ל וזימון ליומן, אם מסרתם כתובת דוא"ל',
               'כדי להזכיר לכם ב-WhatsApp ובדוא"ל, לפני שמירת התאריכים שביקשתם מסתיימת, שאפשר להתקשר אלינו ולסגור את ההזמנה',
               'כדי למנוע ספאם ושימוש לרעה בטופס',
               'כדי לעמוד בחובות שלנו לפי דין',
@@ -250,7 +251,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'כמה זמן המידע נשמר',
           body: [
-            'בקשה שנדחתה נמחקת מהיומן מיד עם הדחייה. בקשה שאושרה הופכת להזמנה ביומן, ונשמרת כל עוד היא נדרשת לניהול האירוח ולחובותינו לפי דין, למשל לצורכי הנהלת חשבונות. עותק של סיכום ההזמנה שנשלח בדוא"ל נשמר בתיבת הדוא"ל שלנו כמו ההזמנה עצמה.',
+            'בקשה שנדחתה נמחקת מהיומן מיד עם הדחייה. בקשה שאושרה הופכת להזמנה ביומן, ונשמרת כל עוד היא נדרשת לניהול האירוח ולחובותינו לפי דין, למשל לצורכי הנהלת חשבונות. עותק של סיכום ההזמנה שנשלח בדוא"ל נשמר בתיבת הדוא"ל שלנו כל עוד אנחנו שומרים את רישומי ההזמנות לצורך ניהול האירוח וחובותינו לפי דין, גם אם ההזמנה בוטלה.',
             'לצורך מניעת ספאם, מספר הטלפון נשמר זמנית במערכת עד 6 שעות לאחר שליחת הבקשה. פרטי ההחלטה על בקשה (שם, טלפון, תאריכים ומקור הקמפיין) מוצגים בגיליון הניהול שלנו עד 3 ימים.',
             'תקופות השמירה של כלי השיווק והפרסום מפורטות בסעיף שלהם.',
           ],
@@ -325,6 +326,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             'When you send a booking request, we receive the details you entered in the form:',
             ['Full name and phone number (required)', 'Email address (optional)', 'Type of stay, dates, number of guests and, for bride-day packages, the number of people present during the day', 'Any notes or special requests you wrote'],
+            'When you book by phone or WhatsApp, we record your name, phone number, email address if you give one, the package, dates, number of guests and the agreed price, and sometimes an internal note of ours for managing the stay. This information is kept and used in the same way as a request sent through the site.',
             'You have no legal duty to give us any information. Without a name and phone number we cannot handle a booking request.',
             'We do not ask for or store payment details.',
             'If you accept it in the cookie banner, information about your use of the site is also collected, and the contact details you gave may be passed on in hashed form, by marketing and advertising tools (see "Marketing and advertising"). Without your consent, these tools do not run.',
@@ -336,7 +338,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             [
               'To handle your booking request, get back to you and manage your stay',
-              'To send you a booking summary by email (in Hebrew) and a calendar invitation once the booking is confirmed, if you gave an email address',
+              'To send you a booking summary by email (in Hebrew) and a calendar invitation when we approve your request, if you gave an email address',
               'To remind you, by WhatsApp and email, before the hold on the dates you asked for ends, that you can call us to complete the booking',
               'To prevent spam and abuse of the form',
               'To meet our legal obligations',
@@ -362,7 +364,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'How long we keep it',
           body: [
-            'A declined request is deleted from our calendar as soon as it is declined. An approved request becomes a booking in our calendar and is kept for as long as we need it to manage the stay and to meet our legal obligations, such as accounting. The copy of the booking summary sent by email is kept in our mailbox for as long as the booking itself.',
+            'A declined request is deleted from our calendar as soon as it is declined. An approved request becomes a booking in our calendar and is kept for as long as we need it to manage the stay and to meet our legal obligations, such as accounting. The copy of the booking summary sent by email is kept in our mailbox for as long as we keep booking records to manage stays and meet our legal obligations, including when a booking is cancelled.',
             'To prevent spam, your phone number is kept temporarily for up to 6 hours after you send a request. The details of a decision on a request (name, phone, dates and campaign source) are shown in our admin sheet for up to 3 days.',
             'How long the marketing and advertising tools keep information is set out in their section.',
           ],

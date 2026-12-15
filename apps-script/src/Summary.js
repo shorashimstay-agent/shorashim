@@ -102,7 +102,7 @@ function summaryPriceRow_(req, props) {
   if (pricing && pricing.agreed && Number(pricing.final) > 0) return ['מחיר כולל', shekels_(pricing.final)];
   var estimate = Number(req.estimate) || 0;
   if (props && props.source === 'console' && estimate > 0) return ['מחיר כולל', shekels_(estimate)];
-  if (estimate > 0) return ['מחיר', 'הערכת מחיר לפי האתר: ' + shekels_(estimate) + '. המחיר הסופי כפי שסוכם איתך.'];
+  if (estimate > 0) return ['מחיר', 'הערכת מחיר לפי האתר: ' + shekels_(estimate) + '. המחיר הסופי ייקבע איתך.'];
   return ['מחיר', 'המחיר ייקבע איתך'];
 }
 
