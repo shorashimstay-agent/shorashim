@@ -748,7 +748,7 @@ test('G9: the web app prices requests from the prices it is given, not from its 
   }
 });
 
-test('M: the approved guest gets the booking summary; a half-done approval is finished on retry; the owner can resend; a phone booking can send one', async ({ page }) => {
+test('M: the approved guest gets the booking summary (no price); a half-done approval is finished on retry; the owner can resend; a phone booking can send one', async ({ page }) => {
   const name = guestName('סיכום הזמנה');
   // Nights 1-2 of slot 15 (C1 has night 0, H has night 3).
   const [checkIn, checkOut] = [addDays(slot(15), 1), addDays(slot(15), 2)];
@@ -797,14 +797,14 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
       return found.length >= count ? found : null;
     }, 180_000);
   };
-  await test.step('M3: the guest gets the summary with the number, the hours and the agreed price', async () => {
+  await test.step('M3: the guest gets the summary with the number and the hours, and no price', async () => {
     if (!guestA) return; // the steps after this one still run without guest A's mailbox
     const [mail] = await summaries(1);
     expect(mail.subject).toContain(ref);
     expect(mail.text).toContain(`מספר הזמנה: ${ref}`);
     expect(mail.text).toContain('מ-15:00');
     expect(mail.text).toContain('עד 11:00');
-    expect(mail.text).toContain('מחיר כולל: ₪777');
+    expect(mail.text, 'no price in guest messages').not.toContain('₪');
     expect(mail.text).toContain('051-500-6613');
     expect(mail.text).not.toContain(notes.slice(0, 40));
   });
@@ -831,7 +831,7 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
         const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
         return found.length ? found : null;
       }, 180_000);
-      expect(mail.text).toContain('מחיר כולל: ₪900');
+      expect(mail.text, 'no price in guest messages').not.toContain('₪');
     }
     // Without the flag (an unticked box, or an older console page): booked, no summary.
     const quiet = await api.console('block', { args: { requestId: `e2e-phone-nosum-${runTag}`, kind: 'phone', start: addDays(slot(14), 3), end: addDays(slot(14), 4), stayType: 'couple', name: guestName('בלי סיכום'), phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '' } });

@@ -69,7 +69,7 @@ test('an agreed price on approval is stored as the booking pricing', () => {
   assert.equal(ctx.bookingPrivate_({ ref: '1002', estimate: 3400 }, '', 0).pricing, undefined);
 });
 
-test('the summary carries the number, the hours from the rules, the price, and nothing internal', () => {
+test('the summary carries the number and the hours from the rules, and no price and nothing internal', () => {
   const sent = [];
   const props = memoryProps();
   const ctx = load({
@@ -90,7 +90,7 @@ test('the summary carries the number, the hours from the rules, the price, and n
   assert.match(m.body, /מספר הזמנה: 1003/);
   assert.match(m.body, /מ-15:00/);
   assert.match(m.body, /עד 11:00/);
-  assert.match(m.body, /מחיר כולל: ₪1,500/);
+  assert.doesNotMatch(m.body, /₪/, 'no price');
   assert.doesNotMatch(m.body + m.htmlBody, /סוד פנימי/, 'the internal note never reaches the guest');
   assert.doesNotMatch(m.body, /0521234567/, "the guest's own phone is not repeated");
   assert.equal(props.map.size, 0, 'the pending marker is cleared after sending');
@@ -495,14 +495,14 @@ const TERMS_WORDS = /תנאי ביטול|קובע מה שסוכם|רשאי לו�
 test('the WhatsApp texts carry the facts and a friendly line, nothing from the terms', () => {
   const ctx = load();
   const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-04', name: 'דנה', estimate: 2100, ref: '1050' };
-  assert.equal(ctx.approvalText_(req, 1990), 'שלום דנה, ההזמנה שלכם בשורשים אושרה (אירוח זוגי בוטיק, 02.09.2027–04.09.2027), במחיר ₪1,990. מחכים לכם!');
+  assert.equal(ctx.approvalText_(req, 1990), 'שלום דנה, ההזמנה שלכם בשורשים אושרה (אירוח זוגי בוטיק, 02.09.2027–04.09.2027). מחכים לכם!', 'no price, even an agreed one');
   assert.equal(ctx.approvalText_(req, 0), 'שלום דנה, ההזמנה שלכם בשורשים אושרה (אירוח זוגי בוטיק, 02.09.2027–04.09.2027). מחכים לכם!');
   const priced = phoneHarness({ ok: true, emailed: true });
   const a = decodeURIComponent(priced.ctx.closeDates_(priced.args({})).whatsapp.split('?text=')[1]);
-  assert.match(a, /^שלום טל בדיקה, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, .*\), במחיר ₪900\. מחכים לכם!$/);
+  assert.match(a, /^שלום טל בדיקה, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, [^₪]*\)\. מחכים לכם!$/);
   const free = phoneHarness({ ok: true, emailed: true });
   const b = decodeURIComponent(free.ctx.closeDates_(free.args({ price: 0 })).whatsapp.split('?text=')[1]);
-  assert.match(b, /^שלום טל בדיקה, ההזמנה שלכם בשורשים נקבעה \(.*\)\. מחכים לכם!$/);
+  assert.match(b, /^שלום טל בדיקה, שמרנו עבורכם את התאריכים בשורשים \(.*\)\. מחכים לכם!$/, 'no price: held, as the email says');
   for (const t of [ctx.approvalText_(req, 1990), ctx.approvalText_(req, 0), a, b, ctx.declineText_(req)]) assert.doesNotMatch(t, TERMS_WORDS, t);
 });
 
@@ -512,16 +512,14 @@ test('the summary email: an agreed total, a labelled estimate or "to be agreed";
   const agreed = ctx.summaryContent_(base, { source: 'console' });
   assert.match(agreed.subject, /^פרטי ההזמנה שלכם בשורשים · מספר 1016$/);
   assert.equal(agreed.lines[1], 'שמחים לאשר את ההזמנה שלכם בשורשים. הפרטים מופיעים למטה.');
-  assert.ok(agreed.rows.some((r) => r[0] === 'מחיר כולל' && r[1] === '₪900'));
   const site = ctx.summaryContent_(base, { source: 'website' });
   assert.equal(site.lines[1], 'ההזמנה שלכם בשורשים אושרה. הפרטים מופיעים למטה.');
-  assert.ok(site.rows.some((r) => r[0] === 'הערכת מחיר' && r[1] === '₪900 (לפי האתר; את המחיר הסופי נסכם איתכם)'));
   const hold = ctx.summaryContent_({ ...base, estimate: 0 }, { source: 'console' });
   assert.equal(hold.lines[1], 'שמרנו עבורכם את התאריכים בשורשים. הפרטים מופיעים למטה.');
-  assert.ok(hold.rows.some((r) => r[0] === 'מחיר' && r[1] === 'נסכם איתכם'));
   for (const c of [agreed, site, hold]) {
     const text = c.lines.join(' ') + ' ' + c.rows.map((r) => r.join(' ')).join(' ');
     assert.doesNotMatch(text, TERMS_WORDS);
+    assert.doesNotMatch(text, /₪|מחיר/, 'no price in the email');
     assert.ok(c.rows.some((r) => r[0] === 'תנאי ההזמנה' && r[1] === 'https://shorashimstay.com/terms/'), 'one plain link to the terms page');
   }
   assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 3400 }, { pricing: JSON.stringify({ final: 3800, agreed: true }) })], ['מחיר כולל', '₪3,800']);
@@ -532,10 +530,7 @@ test('a retried approval\'s WhatsApp text follows the price the booking kept', (
   const kept = (pricing) => ({ iCalUID: 'existing', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', ref: '1010' }), ...(pricing ? { pricing: JSON.stringify(pricing) } : {}) } } });
   const text = (r) => decodeURIComponent(r.whatsapp.split('?text=')[1]);
   ctx.findBookingByRef_ = () => kept({ final: 38000, agreed: true });
-  assert.match(text(ctx.decideOnce_('approve', 'req1', 3800)), /במחיר ₪38,000/);
-  assert.match(text(ctx.decideOnce_('approve', 'req1', 0)), /במחיר ₪38,000/);
-  ctx.findBookingByRef_ = () => kept(null);
-  assert.doesNotMatch(text(ctx.decideOnce_('approve', 'req1', 3800)), /במחיר/);
+  for (const p of [3800, 0]) assert.doesNotMatch(text(ctx.decideOnce_('approve', 'req1', p)), /₪|מחיר/, 'no price in the WhatsApp text');
 });
 
 test('the decisions list keeps only what rebuilds the WhatsApp text, so a busy week all stays listed', () => {
@@ -548,5 +543,23 @@ test('the decisions list keeps only what rebuilds the WhatsApp text, so a busy w
   const kept = JSON.parse(props.getProperty('recentDecisions'));
   assert.equal(kept.length, 10);
   assert.equal(kept[0].whatsapp, undefined);
-  assert.match(decodeURIComponent(ctx.decisionWhatsapp_(kept[0]).split('?text=')[1]), /במחיר ₪3,800/);
+  assert.match(decodeURIComponent(ctx.decisionWhatsapp_(kept[0]).split('?text=')[1]), /^שלום א+, ההזמנה שלכם בשורשים אושרה/);
+});
+
+test('the console reads every decisions entry with a working WhatsApp link: old (stored link), new approved, new declined, a bride package', () => {
+  const ctx = load();
+  const at = new Date().toISOString();
+  const list = [
+    { at, result: 'approved', ref: 'SH-OLD01', name: 'ישן', phone: '0521111111', stayType: 'couple', start: '2027-01-01', end: '2027-01-02', whatsapp: 'https://wa.me/972521111111?text=old' },
+    { at, result: 'approved', ref: '1090', name: 'חדש', phone: '0522222222', stayType: 'couple', start: '2027-02-01', end: '2027-02-03', checkIn: '2027-02-01', checkOut: '2027-02-03', estimate: 2000, agreed: 1900 },
+    { at, result: 'declined', ref: '1091', name: 'נדחה', phone: '0523333333', stayType: 'couple', start: '2027-03-01', end: '2027-03-02', checkIn: '2027-03-01', checkOut: '2027-03-02', estimate: 900, agreed: 0 },
+    { at, result: 'approved', ref: '1092', name: 'כלה', phone: '0524444444', stayType: 'bride_combined', start: '2027-06-08', end: '2027-06-10', checkIn: '2027-06-09', checkOut: '2027-06-10', estimate: 3800, agreed: 0 },
+    { at, result: 'approved', ref: '1093', name: 'שבור', phone: '0525555555', stayType: 'couple', start: '2027-04-01', end: '2027-04-02' },
+  ];
+  const text = (link) => decodeURIComponent(String(link).split('?text=')[1] || '');
+  assert.equal(ctx.decisionWhatsapp_(list[0]) === '' && list[0].whatsapp.endsWith('old'), true, 'old entries keep their stored link (adminData_ prefers it)');
+  assert.match(text(ctx.decisionWhatsapp_(list[1])), /^שלום חדש, ההזמנה שלכם בשורשים אושרה \([^₪]*\)\. מחכים לכם!$/);
+  assert.match(text(ctx.decisionWhatsapp_(list[2])), /^שלום נדחה, תודה על הפנייה לשורשים/);
+  assert.match(text(ctx.decisionWhatsapp_(list[3])), /^שלום כלה, ההזמנה שלכם בשורשים אושרה \(.*חתונה 09\.06\.2027/);
+  assert.equal(ctx.decisionWhatsapp_(list[4]), '', 'an entry it cannot rebuild gives no link and throws nothing');
 });

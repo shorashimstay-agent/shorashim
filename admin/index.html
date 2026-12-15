@@ -689,7 +689,7 @@
   function agreedEcho(price, estimate) {
     if (!(price > 0)) return '';
     var far = estimate > 0 && (price > estimate * 2 || price < estimate / 2);
-    return '<p class="hint">בסיכום לאורח: מחיר כולל ' + money(price) + '.</p>' +
+    return '<p class="hint">יישמר כמחיר המוסכם: ' + money(price) + '.</p>' +
       (far ? '<p class="warnline">⚠ המחיר רחוק מהערכת האתר (' + money(estimate) + '). כדאי לבדוק שאין טעות הקלדה.</p>' : '');
   }
 
@@ -716,7 +716,7 @@
           '<input id="agreed-' + index + '" data-agreed type="number" inputmode="numeric" min="1" step="1" value="' + esc(state.confirming.agreed || '') + '" aria-describedby="agreed-hint-' + index + (state.confirming.agreedError ? ' agreed-err-' + index + '" aria-invalid="true"' : '"') + (busy ? ' disabled' : '') + '>' +
           (state.confirming.agreedError ? '<p class="fielderr" id="agreed-err-' + index + '">' + esc(state.confirming.agreedError) + '</p>' : '') +
           '<div data-agreed-echo>' + agreedEcho(Number(state.confirming.agreed), r.estimate) + '</div>' +
-          '<p class="hint" id="agreed-hint-' + index + '">אם ימולא, יופיע לאורח כמחיר הכולל בסיכום ההזמנה. בלי מחיר, הסיכום מציג את הערכת האתר ומציין שהמחיר הסופי ייקבע עם האורח/ת.</p>' : '') +
+          '<p class="hint" id="agreed-hint-' + index + '">יישמר בהזמנה ויופיע כאן ובכרטיס ההזמנה. המחיר לא נשלח לאורח/ת.</p>' : '') +
         '<div class="actions two"><button type="button" class="btn ' + (approve ? 'primary' : 'danger primary') + '" data-action="confirm" ' + (busy ? 'disabled' : '') + '>' +
         (busy ? 'שומרים…' : approve ? 'כן, לאשר' : 'כן, לדחות') + '</button>' +
         '<button type="button" class="btn quiet" data-action="cancel" ' + (busy ? 'disabled' : '') + '>ביטול</button></div></div>';
@@ -751,7 +751,7 @@
       html += '<p class="title">✓ ההזמנה של ' + esc(res.name) + ' אושרה ונוספה ליומן ההזמנות.</p>' +
         '<p>' + (res.invited ? 'נשלח זימון ליומן אל ' + esc(res.email) + '.' : 'לא נשלח זימון: האורח/ת לא השאיר/ה אימייל.') + '</p>' +
         (res.invited ? summaryLine(res.emailed, res.emailError) : '') +
-        (res.agreedIgnored ? '<p class="warnline">⚠ המחיר שהוזן עכשיו לא נשמר: ההזמנה נוצרה כבר בניסיון הקודם, ' + (res.agreedKept ? 'עם המחיר ' + money(res.agreedKept) + ', והוא שמופיע בסיכום לאורח.' : 'בלי מחיר מוסכם.') + '</p>' : '');
+        (res.agreedIgnored ? '<p class="warnline">⚠ המחיר שהוזן עכשיו לא נשמר: ההזמנה נוצרה כבר בניסיון הקודם, ' + (res.agreedKept ? 'עם המחיר ' + money(res.agreedKept) + '.' : 'בלי מחיר מוסכם.') + '</p>' : '');
     } else if (res.kind === 'invalid') {
       html += '<p class="title">המחיר המוסכם לא תקין, והבקשה לא אושרה. מחיר בשקלים שלמים, בין 1 ל-100,000.</p>';
     } else if (res.kind === 'already_approved') {
@@ -859,12 +859,18 @@
         if (state.confirming && state.confirming.id === id) state.confirming = null;
         var kind = res.ok ? res.result : res.error;
         state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, emailed: res.emailed, emailError: res.emailError, agreedIgnored: res.agreedIgnored, agreedKept: res.agreedKept, whatsapp: res.whatsapp, nights: res.nights });
-        // Typing an agreed price on another card: keep the focus there (the value survives the re-render).
-        var typing = state.confirming && state.confirming.id !== id ? state.confirming.id : '';
+        // If the owner is working on another card, put the focus back on the same control there after the
+        // re-render; otherwise on this card's result.
+        var active = document.activeElement;
+        var otherCard = active && active.closest ? active.closest('[data-request-id]') : null;
+        var keep = otherCard && otherCard.getAttribute('data-request-id') !== id
+          ? '[data-request-id="' + CSS.escape(otherCard.getAttribute('data-request-id')) + '"] ' + (active.hasAttribute('data-agreed') ? '[data-agreed]' : active.getAttribute('data-action') ? '[data-action="' + CSS.escape(active.getAttribute('data-action')) + '"]' : '')
+          : '';
         renderRequests();
         var panel = document.querySelector('[data-result-for="' + CSS.escape(id) + '"] .title');
         announce(panel ? panel.textContent : '');
-        if (typing) { var field = document.querySelector('[data-request-id="' + CSS.escape(typing) + '"] [data-agreed]'); if (field) field.focus(); }
+        var back = keep && !/\] $/.test(keep) ? document.querySelector(keep) : null;
+        if (back) back.focus();
         else if (panel) { panel.setAttribute('tabindex', '-1'); panel.focus(); }
         load(true);
       });
