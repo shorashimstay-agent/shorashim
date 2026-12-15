@@ -757,20 +757,18 @@ test('an agreed night before + prep day switched to the combined package without
   expect(calls.find((c) => c.op === 'updateBooking')!.args).toMatchObject({ final: 2650, changes: { stayType: 'bride_combined', manualPrice: 2650, manualChoice: 'kept' } });
 });
 
-test('a number the browser cannot read (a comma, a letter) is refused in both edit forms, and nothing is sent', async ({ page }) => {
+test('an amount typed as "1,500" is refused in every form, saving twice sends nothing, and the text stays as typed', async ({ page }) => {
   const calls = await fakeConsole(page, { requests: [{ ...REQUEST, hash: 'rh1', agreedPrice: 0 }], found: [coupleCard()] });
   await page.goto('/admin/');
   const req = page.locator('[data-request-id="req-1"]');
   await req.getByRole('button', { name: 'עריכת פרטים של דנה בדיקה' }).click();
   const agreed = req.getByLabel('מחיר מוסכם ב-₪ (לא חובה; ממלא מראש את האישור)');
-  await agreed.pressSequentially('1e');
-  expect(await agreed.evaluate((el: HTMLInputElement) => el.validity.badInput), 'the browser could not read it').toBe(true);
-  const unread = (el: HTMLInputElement) => el.validity.badInput;
+  await agreed.fill('1,500');
   for (let click = 0; click < 2; click++) {
     await req.getByRole('button', { name: 'שמירת הפרטים' }).click();
     await expect(req).toContainText('מספר שלם בלבד');
     await expect(agreed).toHaveAttribute('aria-invalid', 'true');
-    expect(await agreed.evaluate(unread), 'the typed text is still in the field').toBe(true);
+    await expect(agreed, 'the typed text stays').toHaveValue('1,500');
   }
   expect(calls.filter((c) => c.op === 'updateRequest'), 'a second save sends nothing either').toHaveLength(0);
 
@@ -778,31 +776,77 @@ test('a number the browser cannot read (a comma, a letter) is refused in both ed
   await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
   const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
   const discount = form.getByLabel('הנחה ב-%');
-  await discount.fill('');
-  await discount.pressSequentially('1e');
+  await discount.fill('1,500');
   await expect(form.locator('#ef-discountPct-err')).toContainText('מספר שלם בלבד');
   await expect(discount).toHaveAttribute('aria-invalid', 'true');
+  const manual = form.getByLabel('מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)');
+  await manual.fill('2e');
   for (let click = 0; click < 2; click++) {
     await form.getByRole('button', { name: 'שמירת השינויים' }).click();
     await expect(form.getByRole('alert')).toContainText('יש שדות לתקן');
-    expect(await discount.evaluate(unread), 'the typed text is still in the field').toBe(true);
-    await expect(discount).toHaveAttribute('aria-invalid', 'true');
+    await expect(discount).toHaveValue('1,500');
+    await expect(manual).toHaveValue('2e');
+    await expect(form.locator('#ef-manualPrice-err')).toContainText('מספר שלם בלבד');
   }
-  const manual = form.getByLabel('מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)');
-  await manual.pressSequentially('2e');
-  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
-  expect(await manual.evaluate(unread)).toBe(true);
-  await expect(form.locator('#ef-manualPrice-err')).toContainText('מספר שלם בלבד');
   expect(calls.filter((c) => c.op === 'updateBooking'), 'nothing saved').toHaveLength(0);
+});
 
-  // The manual booking's form: the same.
-  await phoneForm(page, '2026-12-20', '2026-12-21');
-  const disc = page.locator('#bf-discountPct');
-  await disc.pressSequentially('1e');
-  for (let click = 0; click < 2; click++) {
-    await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
-    await expect(page.locator('#bf-discountPct-err')).toContainText('מספר שלם בלבד');
-    expect(await disc.evaluate(unread)).toBe(true);
+test('removing a middle service whose price is wrong: the next one keeps its own price, and the save sends it', async ({ page }) => {
+  const calls = await fakeConsole(page, { found: [coupleCard()] });
+  const card = await openCard(page, 'זוג', /זוג בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  for (const [i, label, price] of [[0, 'א', '100'], [1, 'ב', '1,500'], [2, 'ג', '200']] as const) {
+    await form.getByRole('button', { name: '＋ שירות נוסף' }).click();
+    await form.locator(`#ef-xl-${i}`).fill(label);
+    await form.locator(`#ef-xp-${i}`).fill(price);
   }
+  await expect(form.locator('#ef-xp-1')).toHaveAttribute('aria-invalid', 'true');
+  await form.getByRole('button', { name: 'הסרה של שירות 2' }).click();
+  await expect(form.locator('#ef-xl-1')).toHaveValue('ג');
+  await expect(form.locator('#ef-xp-1')).toHaveValue('200');
+  await expect(form.locator('#ef-extras-err')).toBeHidden();
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
+  expect(calls.find((c) => c.op === 'updateBooking')!.args).toMatchObject({ final: 2400, changes: { extras: [{ label: 'א', price: 100 }, { label: 'ג', price: 200 }] } });
+});
+
+test('a manual-price choice replaces a wrongly typed total and clears its error', async ({ page }) => {
+  const manual = coupleCard({ id: 'bk-3', ref: '1012', name: 'ידני בדיקה', pricing: { base: 2100, addedNights: 0, extras: [], discountPct: 0, manualPrice: 2000, final: 2000, agreed: true }, priceNow: 2000, hash: 'c2' });
+  await fakeConsole(page, { found: [manual] });
+  const card = await openCard(page, 'ידני', /ידני בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  const field = form.getByLabel('מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)');
+  await field.fill('2,000');
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await form.getByLabel('עזיבה').fill('2027-03-12');
+  await form.getByRole('button', { name: /להוסיף את התוספות למחיר הידני \(₪3,200\)/ }).click();
+  await expect(field).toHaveValue('3200');
+  await expect(field).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(form.locator('#ef-manualPrice-err')).toBeHidden();
+});
+
+test('the manual booking form keeps a wrongly typed discount through a kind switch and going back, and refuses it until fixed', async ({ page }) => {
+  const calls = await fakeConsole(page);
+  await phoneForm(page, '2026-12-20', '2026-12-21');
+  const disc = () => page.locator('#bf-discountPct');
+  await disc().fill('1,500');
+  await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
+  await expect(page.locator('#bf-discountPct-err')).toContainText('מספר שלם בלבד');
+  await expect(disc()).toHaveValue('1,500');
+  await page.locator('[data-choice="kind"][data-value="hold"]').click();
+  await page.locator('[data-choice="kind"][data-value="phone"]').click();
+  await expect(disc(), 'a kind switch keeps it').toHaveValue('1,500');
+  await page.locator('[data-block="back"]').click();
+  await page.locator('[data-block="continue"]').click();
+  await expect(disc(), 'going back keeps it').toHaveValue('1,500');
+  await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
+  await expect(page.locator('#bf-discountPct-err')).toContainText('מספר שלם בלבד');
   expect(calls.filter((c) => c.op === 'block')).toHaveLength(0);
+  await disc().fill('10');
+  await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
+  await page.getByRole('button', { name: 'כן, לשמור' }).click();
+  await expect(page.locator('#block-result')).toContainText('נשמרה');
+  expect(calls.find((c) => c.op === 'block')!.args.discountPct).toBe(10);
 });
