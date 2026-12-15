@@ -1855,9 +1855,18 @@ function bookingConfirmed_(item, props) {
 /** The fee the terms set for cancelling now, by the guest and by us (shared/rules.js cancellationFee). */
 function cancelFees_(startsAt, confirmed, nowLocal, price) {
   var fee = function (by) {
-    return cancellationFee({ startsAt: startsAt, confirmed: confirmed, now: nowLocal, price: Number(price) || 0, by: by });
+    return zeroPriceFee_(cancellationFee({ startsAt: startsAt, confirmed: confirmed, now: nowLocal, price: Number(price) || 0, by: by }), price);
   };
   return { guest: fee('guest'), us: fee('us') };
+}
+
+/**
+ * cancellationFee reads a price of 0 as "no price" (no amount); a booking priced at 0 (a 100%
+ * discount) owes a fee of 0, which the console and the ביטולים line say.
+ */
+function zeroPriceFee_(fee, price) {
+  if (price === 0 && fee.fee === null) fee.fee = 0;
+  return fee;
 }
 
 var CANCEL_BY = { guest: 'האורח', us: 'אנחנו' };
@@ -1908,7 +1917,7 @@ function cancelBooking_(id, args) {
     if (nowLocal >= startsAt) return { ok: false, error: 'started' };
     var confirmed = bookingConfirmed_(item, props);
     price = priceOf_(req, props);
-    fee = cancellationFee({ startsAt: startsAt, confirmed: confirmed, now: nowLocal, price: price.amount || 0, by: args.by });
+    fee = zeroPriceFee_(cancellationFee({ startsAt: startsAt, confirmed: confirmed, now: nowLocal, price: price.amount || 0, by: args.by }), price.amount);
     emailed = args.notify && (item.attendees || []).length > 0;
     var log = cancellationsLog_();
     log.appendRow([

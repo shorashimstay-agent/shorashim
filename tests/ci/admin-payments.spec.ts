@@ -39,7 +39,7 @@ function listItem(extra: Record<string, unknown> = {}) {
 }
 
 type Answer = Record<string, unknown> | 'abort';
-type Fake = { bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean };
+type Fake = { delays?: Record<string, number[]>; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean };
 
 async function fakeConsole(page: Page, opts: Fake = {}) {
   const calls: Array<{ op: string; id: string; args: any }> = [];
@@ -74,6 +74,9 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
       } });
     }
     calls.push({ op: body.op, id: body.id, args: body.args });
+    // Answers that take a while, per call of an op, in order (ms).
+    const wait = opts.delays?.[body.op]?.shift();
+    if (wait) await new Promise((r) => setTimeout(r, wait));
     if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: { rows: [], cut: false } } });
     if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: cards.find((c) => c.id === body.id || c.ref === body.args.ref) } });
     if (body.op === 'searchBookings') return route.fulfill({ json: { ok: true, results: opts.found ?? [], more: false, paymentsError: !!opts.searchError } });
@@ -135,10 +138,14 @@ test('the payment form: validation said and focused, then a payment recorded: pa
   await expect(page.locator('#pay-form')).toContainText('בחרו אמצעי תשלום.');
   await expect(page.locator('#status')).toContainText('יש שדות לתקן');
   await axe(page);
-  await page.locator('#pay-amount').fill('1300.5');
+  await page.locator('#pay-amount').fill('1,300');
   await page.locator('#pay-form').getByRole('button', { name: 'העברה', exact: true }).click();
   await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-form'), 'the whole-number fields’ own message').toContainText('מספר שלם בלבד, בלי פסיקים, רווחים או אותיות.');
+  await page.locator('#pay-amount').fill('0');
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
   await expect(page.locator('#pay-form')).toContainText('סכום: מספר שלם בין 1 ל-100,000.');
+  await expect(page.locator('#pay-amount')).not.toHaveAttribute('maxlength');
   await page.locator('#pay-date').fill('2026-11-18');
   await page.locator('#pay-amount').fill('1300');
   await page.getByRole('button', { name: 'שמירת הרישום' }).click();
@@ -257,6 +264,68 @@ test('"רישום שגוי – לבטל" while the payment form is uncertain par
   await expect(page.getByRole('button', { name: 'כן, לבטל את הרישום' }), 'the void confirm is open').toBeVisible();
 });
 
+test('a void confirmed before the parked payment’s reload answers still completes on the reloaded card', async ({ page }) => {
+  // The second getBooking is the parked payment's reload; the void answers after it has replaced the card.
+  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }], delays: { getBooking: [0, 1500], voidPayment: [4000] } });
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('700');
+  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
+  await page.getByRole('button', { name: 'רישום שגוי – לבטל: תשלום ₪500 מ-10.11.2026' }).click();
+  await page.getByRole('button', { name: 'כן, לבטל את הרישום' }).click();
+  await expect(page.getByRole('button', { name: 'מבטלים…' })).toBeVisible();
+  await expect(page.locator('#status')).toContainText('הרישום בוטל.', { timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'מבטלים…' }), 'not stuck').toHaveCount(0);
+  await expect(money(page).locator('ul.pays .voided')).toContainText('₪500');
+  await expect(money(page)).toContainText('שולם₪700', { timeout: 15_000 });
+  expect(calls.filter((c) => c.op === 'addPayment')).toHaveLength(2);
+});
+
+test('"רישום שגוי – לבטל" asks before dropping a payment typed in and not saved; "רישום תשלום" waits while a void runs', async ({ page }) => {
+  const calls = await fakeConsole(page, { delays: { voidPayment: [3000] } });
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('300');
+  const voidBtn = page.getByRole('button', { name: 'רישום שגוי – לבטל: תשלום ₪500 מ-10.11.2026' });
+  page.once('dialog', (d) => d.dismiss());
+  await voidBtn.click();
+  await expect(page.locator('#pay-amount'), 'kept when the owner says no').toHaveValue('300');
+  page.once('dialog', (d) => d.accept());
+  await voidBtn.click();
+  await expect(page.locator('#pay-form')).toHaveCount(0);
+  await page.getByRole('button', { name: 'כן, לבטל את הרישום' }).click();
+  await page.getByRole('button', { name: 'רישום תשלום' }).click({ force: true });
+  await expect(page.locator('#pay-form'), 'no form while the void runs').toHaveCount(0);
+  await expect(page.locator('#status')).toContainText('הרישום בוטל.');
+  expect(calls.filter((c) => c.op === 'voidPayment')).toHaveLength(1);
+});
+
+test('a manual price over a 10% discount: the card shows the manual price and the discount it makes, not the percentage', async ({ page }) => {
+  const pricing = { base: 900, addedNights: 0, extras: [], discountPct: 10, manualPrice: 750, final: 750, agreed: true };
+  await fakeConsole(page, { cards: [card({ pricing, priceNow: 750, priceLines: priceLines({ pricing, estimate: 750, consoleBooking: true }) })] });
+  await openCard(page);
+  const lines = (await money(page).locator('dl.lines').first().innerText()).replace(/\s+/g, ' ');
+  expect(lines).toContain('מחיר מקורי ₪900 מחיר ידני ₪750 הנחה (מחיר ידני) −₪150 מחיר סופי ₪750');
+  expect(lines).not.toContain('10%');
+});
+
+test('a definite refusal the backend may give (not_configured) is said, and the next attempt has a new requestId', async ({ page }) => {
+  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'not_configured' }] });
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('100');
+  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-error')).toContainText('גיליון הניהול לא מוגדר');
+  await expect(page.locator('#pay-amount'), 'not locked: nothing was written').toBeEnabled();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
+  const sent = calls.filter((c) => c.op === 'addPayment');
+  expect(sent[1].args.requestId).not.toBe(sent[0].args.requestId);
+});
+
 test('undo is "רישום שגוי – לבטל" with a confirm step; the void takes the label back to the deposit', async ({ page }) => {
   const calls = await fakeConsole(page, { cards: [card({ payments: [pay('dep-1', 500), pay('rest-1', 1300)] })] });
   await openCard(page);
@@ -361,4 +430,15 @@ test('the cancel dialog shows what was paid and the credit to return beside the 
   await expect(page.locator('#cf-paid')).toContainText('זיכוי להחזרה לאורח: ₪600.');
   await page.locator('#cancel-panel [data-choice="by"][data-value="us"]').click();
   await expect(page.locator('#cf-paid')).toContainText('זיכוי להחזרה לאורח: ₪1,500.');
+});
+
+test('a price of 0 (a 100% discount): the cancel dialog says a fee of ₪0, as the cancellation line writes it', async ({ page }) => {
+  const nullFees = { guest: { band: 'full', percent: 100, fee: null, daysBefore: 3, statutory: false }, us: { band: 'ours', percent: 0, fee: null, daysBefore: 3, statutory: false } };
+  await fakeConsole(page, { bookings: [listItem({ priceNow: 0, paid: 0, payment: { key: 'full', label: 'שולמה במלואה', tone: 'ok' }, cancelFees: nullFees })] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
+  await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
+  await expect(page.locator('#cf-fee')).toContainText('סכום: ₪0.');
+  await expect(page.locator('#cf-fee')).not.toContainText('לא נקבע מחיר');
 });

@@ -866,6 +866,8 @@ test('a discount that is not a whole number is a field error, not a missing pric
   await discount.fill('10');
   await form.getByLabel('מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)').fill('1800');
   await expect(form.locator('#edit-preview')).toContainText('לא חל: מחיר ידני');
+  // The discount the manual total makes on the original, as the payable card's money block shows it (P6 §12.5).
+  await expect(form.locator('#edit-preview')).toContainText('הנחה (מחיר ידני)−₪300');
   await expect(form.locator('#edit-preview')).toContainText('₪1,800');
   await form.getByRole('button', { name: 'שמירת השינויים' }).click();
   await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');

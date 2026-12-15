@@ -443,6 +443,9 @@ test('a price of 0 (a 100% discount) writes a fee of 0, whatever the band', () =
   h.ctx.scheduleMirrorRefresh_ = () => {};
   const r = plain(h.ctx.cancelBooking_('b1', { by: 'guest', notify: false }));
   assert.equal(r.fee.band, 'full', 'under 7 days');
+  assert.equal(r.fee.fee, 0, 'the answer says a fee of 0, as the line does');
+  assert.equal(r.feeText, '100% · ₪0');
+  assert.deepEqual([h.ctx.cancelFees_('2027-01-05T15:00', '', '2027-01-01T10:00', 0).guest.fee, h.ctx.cancelFees_('2027-01-05T15:00', '', '2027-01-01T10:00', null).guest.fee], [0, null], 'the list’s fee preview: 0 for a price of 0, none without a price');
   assert.deepEqual(h.tabs.get('ביטולים').rows.at(-1).slice(16), ["'0", "'0", "'0"]);
   const card = plain(h.ctx.getBooking_('1001').booking);
   assert.deepEqual([card.cancelMoney.fee, card.cancelMoney.label], [0, 'סגורה']);

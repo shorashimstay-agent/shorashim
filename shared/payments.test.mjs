@@ -86,7 +86,7 @@ test('priceLines: added nights and services show their parts', () => {
 
 test('priceLines: a manual price: no percentage line, the manual price and the discount it makes; no original without a base', () => {
   const lower = priceLines({ pricing: { base: 900, addedNights: 0, extras: [], discountPct: 10, manualPrice: 750, final: 750, agreed: true }, estimate: 750, consoleBooking: true });
-  assert.deepEqual(lower.rows.map((x) => [x.label, x.amount]), [['מחיר מקורי', 900], ['מחיר ידני', 750], ['הנחה', 150], ['מחיר סופי', 750]]);
+  assert.deepEqual(lower.rows.map((x) => [x.label, x.amount]), [['מחיר מקורי', 900], ['מחיר ידני', 750], ['הנחה (מחיר ידני)', 150], ['מחיר סופי', 750]]);
   const higher = priceLines({ pricing: { base: 900, addedNights: 0, extras: [], discountPct: 0, manualPrice: 1000, final: 1000, agreed: true }, estimate: 1000, consoleBooking: true });
   assert.deepEqual(higher.rows.map((x) => x.key), ['original', 'manual', 'final'], 'a manual price above the original is no discount');
   const noBase = priceLines({ pricing: { base: null, addedNights: 0, extras: [], discountPct: 0, manualPrice: 1200, final: 1200, agreed: true }, estimate: 0, consoleBooking: false });
