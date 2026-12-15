@@ -2017,7 +2017,7 @@ export function priceLines(current) {
   }
   if (l.manualPrice !== null) {
     rows.push({ key: 'manual', label: 'מחיר ידני', amount: l.manualPrice });
-    if (l.subtotal !== null && l.subtotal > l.manualPrice) rows.push({ key: 'discount', label: 'הנחה', amount: l.subtotal - l.manualPrice });
+    if (l.subtotal !== null && l.subtotal > l.manualPrice) rows.push({ key: 'discount', label: 'הנחה (מחיר ידני)', amount: l.subtotal - l.manualPrice });
   } else if (l.discountPct > 0) {
     rows.push({ key: 'discount', label: 'הנחה ' + l.discountPct + '%', amount: l.discount });
   }

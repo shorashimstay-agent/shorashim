@@ -427,7 +427,8 @@
     priceEdit, validateEdit, seedPricing, cleanLabel, EXTRA_PRICE_MAX, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX,
     money as moneyOf, validatePayment, PAYMENT_METHODS, PAYMENT_KINDS, PAYMENT_AMOUNT_MAX } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
-  var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {} };
+  // payPending: per booking id, a payment or void whose answer was uncertain, checked when its card loads.
+  var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {}, payPending: {} };
   // The owner email's button opens /admin/?request=<event id>&ref=<reference>: that request is shown
   // first, marked, once the data has loaded (after the login, if one is needed).
   var linked = (function () {
@@ -1746,8 +1747,8 @@
         (b.priceNow !== undefined ? (b.priceNow !== null ? ' · ' + money0(b.priceNow) + (b.priceAgreed ? '' : ' (הערכה)') : '') : b.estimate ? ' · ' + money(b.estimate) + (b.kind === 'website' ? ' (הערכה)' : '') : '') + (b.ref ? ' · ' + esc(b.ref) : '') + '</p>' +
       '<span class="label" id="cf-by-l">מי ביקש לבטל</span><div class="choices" role="group" aria-labelledby="cf-by-l">' +
       choice('by', 'guest', c.by, 'האורח') + choice('by', 'us', c.by, 'אנחנו') + '</div>';
-    if (c.by && b.cancelFees) html += '<p class="where" id="cf-fee"><b>דמי ביטול לפי התנאים:</b> ' + esc(feeLine(b.cancelFees[c.by], priceEstimated(b))) + ' לידיעה בלבד: המערכת לא גובה תשלום. מחושב לשעת טעינת הרשימה; הביטול מחשב שוב לפי שעת הביצוע.</p>';
-    if (b.payable) html += '<p class="where" id="cf-paid">' + esc(cancelPaidLine(b, c.by && b.cancelFees ? b.cancelFees[c.by] : null)) + '</p>';
+    if (c.by && b.cancelFees) html += '<p class="where" id="cf-fee"><b>דמי ביטול לפי התנאים:</b> ' + esc(feeLine(feeFor(b, b.cancelFees[c.by]), priceEstimated(b))) + ' לידיעה בלבד: המערכת לא גובה תשלום. מחושב לשעת טעינת הרשימה; הביטול מחשב שוב לפי שעת הביצוע.</p>';
+    if (b.payable) html += '<p class="where" id="cf-paid">' + esc(cancelPaidLine(b, c.by && b.cancelFees ? feeFor(b, b.cancelFees[c.by]) : null)) + '</p>';
     if (b.email) {
       html += '<span class="label" id="cf-notify-l">לשלוח לאורח מייל ביטול מיומן Google אל <span dir="ltr">' + esc(b.email) + '</span>?</span><div class="choices" role="group" aria-labelledby="cf-notify-l">' +
         choice('notify', 'yes', c.notify === true ? 'yes' : c.notify === false ? 'no' : '', 'כן, לשלוח') + choice('notify', 'no', c.notify === true ? 'yes' : c.notify === false ? 'no' : '', 'לא לשלוח') + '</div>';
@@ -1758,6 +1759,11 @@
     html += '<div class="actions two"><button type="button" class="btn danger primary" data-cancel="confirm"' + (ready && !busy ? '' : ' disabled') + '>' + (busy ? 'מבטלים…' : 'כן, לבטל את ההזמנה') + '</button>' +
       '<button type="button" class="btn quiet" data-cancel="close"' + (busy ? ' disabled' : '') + '>לא</button></div></div>';
     el.innerHTML = html;
+  }
+
+  /** A fee as the terms set it: a price of 0 (a 100% discount) is a fee of 0, as the cancellation line writes it. */
+  function feeFor(b, fee) {
+    return fee && fee.fee === null && b.priceNow === 0 ? Object.assign({}, fee, { fee: 0 }) : fee;
   }
 
   /** Beside the fee: what was paid (the ledger), and the credit to return or the fee still owed. */
@@ -2033,9 +2039,9 @@
   // every void confirm) gets a new requestId when it opens; the same one is kept through an uncertain
   // answer (no answer, in_progress, a server error), and a new one after any definite answer.
 
-  var PAY_DEFINITE = ['bad_request', 'invalid', 'not_a_booking', 'too_much', 'id_reused', 'already_voided'];
+  var PAY_DEFINITE = ['bad_request', 'invalid', 'not_a_booking', 'too_much', 'id_reused', 'already_voided', 'not_configured'];
   var PAY_FIELD_ERRORS = {
-    amount: { required: 'הזינו סכום.', invalid: 'סכום: מספר שלם בין 1 ל-' + PAYMENT_AMOUNT_MAX.toLocaleString('en-US') + '.' },
+    amount: { required: 'הזינו סכום.', bad: BAD_NUMBER, invalid: 'סכום: מספר שלם בין 1 ל-' + PAYMENT_AMOUNT_MAX.toLocaleString('en-US') + '.' },
     date: { required: 'בחרו תאריך.', invalid: 'התאריך לא תקין.', future: 'התאריך עוד לא הגיע.', too_early: 'התאריך מוקדם ביותר משנה מיום ההזמנה. בדקו את השנה.' },
     method: { required: 'בחרו אמצעי תשלום.', invalid: 'בחרו אמצעי תשלום מהרשימה.' },
     kind: { invalid: 'בחרו תשלום או החזר.' },
@@ -2045,6 +2051,7 @@
     id_reused: 'הרישום הזה כבר שמור עם פרטים אחרים. סגרו את הטופס ובדקו ברשימת התשלומים.',
     already_voided: 'הרישום כבר בוטל.',
     bad_request: 'הבקשה לא תקינה. סגרו ונסו שוב.',
+    not_configured: 'גיליון הניהול לא מוגדר, ולכן אי אפשר לרשום תשלומים. לא נרשם דבר.',
     invalid: 'יש שדות לתקן.',
   };
   var PAY_UNCERTAIN = 'לא ידוע אם נרשם (אין תשובה מהשרת). אפשר לנסות שוב (זה לא יירשם פעמיים), או לסגור ולבדוק ברשימה.';
@@ -2099,9 +2106,9 @@
       if (m.price !== null) rows.push(m.credit ? ['זיכוי להחזרה', money0(m.credit), true] : ['יתרה', money0(m.balance), true]);
     }
     html += lines(rows) + paymentsList(b);
-    var pending = state.payPending && state.payPending.cardId === b.id;
+    var pending = pendingOf(b.id);
     if (state.payNote && state.payNote.cardId === b.id) html += '<p class="' + (state.payNote.warn ? 'warnline' : 'what') + '" role="status">' + esc(state.payNote.text) + '</p>';
-    if (pending && state.payPending.waiting) html += '<div class="actions"><button type="button" class="btn" data-pay="recheck">בדיקה שוב</button></div>';
+    if (pending && pendingOf(b.id).waiting) html += '<div class="actions"><button type="button" class="btn" data-pay="recheck">בדיקה שוב</button></div>';
     if (state.pay && state.pay.cardId === b.id) html += payForm(b);
     else html += '<div class="actions"><button type="button" class="btn" data-pay="open"' + (pending ? ' aria-disabled="true"' : '') + '>רישום תשלום</button></div>';
     return html + '</div>';
@@ -2145,7 +2152,7 @@
     };
     var html = '<div class="panel blockform payform" id="pay-form" role="group" aria-labelledby="pay-title"><h4 id="pay-title" tabindex="-1">רישום תשלום</h4>' +
       '<span class="label" id="pay-kind-l">סוג</span><div class="choices" role="group" aria-labelledby="pay-kind-l">' + pick('kind', 'payment', 'תשלום') + pick('kind', 'refund', 'החזר לאורח') + '</div>' +
-      '<label for="pay-amount">סכום ב-₪</label><input id="pay-amount" data-pay-f="amount" type="text" inputmode="numeric" autocomplete="off" maxlength="6" value="' + esc(f.amount) + '"' + (locked ? ' disabled' : '') + inv('amount') + '>' + fieldErr('amount') +
+      '<label for="pay-amount">סכום ב-₪</label><input id="pay-amount" data-pay-f="amount" type="text"' + NUMERIC + ' value="' + esc(f.amount) + '"' + (locked ? ' disabled' : '') + inv('amount') + '>' + fieldErr('amount') +
       '<label for="pay-date">תאריך התשלום</label><input id="pay-date" data-pay-f="date" type="date" max="' + esc(state.data ? state.data.today : '') + '" value="' + esc(f.date) + '"' + (locked ? ' disabled' : '') + inv('date') + '>' + fieldErr('date') +
       '<span class="label" id="pay-method-l">אמצעי תשלום</span><div class="choices" role="group" aria-labelledby="pay-method-l"' + (e.method ? ' aria-describedby="pay-method-err"' : '') + '>' +
       Object.keys(PAYMENT_METHODS).map(function (k) { return pick('method', k, PAYMENT_METHODS[k]); }).join('') + '</div>' + fieldErr('method') +
@@ -2185,7 +2192,10 @@
     var b = state.card, p = state.pay;
     if (!b || !p || p.busy) return;
     if (!p.uncertain) {
-      var v = validatePayment(p.f, state.data.today);
+      // The amount is read as every whole-number field is (parseWhole): anything but digits is refused as such.
+      var amount = parseWhole(p.f.amount);
+      var v = validatePayment({ kind: p.f.kind, date: p.f.date, method: p.f.method, amount: amount.ok ? (amount.empty ? '' : amount.value) : '' }, state.data.today);
+      if (!amount.ok) { v.errors.amount = 'bad'; v.ok = false; }
       p.errors = v.errors;
       if (!v.ok) {
         p.error = 'יש שדות לתקן.';
@@ -2203,11 +2213,14 @@
     focusFirst('#pay-form [data-pay="' + (p.uncertain ? 'retry' : 'save') + '"]');
     announce('שומרים…');
     call('addPayment', { id: b.id, args: p.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
-      if (state.pay !== p || state.card !== b) return;
+      // A reload (a parked payment's check, an edit, "invite again") replaces the card object: the answer
+      // belongs to the booking, so it goes to the card open now if it is the same one.
+      var cur = cardFor(b.id);
+      if (state.pay !== p || !cur) return;
       p.busy = false;
       if (res.ok) {
         state.pay = null;
-        paymentSaved(b, res, (p.args.kind === 'refund' ? 'ההחזר נרשם' : 'התשלום נרשם') + (res.duplicate ? ' (כבר היה רשום).' : '.'));
+        paymentSaved(cur, res, (p.args.kind === 'refund' ? 'ההחזר נרשם' : 'התשלום נרשם') + (res.duplicate ? ' (כבר היה רשום).' : '.'));
         focusFirst('#booking-card [data-pay="open"]');
         return;
       }
@@ -2231,23 +2244,27 @@
    * yet, the same request is sent once more (it cannot be recorded twice) before a new form is allowed.
    */
   function closeUncertain(b, op, rid, args) {
-    state.payPending = { cardId: b.id, op: op, requestId: rid, args: args };
+    state.payPending[b.id] = { cardId: b.id, op: op, requestId: rid, args: args };
     reloadCard(b, '#booking-card [data-pay="open"]');
   }
   /** A card left while its payment's answer is uncertain: the request is kept, to be checked when the card opens again. */
   function parkUncertainPayment() {
     var p = state.pay, v = state.payVoid;
-    if (p && p.uncertain) state.payPending = { cardId: p.cardId, op: 'addPayment', requestId: p.requestId, args: p.args };
-    else if (v && v.uncertain) state.payPending = { cardId: v.cardId, op: 'voidPayment', requestId: v.requestId, args: { requestId: v.requestId, paymentId: v.paymentId } };
+    if (p && p.uncertain) state.payPending[p.cardId] = { cardId: p.cardId, op: 'addPayment', requestId: p.requestId, args: p.args };
+    else if (v && v.uncertain) state.payPending[v.cardId] = { cardId: v.cardId, op: 'voidPayment', requestId: v.requestId, args: { requestId: v.requestId, paymentId: v.paymentId } };
     state.pay = null;
     state.payVoid = null;
     state.payNote = null;
   }
+  /** The uncertain payment or void parked for this booking, if any. */
+  function pendingOf(id) { return state.payPending[id] || null; }
+  /** The card now open, if it is this booking (a reload replaces the card object, never the booking). */
+  function cardFor(id) { return state.card && state.card.id === id ? state.card : null; }
   function checkPayPending(b) {
-    var pend = state.payPending;
-    if (!pend || !b || pend.cardId !== b.id || b.paymentsError || !b.payments) return;
+    var pend = b && pendingOf(b.id);
+    if (!pend || b.paymentsError || !b.payments) return;
     if (b.payments.some(function (x) { return x.id === pend.requestId; })) {
-      state.payPending = null;
+      delete state.payPending[b.id];
       state.payNote = { cardId: b.id, text: 'הרישום נשמר.' };
       renderCard();
       announce('הרישום נשמר.');
@@ -2258,21 +2275,23 @@
     state.payNote = { cardId: b.id, text: 'ייתכן שהרישום עוד מתבצע. בודקים שוב…', warn: true };
     renderCard();
     announce(state.payNote.text);
-    call(pend.op, { id: b.id, args: pend.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
-      if (state.payPending !== pend) return;
+    var id = b.id;
+    call(pend.op, { id: id, args: pend.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+      if (state.payPending[id] !== pend) return;
+      var cur = cardFor(id);
       if (res.error === 'in_progress') {
         // The first attempt is still running: keep waiting for it (no new form yet), and offer to check again.
         pend.waiting = true;
-        if (state.card !== b) return;
-        state.payNote = { cardId: b.id, warn: true, text: 'הרישום עוד מתבצע. אפשר לבדוק שוב בעוד רגע.' };
+        if (!cur) return;
+        state.payNote = { cardId: id, warn: true, text: 'הרישום עוד מתבצע. אפשר לבדוק שוב בעוד רגע.' };
         renderCard();
         announce(state.payNote.text);
         return;
       }
-      state.payPending = null;
-      if (state.card !== b) return;
-      if (res.ok) return paymentSaved(b, res, 'הרישום נשמר.');
-      state.payNote = { cardId: b.id, warn: true, text: PAY_DEFINITE.indexOf(res.error) >= 0 ? 'הרישום לא נשמר: ' + (res.error === 'too_much' ? 'הסכום גדול ממה ששולם.' : PAY_REFUSALS[res.error]) : 'לא ברור אם הרישום נשמר. בדקו ברשימת התשלומים לפני שרושמים שוב.' };
+      delete state.payPending[id];
+      if (!cur) return;
+      if (res.ok) return paymentSaved(cur, res, 'הרישום נשמר.');
+      state.payNote = { cardId: id, warn: true, text: PAY_DEFINITE.indexOf(res.error) >= 0 ? 'הרישום לא נשמר: ' + (res.error === 'too_much' ? 'הסכום גדול ממה ששולם.' : PAY_REFUSALS[res.error]) : 'לא ברור אם הרישום נשמר. בדקו ברשימת התשלומים לפני שרושמים שוב.' };
       renderCard();
       announce(state.payNote.text);
     });
@@ -2288,11 +2307,12 @@
     announce('מבטלים את הרישום…');
     var args = { requestId: v.requestId, paymentId: v.paymentId };
     call('voidPayment', { id: b.id, args: args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
-      if (state.payVoid !== v || state.card !== b) return;
+      var cur = cardFor(b.id);
+      if (state.payVoid !== v || !cur) return;
       v.busy = false;
       if (res.ok) {
         state.payVoid = null;
-        paymentSaved(b, res, 'הרישום בוטל.');
+        paymentSaved(cur, res, 'הרישום בוטל.');
         focusFirst('#booking-card [data-pay="open"]');
         return;
       }
@@ -2327,13 +2347,13 @@
     if (act === 'reload') { announce('טוענים מחדש'); reloadCard(b, '#booking-card [data-pay]'); return true; }
     if (act === 'recheck') {
       // Checking again: the card reloads, and the same request is sent once more if no row carries it.
-      var pend = state.payPending;
-      if (pend && pend.cardId === b.id) { pend.waiting = false; pend.replayed = false; }
+      var pend = pendingOf(b.id);
+      if (pend) { pend.waiting = false; pend.replayed = false; }
       announce('בודקים שוב');
       reloadCard(b, '#booking-card [data-pay="open"]');
       return true;
     }
-    if (act === 'open') { if (!(state.payPending && state.payPending.cardId === b.id)) openPayForm(b); return true; }
+    if (act === 'open') { if (!pendingOf(b.id) && !(state.payVoid && state.payVoid.busy)) openPayForm(b); return true; }
     if (act === 'save' || act === 'retry') { savePayment(); return true; }
     if (act === 'close') {
       var p = state.pay;
@@ -2344,6 +2364,9 @@
     }
     if (act === 'void') {
       if ((state.pay && state.pay.busy) || (state.payVoid && state.payVoid.busy)) return true;
+      // A payment typed in and not saved is not dropped without asking.
+      var draft = state.pay && !state.pay.uncertain && (String(state.pay.f.amount).trim() || state.pay.f.method);
+      if (draft && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return true;
       // A payment (or another void) whose answer is uncertain is parked first, as closing it would, so the
       // card's reload checks for its row and replays it once before anything new is allowed.
       var parked = (state.pay && state.pay.uncertain) || (state.payVoid && state.payVoid.uncertain);
@@ -2587,6 +2610,8 @@
     if (l.extrasTotal) rows.push(['שירותים נוספים', money0(l.extrasTotal)]);
     if (l.discountPct) rows.push(['הנחה ' + l.discountPct + '%', l.manualPrice !== null ? 'לא חל: מחיר ידני' : l.discount ? '−' + money0(l.discount) : '—']);
     if (l.manualPrice !== null) rows.push(['מחיר ידני', money0(l.manualPrice)]);
+    // The discount a manual total makes on the original, as the card's money block shows it (P6 plan §12.5).
+    if (l.manualPrice !== null && l.subtotal !== null && l.subtotal > l.manualPrice) rows.push(['הנחה (מחיר ידני)', '−' + money0(l.subtotal - l.manualPrice)]);
     var html = '<h4>תצוגה מקדימה</h4><dl class="lines">' + rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') +
       '<dt class="total">סה"כ</dt><dd class="total">' + (l.final === null ? 'צריך מחיר' : money0(l.final)) + '</dd></dl>';
     p.warnings.forEach(function (w) { html += '<p class="warnline">⚠ ' + esc(WARNINGS[w] || w) + '</p>'; });
