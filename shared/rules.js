@@ -915,7 +915,9 @@ export function isHoldActive(createdAtIso, nowMs) {
  */
 export function whatsappNumber(phone) {
   var digits = String(phone || '').replace(/\D/g, '');
-  if (digits.indexOf('00') === 0) return digits.slice(2);
+  if (digits.indexOf('00') === 0) digits = digits.slice(2);
+  // +972 054...: the trunk 0 kept after the country code is dropped.
+  if (digits.indexOf('9720') === 0) return '972' + digits.slice(4);
   if (digits.indexOf('972') === 0) return digits;
   if (digits.charAt(0) === '0') return '972' + digits.slice(1);
   return digits;
@@ -932,7 +934,8 @@ export function reminderNumber(phone) {
   var digits = raw.replace(/\D/g, '');
   var international = raw.charAt(0) === '+' || digits.indexOf('00') === 0;
   var number = whatsappNumber(raw);
-  if (/^972\d{9}$/.test(number)) return number;
+  // Israeli: mobiles only (landlines have no WhatsApp).
+  if (number.indexOf('972') === 0) return /^9725\d{8}$/.test(number) ? number : '';
   return international && /^[1-9]\d{7,14}$/.test(number) ? number : '';
 }
 
