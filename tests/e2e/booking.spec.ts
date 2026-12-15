@@ -296,11 +296,14 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
     const mailbox = guestA;
     if (!mailbox) return;
     const mails = await waitFor('reminder email', async () => {
-      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" "051-500-6613" newer_than:1d`);
+      // Gmail does not match a phone number as a phrase: the number is checked in the body.
+      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"שמורים עבורך" newer_than:1d`);
       return found.length ? found : null;
     }, 180_000);
     expect(mails).toHaveLength(1);
     expect(mails[0].subject).toContain('התאריכים שמורים עבורך עד');
+    expect(mails[0].text).toContain('051-500-6613');
+    expect(mails[0].text).toContain('שמירת התאריכים תבוטל');
   });
 });
 
