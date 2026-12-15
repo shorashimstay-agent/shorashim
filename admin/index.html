@@ -37,6 +37,11 @@
   .brand .word small { display: block; font-family: 'Assistant', sans-serif; font-size: 11px; letter-spacing: .2em; color: var(--accent); margin-top: 4px; }
   .tools { display: flex; gap: 4px; align-items: center; }
   .health { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); background: none; border: 0; min-height: 44px; padding: 0 8px; font-family: inherit; cursor: pointer; letter-spacing: .02em; }
+  /* Narrow phones: the header's two status buttons show only their dot; the text stays for screen readers. */
+  @media (max-width: 420px) {
+    .health { padding: 0 6px; min-width: 44px; justify-content: center; }
+    .health span:not(.dot) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #2E9E57; box-shadow: 0 0 0 3px rgba(46,158,87,.14); }
   .dot.bad { background: #C0392B; box-shadow: 0 0 0 3px rgba(192,57,43,.14); }
   .dot.unknown { background: #A89F92; box-shadow: none; }
