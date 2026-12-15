@@ -147,6 +147,11 @@ export const webApp = (cfg: BackendConfig) => ({
     const t = String(Date.now());
     return call(cfg, { body: { action: 'testEventLog', op, count, t, sig: sign(cfg, 'test:' + t) } }, (j) => 'status' in j || j.ok === false);
   },
+  /** Staging only: the next approval fails after creating the booking, before deleting the request. */
+  failRequestDelete: () => {
+    const t = String(Date.now());
+    return call(cfg, { body: { action: 'testFailRequestDelete', t, sig: sign(cfg, 'test:' + t) } }, (j) => 'ok' in j);
+  },
   /** Staging only: clears the console's wrong-password lockout. */
   resetConsoleLock: () => {
     const t = String(Date.now());
