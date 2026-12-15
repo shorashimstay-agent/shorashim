@@ -747,11 +747,18 @@ export function stayNights(stayType, checkIn, checkOut) {
 
 /**
  * The span a stored stay occupies, given the dates its calendar event has now: normally its
- * stayRange, but the owner may have moved, stretched or shortened the event in Google Calendar.
+ * stayRange, but the owner may have moved, stretched or shortened the event in Google Calendar, and
+ * the console adds nights after a package (P5).
  * - A couple stay or a wedding night takes the event's dates as its own.
  * - A bride package keeps its wedding date while the event still covers that day, and moves with
- *   the event when it no longer does. Stretched, it also keeps every night of the event; shortened
- *   to one night, it keeps only its own hours (or that night, when it is not the package's own).
+ *   the event when it no longer does (effectiveWedding).
+ * - Stretched only after its own range (extra nights), it keeps the package's own start and ends at
+ *   WEDDING_NIGHT_CHECK_OUT on the event's last day, so an extended prep day + wedding night does not
+ *   block another bride's prep day the day before (master plan D2).
+ * - Stretched before its range (only possible in Google Calendar), it keeps every night of the event
+ *   from 15:00 on the first, as before; nights after it still end at WEDDING_NIGHT_CHECK_OUT.
+ * - Shortened to one night, it keeps only its own hours (or that night, when it is not the
+ *   package's own).
  * @param {{ stayType?: string, checkIn?: string, checkOut?: string }} req @param {string} start @param {string} end
  */
 export function storedSpan(req, start, end) {
@@ -759,10 +766,16 @@ export function storedSpan(req, start, end) {
   if (!type || !isRealDate(req.checkIn) || !isRealDate(start) || !isRealDate(end)) return nightsSpan(start, end);
   if (!type.wedding) return staySpan(req.stayType, start, end);
   var wedding = req.checkIn;
-  var covers = start < wedding && wedding < end;
   var nights = daysBetween(start, end);
-  if (nights === 2) return staySpan(req.stayType, covers ? wedding : addDays(start, 1), '');
-  if (nights > 2) return hull(staySpan(req.stayType, covers ? wedding : addDays(start, 1), ''), nightsSpan(start, end));
+  if (nights >= 2) {
+    var w = effectiveWedding(req, { start: start, end: end });
+    var pkg = staySpan(req.stayType, w, '');
+    if (nights === 2) return pkg;
+    var own = stayRange(req.stayType, w, '');
+    var span = start < own.start ? hull(pkg, nightsSpan(start, end)) : { start: pkg.start, end: pkg.end };
+    if (end > own.end) span.end = end + 'T' + WEDDING_NIGHT_CHECK_OUT;
+    return span;
+  }
   // One night left: the package's own hours if that is its own night (the wedding day, or for the
   // night before + prep day the night before it), else that night. The combined package keeps the
   // part of its span on that night: from its arrival to the prep day's end on the night before, the
@@ -772,8 +785,96 @@ export function storedSpan(req, start, end) {
     if (start === wedding) return staySpan('bride_day_wedding_night', wedding, '');
     return nightsSpan(start, end);
   }
-  var own = start === wedding || (req.stayType === 'bride_night_day' && start === addDays(wedding, -1));
-  return own ? staySpan(req.stayType, wedding, '') : nightsSpan(start, end);
+  var own1 = start === wedding || (req.stayType === 'bride_night_day' && start === addDays(wedding, -1));
+  return own1 ? staySpan(req.stayType, wedding, '') : nightsSpan(start, end);
+}
+
+/**
+ * The wedding date a bride package's event stands for now, by storedSpan's rule: the stored one
+ * while the event covers it (or is down to one night), else the event's second day (the event was
+ * moved in Google Calendar). Every reader of an event's dates uses it, so a moved event counts no
+ * phantom nights. `range` is the event's { start, end } dates.
+ * @param {{ checkIn: string }} req @param {{ start: string, end: string }} range @returns {string}
+ */
+export function effectiveWedding(req, range) {
+  var nights = daysBetween(range.start, range.end);
+  if (!(nights >= 2)) return req.checkIn;
+  var covers = range.start < req.checkIn && req.checkIn < range.end;
+  return covers ? req.checkIn : addDays(range.start, 1);
+}
+
+/** The bride packages that include the wedding night: further nights after them are extra nights. */
+export var WEDDING_NIGHT_PACKAGES = ['bride_day_wedding_night', 'bride_combined'];
+/** The bride packages that include the night before. */
+export var NIGHT_BEFORE_PACKAGES = ['bride_night_day', 'bride_combined'];
+
+/**
+ * The nights a bride package's event holds beyond the package's own, derived from the event (never
+ * stored): for a package with the wedding night, the nights after the day after the wedding; for a
+ * prep day or a night before + prep day stretched after its range in Google Calendar, the wedding
+ * night plus each night after it (master plan D2). Couple stays, wedding nights, a package down to
+ * one night: 0.
+ * @param {{ stayType: string, checkIn: string }} req @param {{ start: string, end: string }} range @returns {number}
+ */
+export function derivedNights(req, range) {
+  var type = req && STAY_TYPES[req.stayType];
+  if (!type || !type.wedding || !range || !isRealDate(range.start) || !isRealDate(range.end)) return 0;
+  if (daysBetween(range.start, range.end) < 2) return 0;
+  var past = Math.max(0, daysBetween(addDays(effectiveWedding(req, range), 1), range.end));
+  if (WEDDING_NIGHT_PACKAGES.indexOf(req.stayType) === -1) return past > 0 ? past + 1 : 0;
+  return past;
+}
+
+/**
+ * A stored request as its event says it is now (the event is the truth): a couple stay or a wedding
+ * night takes the event's dates and nights; a bride package takes the effective wedding date and
+ * that date's stayRange (its own nights; derived nights are not stored). Every reader given an
+ * event's range calls it first, so the wedding date, arrival and departure all come from the event.
+ * Returns a copy; the request itself is never changed.
+ * @param {Record<string, any>} req @param {{ start: string, end: string }} range
+ */
+export function requestAtEvent(req, range) {
+  if (!req || !STAY_TYPES[req.stayType] || !range || !isRealDate(range.start) || !isRealDate(range.end)) return req;
+  var out = {};
+  Object.keys(req).forEach(function (k) {
+    out[k] = req[k];
+  });
+  if (!STAY_TYPES[req.stayType].wedding) {
+    out.checkIn = range.start;
+    out.checkOut = range.end;
+    out.start = range.start;
+    out.end = range.end;
+    out.nights = daysBetween(range.start, range.end);
+    return out;
+  }
+  if (!isRealDate(req.checkIn)) return out;
+  var w = effectiveWedding(req, range);
+  var own = stayRange(req.stayType, w, '');
+  out.checkIn = w;
+  out.checkOut = own.end;
+  out.start = own.start;
+  out.end = own.end;
+  out.nights = stayNights(req.stayType, w, own.end);
+  return out;
+}
+
+/**
+ * Why a stored stay's dates can't be edited from the console ('' when they can): shapes the form
+ * cannot express, made in Google Calendar. A bride package stretched before its own range
+ * ('stretched_before'), a prep day or night before + prep day stretched after it ('stretched_day'),
+ * a package down to one night ('one_night'). Timed events are the backend's to refuse.
+ * @param {Record<string, any>} req @param {{ start: string, end: string }} range @returns {string}
+ */
+export function eventStayShape(req, range) {
+  var type = req && STAY_TYPES[req.stayType];
+  if (!type || !range || !isRealDate(range.start) || !isRealDate(range.end)) return 'invalid';
+  if (!type.wedding) return '';
+  if (!isRealDate(req.checkIn)) return 'invalid';
+  if (daysBetween(range.start, range.end) < 2) return 'one_night';
+  var own = stayRange(req.stayType, effectiveWedding(req, range), '');
+  if (range.start < own.start) return 'stretched_before';
+  if (WEDDING_NIGHT_PACKAGES.indexOf(req.stayType) === -1 && range.end > own.end) return 'stretched_day';
+  return '';
 }
 
 /** The smallest span covering both. */
@@ -1207,12 +1308,34 @@ export function validateBlock(input, today) {
     // A bride package is booked over the night before and the wedding night, as on the website
     // (stayRange): its wedding date is the second night.
     if (STAY_TYPES[stayType] && STAY_TYPES[stayType].wedding && value.nights !== 2) errors.end = 'wedding_range';
+    // Manual creation (P5): where the booking came from, the day participants and the wedding date as
+    // validateRequest checks them, and the price as a typed amount or the list's own quote, with a
+    // discount. An older console page sends none of these and gets today's phone booking.
+    var origin = input.origin === undefined || input.origin === null || input.origin === '' ? 'phone' : String(input.origin);
+    if (!Object.prototype.hasOwnProperty.call(ORIGINS, origin)) errors.origin = 'invalid';
+    var participants = 0;
+    if (DAY_PARTICIPANT_TYPES.indexOf(stayType) >= 0 && input.participants !== undefined && input.participants !== null && input.participants !== '') {
+      participants = Number(input.participants);
+      if (!(participants >= 1 && participants <= MAX_DAY_PARTICIPANTS && Math.floor(participants) === participants)) errors.participants = 'invalid';
+    }
+    if (STAY_TYPES[stayType] && STAY_TYPES[stayType].wedding && !errors.end && !errors.start && !isNaN(endN)) {
+      var wedding = addDays(end, -1);
+      if (input.weddingDate !== undefined && input.weddingDate !== null && input.weddingDate !== '' && String(input.weddingDate) !== wedding) errors.weddingDate = 'invalid';
+      else if (weddingDateProblem(stayType, wedding, today)) errors.weddingDate = weddingDateProblem(stayType, wedding, today);
+    }
+    var discount = input.discountPct === undefined || input.discountPct === null || input.discountPct === '' ? 0 : Number(input.discountPct);
+    if (!(discount >= 0 && discount <= 100 && Math.floor(discount) === discount)) errors.discountPct = 'invalid';
     value.stayType = stayType;
     value.name = name;
     value.phone = phone;
     value.email = email;
     value.adults = adults;
     value.price = price;
+    value.participants = participants;
+    value.origin = origin;
+    value.originNote = cleanLabel(input.originNote, ORIGIN_NOTE_MAX);
+    value.discountPct = discount;
+    value.useListPrice = input.useListPrice === true;
   }
 
   if (Object.keys(errors).length) return { ok: false, errors: errors };
@@ -1335,4 +1458,405 @@ export function cancellationFee(o) {
     return { band: 'statutory', percent: null, fee: legal, daysBefore: daysBefore, statutory: true };
   }
   return { band: band, percent: percent, fee: price ? Math.round((price * percent) / 100) : null, daysBefore: daysBefore, statutory: statutory };
+}
+
+// ---------------------------------------------------------------------------
+// Editing a booking, adding nights and services, and its price (P5; docs/private/p5-editing-plan.md).
+// One booking stays one calendar event. The console's preview and the backend run the same
+// functions below, so the total the owner sees is the total that is saved.
+//
+// A booking's `pricing` (a private property): { base, addedNights, extras: [{ label, price }],
+// discountPct, manualPrice, final, agreed }. final = manualPrice when set, else
+// round((base + addedNights + Σ extras) × (1 − discountPct / 100)); null means "no price yet".
+// `agreed` is false only for a website estimate nobody has priced. The amount is shown in the
+// console only, never in a guest message.
+
+export var EXTRAS_MAX = 8;
+export var EXTRA_LABEL_MAX = 40;
+export var EXTRA_PRICE_MAX = 100000;
+// Google keeps 1024 characters of a property value (measured on staging, 15.12.2026).
+export var PRICING_MAX_CHARS = 1024;
+// Where a manual booking came from (the console's "הזמנה ידנית"); a booking without one is a phone booking.
+export var ORIGINS = { phone: 'טלפון', whatsapp: 'WhatsApp', other: 'אחר' };
+export var ORIGIN_NOTE_MAX = 60;
+
+/**
+ * Free text the owner types for an extra service or an origin note: control characters, quotes,
+ * backslashes and < > ` removed, spaces collapsed, cut to `max` characters. Never refused.
+ * @param {unknown} value @param {number} max @returns {string}
+ */
+export function cleanLabel(value, max) {
+  var s = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  var clean = s.replace(/[\u0000-\u001f\u007f<>"'`\\]/g, ' ').replace(/\s+/g, ' ').trim();
+  return Array.from(clean).slice(0, max).join('').trim();
+}
+
+/**
+ * The list's price of a whole stored stay, at its event's dates: a couple stay, its nights; a wedding
+ * night, its flat price (master plan D2: no change for added nights); a bride package, the package
+ * plus the couple quote of its extra nights as one block (the two-night and minimum rules apply to
+ * the block). `pkg` is null when the sheet has no price for the package (the optional combined
+ * price). Null without a list.
+ * @returns {{ price: number | null, pkg: number | null, block: number, blockStart: string, blockNights: number, minimum: number } | null}
+ */
+export function stayQuote(list, req, range) {
+  list = asPriceList(list);
+  if (!list || !req || !STAY_TYPES[req.stayType] || !range) return null;
+  var adults = Number(req.adults) || 2;
+  var nights = daysBetween(range.start, range.end);
+  if (req.stayType === 'couple') {
+    var q = quoteStay(list, 'couple', range.start, nights, adults);
+    return { price: q.price, pkg: null, block: q.price, blockStart: range.start, blockNights: nights, minimum: q.minimum };
+  }
+  var at = requestAtEvent(req, range);
+  var pkg = quoteStay(list, req.stayType, at.checkIn, stayNights(req.stayType, at.checkIn, at.checkOut), adults).price;
+  if (req.stayType === 'wedding_night') return { price: pkg, pkg: pkg, block: 0, blockStart: '', blockNights: 0, minimum: 1 };
+  var extra = derivedNights(req, range);
+  var blockStart = extra ? addDays(range.end, -extra) : '';
+  var block = extra ? quoteStay(list, 'couple', blockStart, extra, adults) : { price: 0, minimum: 1 };
+  return { price: pkg === null ? null : pkg + block.price, pkg: pkg, block: block.price, blockStart: blockStart, blockNights: extra, minimum: block.minimum };
+}
+
+/**
+ * What a change of stay adds to an agreed price: the new stay's list price minus the old one's, both
+ * from today's list. With the same bride package, only the extra-night blocks are compared (a
+ * missing package price does not block adding a night); a package switch compares the whole stays,
+ * and is null when either has no list price. Null without a list.
+ */
+export function stayDelta(list, oldReq, oldRange, newReq, newRange) {
+  var a = stayQuote(list, oldReq, oldRange);
+  var b = stayQuote(list, newReq, newRange);
+  if (!a || !b) return null;
+  if (oldReq.stayType === newReq.stayType && STAY_TYPES[newReq.stayType].wedding) return b.block - a.block;
+  if (a.price === null || b.price === null) return null;
+  return b.price - a.price;
+}
+
+function isWhole(n, min, max) {
+  return typeof n === 'number' && Math.floor(n) === n && n >= min && n <= max;
+}
+
+function numberOrNull(v) {
+  return v === null || v === undefined || v === '' ? null : Number(v);
+}
+
+/**
+ * The pricing of a stored booking in P5's shape, from whatever it holds (seeding, on the first edit):
+ * a P5 `pricing` (one with `addedNights`) as it is; an agreed price (P1's approval price, or a console
+ * booking's `estimate`) as an agreed base, so added nights and services go on top; a website
+ * estimate as an unagreed base; nothing (`estimate` 0) as no price ("dates held").
+ * @param {Record<string, any> | null} stored @param {number} estimate @param {boolean} consoleBooking
+ */
+export function seedPricing(stored, estimate, consoleBooking) {
+  if (stored && typeof stored === 'object' && Object.prototype.hasOwnProperty.call(stored, 'addedNights')) {
+    return {
+      base: numberOrNull(stored.base),
+      addedNights: Number(stored.addedNights) || 0,
+      extras: Array.isArray(stored.extras) ? stored.extras.map(function (x) { return { label: cleanLabel(x && x.label, EXTRA_LABEL_MAX), price: Number(x && x.price) || 0 }; }) : [],
+      discountPct: Number(stored.discountPct) || 0,
+      manualPrice: numberOrNull(stored.manualPrice),
+      final: numberOrNull(stored.final),
+      agreed: !!stored.agreed,
+    };
+  }
+  var agreed = 0;
+  if (stored && stored.agreed && Number(stored.manualPrice) > 0) agreed = Number(stored.manualPrice);
+  else if (stored && stored.agreed && Number(stored.final) > 0) agreed = Number(stored.final);
+  if (!agreed && consoleBooking && Number(estimate) > 0) agreed = Number(estimate);
+  var base = agreed || (Number(estimate) > 0 ? Number(estimate) : null);
+  return { base: base, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: base, agreed: !!agreed };
+}
+
+/**
+ * A booking's price and whether it is agreed: a P5 `pricing.final` (0 counts: a 100% discount; null
+ * is "no price" and never falls back to the estimate), else P1's agreed price, else a console
+ * booking's `estimate` (agreed), else the site's `estimate` (not agreed). An estimate of 0 is none.
+ * @returns {{ amount: number | null, agreed: boolean }}
+ */
+export function priceAmount(stored, estimate, consoleBooking) {
+  if (stored && typeof stored === 'object' && Object.prototype.hasOwnProperty.call(stored, 'addedNights')) {
+    var final = numberOrNull(stored.final);
+    return final === null || isNaN(final) ? { amount: null, agreed: false } : { amount: final, agreed: !!stored.agreed };
+  }
+  if (stored && stored.agreed && Number(stored.final) > 0) return { amount: Number(stored.final), agreed: true };
+  if (Number(estimate) > 0) return { amount: Number(estimate), agreed: !!consoleBooking };
+  return { amount: null, agreed: false };
+}
+
+/** A stay's identity for pricing: what, when, and how many guests (an adults change re-quotes). */
+function stayKey(req, range) {
+  var at = requestAtEvent(req, range);
+  return [req.stayType, range.start, range.end, at.checkIn, Number(req.adults) || 0].join('|');
+}
+
+/** The list price of the nights in `newRange` that `oldRange` doesn't have, with the third guest. */
+function addedNightsListPrice(list, oldRange, newRange, adults) {
+  var total = 0;
+  nightsOf(newRange.start, newRange.end).forEach(function (n) {
+    if (!(n >= oldRange.start && n < oldRange.end)) total += priceForNight(list, n).price;
+  });
+  if (Number(adults) === 3) total += Math.round((total * list.base.thirdGuestPercent) / 100);
+  return total;
+}
+
+/**
+ * The price of an edited booking, for the console's preview and the backend (which recomputes it and
+ * refuses a total that differs from the one the owner saw). `current` is the stored booking: { req,
+ * range (its event's dates), pricing (the stored object or null), estimate, consoleBooking }; `stay`
+ * the edited { req, range } (null: unchanged). The extras, discount and manual price are the target
+ * state. `opts.choice` says the owner chose what a manual total does after a change ('keep', 'add' or
+ * 'typed').
+ *
+ * A change of stay on an agreed price adds stayDelta to `addedNights` (a night removed or a switch
+ * reverted subtracts it again); an unagreed price is re-quoted from the list instead. No coerced
+ * sums: a quote that can't be made leaves the computed total null ("price needed"), and an agreed
+ * price is never dropped (`needs: 'price_needed'`, which the backend refuses to save).
+ * @returns {{ ok: boolean, errors: Record<string, string>, pricing: Record<string, any>, lines: Record<string, any>, needs: string, warnings: string[], changed: boolean, stayChanged: boolean, extrasChanged: boolean }}
+ */
+export function priceEdit(list, current, stay, extras, discountPct, manualPrice, opts) {
+  opts = opts || {};
+  list = asPriceList(list);
+  var errors = {};
+  var seed = seedPricing(current.pricing || null, current.estimate, !!current.consoleBooking);
+  var next = stay || { req: current.req, range: current.range };
+
+  var cleanExtras = [];
+  var rawExtras = extras === undefined || extras === null ? seed.extras : extras;
+  if (!Array.isArray(rawExtras) || rawExtras.length > EXTRAS_MAX) errors.extras = 'too_many';
+  else {
+    rawExtras.forEach(function (x) {
+      var label = cleanLabel(x && x.label, EXTRA_LABEL_MAX);
+      var price = Number(x && x.price);
+      if (!label || !isWhole(price, 0, EXTRA_PRICE_MAX)) errors.extras = 'invalid';
+      cleanExtras.push({ label: label, price: price });
+    });
+  }
+  var pct = discountPct === undefined || discountPct === null || discountPct === '' ? seed.discountPct : Number(discountPct);
+  if (!isWhole(pct, 0, 100)) errors.discountPct = 'invalid';
+  var manual = manualPrice === undefined ? seed.manualPrice : numberOrNull(manualPrice);
+  if (manual !== null && !isWhole(manual, 1, PHONE_PRICE_MAX)) errors.manualPrice = 'invalid';
+
+  var stayChanged = stayKey(current.req, current.range) !== stayKey(next.req, next.range);
+  var extrasChanged = JSON.stringify(cleanExtras) !== JSON.stringify(seed.extras);
+  var base = seed.base;
+  var added = seed.addedNights;
+  var quoteMissing = false;
+  var warnings = [];
+  if (stayChanged) {
+    var q = list ? stayQuote(list, next.req, next.range) : null;
+    if (!seed.agreed) {
+      // Nobody priced it: the new stay is quoted afresh.
+      base = q && q.price !== null ? q.price : null;
+      added = 0;
+    } else {
+      var delta = list ? stayDelta(list, current.req, current.range, next.req, next.range) : null;
+      if (delta === null) quoteMissing = true;
+      else {
+        added += delta;
+        if (delta > 0 && current.req.stayType === next.req.stayType && delta > addedNightsListPrice(list, current.range, next.range, next.req.adults)) warnings.push('added_over_list');
+      }
+    }
+    if (q && q.blockNights > 0 && q.minimum > q.blockNights) warnings.push('below_minimum');
+  }
+  var extrasTotal = cleanExtras.reduce(function (sum, x) { return sum + (x.price || 0); }, 0);
+  var subtotal = base === null || quoteMissing ? null : base + added + extrasTotal;
+  var computed = subtotal === null || errors.discountPct ? null : Math.round(subtotal * (1 - pct / 100));
+  var final = manual !== null ? manual : computed;
+  if (manual === null && computed !== null && computed > PHONE_PRICE_MAX) errors.final = 'too_high';
+
+  var priceAction = extrasChanged || pct !== seed.discountPct || manual !== seed.manualPrice;
+  var pricing = {
+    base: base,
+    addedNights: quoteMissing ? seed.addedNights : added,
+    extras: cleanExtras,
+    discountPct: pct,
+    manualPrice: manual,
+    final: final,
+    agreed: final === null ? false : seed.agreed || priceAction,
+  };
+  if (!errors.extras && JSON.stringify(pricing).length > PRICING_MAX_CHARS) errors.extras = 'too_long';
+
+  var needs = '';
+  if (seed.agreed && seed.final !== null && final === null) needs = 'price_needed';
+  else if (manual !== null && seed.manualPrice !== null && (stayChanged || extrasChanged) && !opts.choice) needs = 'manual_choice';
+  else if (final === null) needs = 'price_missing';
+
+  var seeded = JSON.stringify(seed);
+  return {
+    ok: !Object.keys(errors).length,
+    errors: errors,
+    pricing: pricing,
+    lines: { base: base, addedNights: quoteMissing ? null : added - seed.addedNights, addedTotal: quoteMissing ? null : added, extrasTotal: extrasTotal, subtotal: subtotal, discountPct: pct, discount: subtotal === null || computed === null ? 0 : subtotal - computed, computed: computed, manualPrice: manual, final: final },
+    needs: needs,
+    warnings: warnings,
+    changed: JSON.stringify(pricing) !== seeded,
+    stayChanged: stayChanged,
+    extrasChanged: extrasChanged,
+  };
+}
+
+/** A manual booking's pricing at creation: the typed (or quoted) price as an agreed base, and the discount. */
+export function createPricing(base, discountPct) {
+  var b = Number(base) > 0 ? Number(base) : null;
+  var pct = Number(discountPct) || 0;
+  var final = b === null ? null : Math.round(b * (1 - pct / 100));
+  return { base: b, addedNights: 0, extras: [], discountPct: pct, manualPrice: null, final: final, agreed: final !== null };
+}
+
+/** The fields an edit's `changes` may hold: the target state, never a relative step. */
+export var EDIT_FIELDS = ['stayType', 'checkIn', 'checkOut', 'extraNights', 'adults', 'participants', 'name', 'phone', 'email', 'notes'];
+var EDIT_STAY_FIELDS = ['stayType', 'checkIn', 'checkOut', 'extraNights'];
+
+/**
+ * The edit form's starting state for a stored booking, read from its event (requestAtEvent): for a
+ * bride package the wedding date and its extra nights after, for other stays the event's dates.
+ * @param {Record<string, any>} req @param {{ start: string, end: string }} range
+ */
+export function editForm(req, range) {
+  var at = requestAtEvent(req, range) || {};
+  var bride = !!(STAY_TYPES[req.stayType] && STAY_TYPES[req.stayType].wedding);
+  return {
+    stayType: req.stayType || '',
+    checkIn: at.checkIn || '',
+    checkOut: bride ? '' : at.checkOut || '',
+    extraNights: bride ? derivedNights(req, range) : 0,
+    adults: Number(req.adults) || 0,
+    participants: bride ? Number(req.participants) || 0 : 0,
+    name: String(req.name || ''),
+    phone: String(req.phone || ''),
+    email: String(req.email || ''),
+    notes: String(req.notes || ''),
+  };
+}
+
+/** A bride package's type from its two controls: the night before, and the wedding night after. */
+export function bridePackage(nightBefore, nightAfter) {
+  return nightBefore ? (nightAfter ? 'bride_combined' : 'bride_night_day') : nightAfter ? 'bride_day_wedding_night' : 'bride_day';
+}
+
+/** The event range an edited stay takes: a bride package from the night before to its extra nights' end. */
+export function editRange(stayType, checkIn, checkOut, extraNights) {
+  if (STAY_TYPES[stayType] && STAY_TYPES[stayType].wedding) return { start: addDays(checkIn, -1), end: addDays(checkIn, 1 + (Number(extraNights) || 0)) };
+  return { start: checkIn, end: checkOut };
+}
+
+/**
+ * Validates a booking edit. `current` is { req (the stored request), range (its event's dates),
+ * shape (eventStayShape, or 'timed') }; `changes` the target state (EDIT_FIELDS; a missing field
+ * keeps its value). Only the fields that differ are validated, so an older request whose other
+ * fields no longer validate can still get a name fix. When the stay may change: contact fields and
+ * the guest's notes always; everything before the stay starts; while it runs, only its end (later
+ * than today, a night-after switch included); after it ends, nothing here (extras and price are
+ * priceEdit's). `opts` is { today, now } (Israel local date and 'YYYY-MM-DDTHH:mm').
+ * Returns the new stored request (bride packages keep the package's own dates, with the wedding
+ * date moved; couple stays and wedding nights take the new dates) and the event's new range.
+ */
+export function validateEdit(current, changes, opts) {
+  changes = changes || {};
+  opts = opts || {};
+  var req = current.req;
+  var cur = editForm(req, current.range);
+  var next = {};
+  EDIT_FIELDS.forEach(function (k) {
+    var v = changes[k] === undefined || changes[k] === null ? cur[k] : changes[k];
+    next[k] = typeof cur[k] === 'number' ? (v === '' ? 0 : Number(v)) : String(v).trim();
+  });
+  var changed = EDIT_FIELDS.filter(function (k) {
+    return String(next[k]) !== String(cur[k]);
+  });
+  var errors = {};
+  var has = function (k) {
+    return changed.indexOf(k) >= 0;
+  };
+  if (has('name') && (next.name.length < 2 || next.name.length > 80)) errors.name = 'required';
+  if (has('phone')) {
+    var digits = next.phone.replace(/\D/g, '');
+    if (!/^[+\d\s\-()]+$/.test(next.phone) || digits.length < 9 || digits.length > 15) errors.phone = 'invalid';
+  }
+  if (has('email') && next.email && (next.email.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.email))) errors.email = 'invalid';
+  if (has('notes') && next.notes.length > NOTES_MAX) errors.notes = 'too_long';
+
+  var span = storedSpan(req, current.range.start, current.range.end);
+  var now = opts.now || (opts.today || '') + 'T00:00';
+  var started = span.start <= now;
+  var ended = span.end <= now;
+  var oldType = STAY_TYPES[req.stayType];
+  var newType = STAY_TYPES[next.stayType];
+  var bride = !!(newType && newType.wedding);
+  if (!bride) next.extraNights = 0;
+  var stayChanged = EDIT_STAY_FIELDS.some(has);
+  var range = current.range;
+  if (stayChanged) {
+    if (current.shape) errors.stay = 'stay_not_editable';
+    else if (ended) errors.stay = 'ended';
+    else if (!newType || !oldType || (next.stayType !== req.stayType && !(oldType.wedding && newType.wedding))) errors.stayType = 'invalid';
+    else {
+      if (bride) {
+        if (has('checkIn')) {
+          var p = weddingDateProblem(next.stayType, next.checkIn, opts.today);
+          if (p) errors.checkIn = p;
+        }
+        var maxExtra = MAX_NIGHTS - stayNights(next.stayType, next.checkIn, '');
+        if (!isWhole(next.extraNights, 0, maxExtra)) errors.extraNights = 'invalid';
+        else if (next.extraNights > 0 && WEDDING_NIGHT_PACKAGES.indexOf(next.stayType) === -1) errors.extraNights = 'invalid';
+      } else {
+        if (has('checkIn')) {
+          var q = weddingDateProblem(next.stayType, next.checkIn, opts.today);
+          if (q) errors.checkIn = q;
+        }
+        var n = daysBetween(next.checkIn, next.checkOut);
+        if (!isRealDate(next.checkIn)) errors.checkIn = errors.checkIn || 'invalid';
+        else if (!isRealDate(next.checkOut) || !(n >= 1)) errors.checkOut = 'invalid';
+        else if (n > MAX_NIGHTS) errors.checkOut = 'too_long';
+        else if (opts.today && daysBetween(opts.today, next.checkOut) > HORIZON_DAYS + 1) errors.checkOut = 'too_far';
+      }
+      if (!Object.keys(errors).length) {
+        range = editRange(next.stayType, next.checkIn, next.checkOut, next.extraNights);
+        if (started) {
+          // While the stay runs only its end may move: the same start (and wedding date), no night
+          // before added or removed, and an end after today.
+          var before = function (t) {
+            return NIGHT_BEFORE_PACKAGES.indexOf(t) >= 0;
+          };
+          if (range.start !== current.range.start || (bride && next.checkIn !== cur.checkIn) || (bride && before(next.stayType) !== before(req.stayType)) || !(range.end > (opts.today || ''))) errors.stay = 'started';
+        }
+      }
+    }
+  }
+  if (has('adults') || has('participants')) {
+    if (started) errors.adults = 'started';
+    if (!isWhole(next.adults, 1, MAX_ADULTS)) errors.adults = 'invalid';
+    if (bride && !isWhole(next.participants, 0, MAX_DAY_PARTICIPANTS)) errors.participants = 'invalid';
+  }
+  if (Object.keys(errors).length) return { ok: false, errors: errors };
+
+  var out = {};
+  Object.keys(req).forEach(function (k) {
+    out[k] = req[k];
+  });
+  ['name', 'phone', 'email', 'notes', 'adults', 'stayType'].forEach(function (k) {
+    out[k] = next[k];
+  });
+  out.participants = bride ? next.participants : 0;
+  if (bride) {
+    var own = stayRange(next.stayType, next.checkIn, '');
+    out.checkIn = next.checkIn;
+    out.checkOut = own.end;
+    out.start = own.start;
+    out.end = own.end;
+    out.nights = stayNights(next.stayType, next.checkIn, own.end);
+  } else {
+    out.checkIn = range.start;
+    out.checkOut = range.end;
+    out.start = range.start;
+    out.end = range.end;
+    out.nights = daysBetween(range.start, range.end);
+  }
+  // The night before + prep day turned combined after it started: the guest already arrived at
+  // 17:30, which the texts keep saying (the span is the combined package's, in the past).
+  if (next.stayType !== req.stayType) {
+    if (started && req.stayType === 'bride_night_day' && next.stayType === 'bride_combined') out.switchedAfterStart = true;
+    else delete out.switchedAfterStart;
+  }
+  return { ok: true, req: out, range: range, stayChanged: stayChanged && (range.start !== current.range.start || range.end !== current.range.end || next.stayType !== req.stayType || out.checkIn !== cur.checkIn), changed: changed, started: started, ended: ended };
 }
