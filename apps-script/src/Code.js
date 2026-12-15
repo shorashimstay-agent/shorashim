@@ -934,12 +934,10 @@ function recordDecision_(result, req, agreed, campaignSource) {
     stayType: req.stayType,
     start: req.start,
     end: req.end,
-    // Not the WhatsApp text or its wa.me link (with the cancellation terms, a priced approval's link
-    // is ~2 KB, and the list is capped at DECISIONS_MAX_BYTES): what rebuilds it when the list is read.
+    // Not the WhatsApp link (URL-encoded Hebrew is ~6 bytes a letter, and the list is capped at
+    // DECISIONS_MAX_BYTES): the dates it is rebuilt from when the list is read.
     checkIn: req.checkIn,
     checkOut: req.checkOut,
-    estimate: Number(req.estimate) || 0,
-    agreed: Number(agreed) || 0,
   };
   if (campaignSource) entry.campaignSource = String(campaignSource).slice(0, 40);
   list.unshift(entry);
@@ -2285,8 +2283,8 @@ function decide(action, id, sig) {
 /**
  * syncMirrors: refresh the spreadsheets before returning (the sheet's own checkbox) or shortly after.
  * actor (email, console or sheet) is where the owner decided, for the event log.
- * args.agreedPrice (console only): the price agreed with the guest, stored on the booking and shown
- * as the total in the summary.
+ * args.agreedPrice (console only): the price agreed with the guest, stored on the booking and shown in
+ * the console (never in guest messages).
  * After a fresh approval the guest gets the booking summary by email. It is sent after the decision
  * is cached and outside the lock: a retry replays the cached result and sends nothing, and a failed
  * send never undoes the approval. The cached result is then updated with the outcome.
@@ -2356,7 +2354,7 @@ function decideOnce_(action, id, agreedPrice) {
     var campaignRaw = ev.getTag('campaign');
     var campaign = campaignOf_(campaignRaw);
     var campaignSource = campaign ? campaign.source || '' : '';
-    var approveLink = waLink_(req.phone, approvalText_(req, agreedPrice));
+    var approveLink = waLink_(req.phone, approvalText_(req));
 
     // An earlier approval that created the booking and then failed to delete the request: the booking
     // exists, so finish that approval rather than refusing the retry as "unavailable". A decline in
@@ -2377,7 +2375,7 @@ function decideOnce_(action, id, agreedPrice) {
     if (existing) {
       // The booking keeps the price its first attempt wrote; the WhatsApp text says the same as the
       // summary sent from that booking.
-      approveLink = waLink_(req.phone, approvalText_(req, agreedOf_(eventProps_(existing))));
+      approveLink = waLink_(req.phone, approvalText_(req));
       ev.deleteEvent();
       forgetReminder_(id);
       invalidateAvailability_();

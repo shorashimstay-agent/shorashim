@@ -495,15 +495,15 @@ const TERMS_WORDS = /תנאי ביטול|קובע מה שסוכם|רשאי לו�
 test('the WhatsApp texts carry the facts and a friendly line, nothing from the terms', () => {
   const ctx = load();
   const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-04', name: 'דנה', estimate: 2100, ref: '1050' };
-  assert.equal(ctx.approvalText_(req, 1990), 'שלום דנה, ההזמנה שלכם בשורשים אושרה (אירוח זוגי בוטיק, 02.09.2027–04.09.2027). מחכים לכם!', 'no price, even an agreed one');
-  assert.equal(ctx.approvalText_(req, 0), 'שלום דנה, ההזמנה שלכם בשורשים אושרה (אירוח זוגי בוטיק, 02.09.2027–04.09.2027). מחכים לכם!');
+  assert.equal(ctx.approvalText_(req), 'שלום דנה, ההזמנה שלכם בשורשים אושרה (אירוח זוגי בוטיק, 02.09.2027–04.09.2027). מחכים לכם!', 'no price, even an agreed one');
+  assert.equal(ctx.approvalText_(req), 'שלום דנה, ההזמנה שלכם בשורשים אושרה (אירוח זוגי בוטיק, 02.09.2027–04.09.2027). מחכים לכם!');
   const priced = phoneHarness({ ok: true, emailed: true });
   const a = decodeURIComponent(priced.ctx.closeDates_(priced.args({})).whatsapp.split('?text=')[1]);
   assert.match(a, /^שלום טל בדיקה, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, [^₪]*\)\. מחכים לכם!$/);
   const free = phoneHarness({ ok: true, emailed: true });
   const b = decodeURIComponent(free.ctx.closeDates_(free.args({ price: 0 })).whatsapp.split('?text=')[1]);
   assert.match(b, /^שלום טל בדיקה, שמרנו עבורכם את התאריכים בשורשים \(.*\)\. מחכים לכם!$/, 'no price: held, as the email says');
-  for (const t of [ctx.approvalText_(req, 1990), ctx.approvalText_(req, 0), a, b, ctx.declineText_(req)]) assert.doesNotMatch(t, TERMS_WORDS, t);
+  for (const t of [ctx.approvalText_(req), ctx.approvalText_(req), a, b, ctx.declineText_(req)]) assert.doesNotMatch(t, TERMS_WORDS, t);
 });
 
 test('the summary email: an agreed total, a labelled estimate or "to be agreed"; the opening by case; no terms language', () => {
@@ -522,7 +522,8 @@ test('the summary email: an agreed total, a labelled estimate or "to be agreed";
     assert.doesNotMatch(text, /₪|מחיר/, 'no price in the email');
     assert.ok(c.rows.some((r) => r[0] === 'תנאי ההזמנה' && r[1] === 'https://shorashimstay.com/terms/'), 'one plain link to the terms page');
   }
-  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 3400 }, { pricing: JSON.stringify({ final: 3800, agreed: true }) })], ['מחיר כולל', '₪3,800']);
+  const websiteAgreed = ctx.summaryContent_({ ...base, estimate: 3400 }, { source: 'website', pricing: JSON.stringify({ final: 3800, agreed: true }) });
+  assert.equal(websiteAgreed.lines[1], 'שמחים לאשר את ההזמנה שלכם בשורשים. הפרטים מופיעים למטה.', 'a website booking with an agreed price');
 });
 
 test('a retried approval\'s WhatsApp text follows the price the booking kept', () => {
