@@ -1,0 +1,324 @@
+// Payments in the owner console (admin/index.html; backend apps-script/src/Payments.js, ClickUp
+// z8r3fec8my and z8r3fec8mw) against a fake backend: the card's money block (original, discount,
+// final, paid, balance), the payment form (its validation, focus and announcements, a new requestId
+// after a definite answer and the same one through an uncertain one), the undo with its confirm step,
+// both labels with their prefixes on the card, the lists and the search, a failed ledger read, a
+// cancelled booking's credit, and the cancel dialog's paid line. Accessibility checked with axe. The
+// staging suite (tests/e2e/booking.spec.ts, P) covers the real ledger.
+import { expect, test, type Page } from '@playwright/test';
+import { buildPriceList, createPricing, priceLines } from '../../shared/rules.js';
+
+const FAKE = 'https://script.google.com/macros/s/ci-fake/exec';
+const TODAY = '2026-11-17';
+const BASE = { perNight: 1050, weekendPerNight: 1200, thirdGuestPercent: 35, bride_day: 1850, bride_night_day: 2650, wedding_night: 1150, bride_day_wedding_night: 2750 };
+
+type Row = { id: string; date: string; amount: number; kind: string; method: string; voids?: string; voided?: boolean; by?: string };
+const pay = (id: string, amount: number, extra: Partial<Row> = {}): Row => ({ id, date: '2026-11-10', amount, kind: 'payment', method: 'transfer', voids: '', voided: false, by: 'מסוף · שרי', ...extra });
+
+/** A website booking with an agreed price of 2,000 and a 10% discount (P5), and what it has paid. */
+function card(extra: Record<string, unknown> = {}) {
+  const pricing = createPricing(2000, 10);
+  return {
+    kind: 'booking', id: 'book-1', ref: '1002', refAlias: '', name: 'רון בדיקה', stayLabel: 'חופשה זוגית', start: '2026-12-10', end: '2026-12-12', status: 'מאושרת',
+    nights: 2, adults: 2, participants: 0, phone: '0507654321', email: 'ron@example.com', notes: '', internalNote: '', historyKeys: ['1002', 'book-1'], numbered: true,
+    source: 'website', editable: false, estimate: 2100, priceNow: 1800, priceAgreed: true, pricing, payable: true,
+    priceLines: priceLines({ pricing, estimate: 2100, consoleBooking: false }), payments: [pay('dep-1', 500)], whatsapp: '',
+    ...extra,
+  };
+}
+
+function listItem(extra: Record<string, unknown> = {}) {
+  return {
+    id: 'book-1', title: 'שורשים · רון בדיקה', kind: 'website', source: 'website', start: '2026-12-10', end: '2026-12-12', nights: 2, held: ['2026-12-10', '2026-12-11'],
+    stay: { start: '2026-12-10T15:00', end: '2026-12-12T11:00' }, stayType: 'couple', stayLabel: 'חופשה זוגית', adults: 2, participants: 0,
+    name: 'רון בדיקה', phone: '0507654321', email: 'ron@example.com', notes: '', estimate: 2100, ref: '1002', cancellable: true,
+    cancelFees: { guest: { band: 'half', percent: 50, fee: 900, daysBefore: 10, statutory: false }, us: { band: 'ours', percent: 0, fee: 0, daysBefore: 10, statutory: false } },
+    priceNow: 1800, priceAgreed: true, whatsapp: 'https://wa.me/972507654321?text=x', summaryPending: false,
+    status: 'מאושרת', payable: true, paid: 500, payment: { key: 'deposit', label: 'שולמה מקדמה', tone: 'ota' }, ...extra,
+  };
+}
+
+type Answer = Record<string, unknown> | 'abort';
+type Fake = { bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean };
+
+async function fakeConsole(page: Page, opts: Fake = {}) {
+  const calls: Array<{ op: string; id: string; args: any }> = [];
+  await page.addInitScript(([url]) => {
+    (window as any).CONSOLE_API = url;
+    localStorage.setItem('shorashim-console-token', 'ci-session');
+    localStorage.setItem('shorashim-console-name', 'שרי');
+  }, [FAKE]);
+  const cards = (opts.cards ?? [card()]).map((c) => JSON.parse(JSON.stringify(c)));
+  const adds = [...(opts.add ?? [])];
+  const voids = [...(opts.void ?? [])];
+  /** The fake ledger: an ok answer appends the row to the card, as the backend would. */
+  const answerFor = (c: any, args: any, answer: Answer | undefined, row: Row) => {
+    if (answer === 'abort') return 'abort';
+    if (answer && answer.ok === false) return answer;
+    if (!c.payments.some((p: Row) => p.id === row.id)) {
+      c.payments.push(row);
+      if (row.kind === 'void') c.payments.find((p: Row) => p.id === row.voids).voided = true;
+    }
+    return { ok: true, payments: c.payments, ...(answer ?? {}) };
+  };
+  await page.route(`${FAKE}**`, async (route) => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({ json: { ok: true, free: true, conflicts: [] } });
+    const body = JSON.parse(req.postData() ?? '{}');
+    if (body.op === 'overview') {
+      const priceList = buildPriceList(BASE, [], TODAY, false);
+      return route.fulfill({ json: {
+        ok: true, today: TODAY, generatedAt: new Date().toISOString(), holdHours: 24, blockReasons: ['אחר'], holdChoices: [24],
+        prices: BASE, priceList, requests: [], decisions: [], bookings: opts.bookings ?? [listItem()], channels: [], paymentsError: !!opts.paymentsError,
+        health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [] },
+      } });
+    }
+    calls.push({ op: body.op, id: body.id, args: body.args });
+    if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: { rows: [], cut: false } } });
+    if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: cards.find((c) => c.id === body.id || c.ref === body.args.ref) } });
+    if (body.op === 'searchBookings') return route.fulfill({ json: { ok: true, results: opts.found ?? [], more: false, paymentsError: !!opts.searchError } });
+    if (body.op === 'addPayment') {
+      const c = cards.find((x) => x.id === body.id)!;
+      const a = body.args;
+      const out = answerFor(c, a, adds.shift(), { id: a.requestId, date: a.date, amount: a.amount, kind: a.kind, method: a.method, voids: '', voided: false, by: 'מסוף · שרי' });
+      return out === 'abort' ? route.abort() : route.fulfill({ json: out });
+    }
+    if (body.op === 'voidPayment') {
+      const c = cards.find((x) => x.id === body.id)!;
+      const t = c.payments.find((p: Row) => p.id === body.args.paymentId);
+      const out = answerFor(c, body.args, voids.shift(), { id: body.args.requestId, date: TODAY, amount: t.amount, kind: 'void', method: t.method, voids: t.id, by: 'מסוף · שרי' });
+      return out === 'abort' ? route.abort() : route.fulfill({ json: out });
+    }
+    return route.fulfill({ json: { ok: false, error: 'bad_request' } });
+  });
+  return calls;
+}
+
+async function axe(page: Page) {
+  const { AxeBuilder } = await import('@axe-core/playwright');
+  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`)).toEqual([]);
+}
+
+async function openCard(page: Page, name = 'רון בדיקה') {
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name, exact: true }).click();
+  await expect(page.locator('#card-money')).toBeVisible();
+}
+
+const money = (page: Page) => page.locator('#card-money');
+const labels = (page: Page) => page.locator('#booking-card dl.meta .labels');
+
+test('the card: original, discount and final price, paid and balance; both labels in text with their prefixes', async ({ page }) => {
+  await fakeConsole(page);
+  await openCard(page);
+  const lines = await money(page).locator('dl.lines').first().innerText();
+  expect(lines.replace(/\s+/g, ' ')).toContain('מחיר מקורי ₪2,000 הנחה 10% −₪200 מחיר סופי ₪1,800 שולם ₪500 יתרה ₪1,300');
+  await expect(labels(page)).toContainText('הזמנה: מאושרת');
+  await expect(labels(page)).toContainText('תשלום: שולמה מקדמה');
+  await expect(money(page).locator('ul.pays')).toContainText('10.11.2026 · תשלום ₪500 · העברה · מסוף · שרי');
+  await axe(page);
+});
+
+test('the payment form: validation said and focused, then a payment recorded: paid in full, only the payment label changes', async ({ page }) => {
+  const calls = await fakeConsole(page);
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await expect(page.locator('#pay-title')).toBeFocused();
+  await expect(page.locator('#pay-date')).toHaveValue(TODAY);
+  await expect(page.locator('#pay-amount')).toHaveAttribute('inputmode', 'numeric');
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-amount')).toBeFocused();
+  await expect(page.locator('#pay-amount')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#pay-form')).toContainText('הזינו סכום.');
+  await expect(page.locator('#pay-form')).toContainText('בחרו אמצעי תשלום.');
+  await expect(page.locator('#status')).toContainText('יש שדות לתקן');
+  await axe(page);
+  await page.locator('#pay-amount').fill('1300.5');
+  await page.locator('#pay-form').getByRole('button', { name: 'העברה', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-form')).toContainText('סכום: מספר שלם בין 1 ל-100,000.');
+  await page.locator('#pay-date').fill('2026-11-18');
+  await page.locator('#pay-amount').fill('1300');
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-date')).toBeFocused();
+  await expect(page.locator('#pay-form')).toContainText('התאריך עוד לא הגיע.');
+  expect(calls.filter((c) => c.op === 'addPayment'), 'nothing sent while invalid').toHaveLength(0);
+  await page.locator('#pay-date').fill(TODAY);
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
+  await expect(labels(page)).toContainText('תשלום: שולמה במלואה');
+  await expect(labels(page), 'the booking label is unchanged').toContainText('הזמנה: מאושרת');
+  await expect(money(page)).toContainText('יתרה₪0');
+  const sent = calls.find((c) => c.op === 'addPayment')!;
+  expect(sent.args).toMatchObject({ kind: 'payment', amount: 1300, date: TODAY, method: 'transfer' });
+  expect(sent.args.requestId).toMatch(/^[\w-]{8,64}$/);
+  await expect(page.getByRole('button', { name: 'רישום תשלום' })).toBeFocused();
+});
+
+test('a refund beyond what was paid is refused plainly; the next attempt has a new requestId', async ({ page }) => {
+  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'too_much', paid: 500 }] });
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-form').getByRole('button', { name: 'החזר לאורח' }).click();
+  await page.locator('#pay-amount').fill('600');
+  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-error')).toContainText('ההחזר גדול ממה ששולם (₪500). לא נרשם דבר.');
+  await expect(page.locator('#pay-error')).toBeFocused();
+  await page.locator('#pay-amount').fill('200');
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#status')).toContainText('ההחזר נרשם.');
+  const sent = calls.filter((c) => c.op === 'addPayment');
+  expect(sent).toHaveLength(2);
+  expect(sent[1].args.requestId, 'a new requestId after a definite answer').not.toBe(sent[0].args.requestId);
+  await expect(money(page)).toContainText('שולם₪300');
+});
+
+test('an uncertain answer locks the form: only "לנסות שוב", with the same requestId; a network retry resends the same one', async ({ page }) => {
+  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }, 'abort'] });
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('1300');
+  await page.locator('#pay-form').getByRole('button', { name: 'ביט', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
+  await expect(page.locator('#pay-amount')).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'שמירת הרישום' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'לנסות שוב' }).click();
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
+  const sent = calls.filter((c) => c.op === 'addPayment');
+  expect(sent.length, 'the uncertain answer, the aborted attempt and post()’s retry').toBe(3);
+  expect(new Set(sent.map((c) => c.args.requestId)).size).toBe(1);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('10');
+  await page.locator('#pay-form').getByRole('button', { name: 'אחר', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
+  const last = calls.filter((c) => c.op === 'addPayment').at(-1)!;
+  expect(last.args.requestId, 'a new form, a new requestId').not.toBe(sent[0].args.requestId);
+});
+
+test('closing a form after an uncertain answer reloads the card, and replays the same requestId once when no row carries it', async ({ page }) => {
+  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'in_progress' }] });
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('700');
+  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
+  await page.locator('#pay-form').getByRole('button', { name: 'סגירה' }).click();
+  await expect(money(page)).toContainText('הרישום נשמר.');
+  const sent = calls.filter((c) => c.op === 'addPayment');
+  expect(sent).toHaveLength(2);
+  expect(sent[1].args).toEqual(sent[0].args);
+  expect(calls.filter((c) => c.op === 'getBooking').length).toBeGreaterThanOrEqual(2);
+  await expect(money(page)).toContainText('שולם₪1,200');
+});
+
+test('undo is "רישום שגוי – לבטל" with a confirm step; the void takes the label back to the deposit', async ({ page }) => {
+  const calls = await fakeConsole(page, { cards: [card({ payments: [pay('dep-1', 500), pay('rest-1', 1300)] })] });
+  await openCard(page);
+  await expect(labels(page)).toContainText('תשלום: שולמה במלואה');
+  await page.getByRole('button', { name: 'רישום שגוי – לבטל: תשלום ₪1,300 מ-10.11.2026' }).click();
+  await expect(money(page)).toContainText('ההזמנה עצמה לא מתבטלת');
+  await axe(page);
+  await page.getByRole('button', { name: 'לא', exact: true }).click();
+  expect(calls.filter((c) => c.op === 'voidPayment')).toHaveLength(0);
+  await page.getByRole('button', { name: 'רישום שגוי – לבטל: תשלום ₪1,300 מ-10.11.2026' }).click();
+  await page.getByRole('button', { name: 'כן, לבטל את הרישום' }).click();
+  await expect(page.locator('#status')).toContainText('הרישום בוטל.');
+  await expect(labels(page)).toContainText('תשלום: שולמה מקדמה');
+  await expect(money(page).locator('ul.pays .voided')).toContainText('₪1,300');
+  await expect(money(page).locator('ul.pays')).toContainText('(בוטל)');
+  await expect(money(page).locator('ul.pays')).toContainText('ביטול רישום של תשלום ₪1,300');
+  const v = calls.find((c) => c.op === 'voidPayment')!;
+  expect(v.args.paymentId).toBe('rest-1');
+  expect(v.args.requestId).toMatch(/^[\w-]{8,64}$/);
+});
+
+test('a failed ledger read: "התשלומים לא נטענו", no payment label, balance or form', async ({ page }) => {
+  await fakeConsole(page, { cards: [card({ paymentsError: true, payments: undefined })] });
+  await openCard(page);
+  await expect(money(page)).toContainText('התשלומים לא נטענו');
+  await expect(money(page)).toContainText('מחיר סופי');
+  await expect(money(page).locator('dl.lines')).not.toContainText('שולם');
+  await expect(money(page).locator('dl.lines')).not.toContainText('יתרה');
+  await expect(money(page).locator('ul.pays')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'רישום תשלום' })).toHaveCount(0);
+  await expect(labels(page)).toContainText('הזמנה: מאושרת');
+  await expect(labels(page)).not.toContainText('תשלום:');
+});
+
+test('a cancelled booking: the fee fixed at cancellation, the paid total and the credit to return; a refund recorded on it', async ({ page }) => {
+  const cancelled = {
+    kind: 'cancelled', id: 'gone-1', ref: '1009', refAlias: '', name: 'מירה בוטלה', stayLabel: 'חופשה זוגית', start: '01.03.2027', end: '03.03.2027', status: 'בוטלה', historyKeys: ['1009', 'gone-1'],
+    cancelledAt: '10.11.2026 09:00', price: '₪2,000 (מוסכם)', cancelledBy: 'האורח', nights: '2', payable: true, payments: [pay('dep-9', 1500)],
+    cancelMoney: { fee: 1000, paid: 1500, credit: 500, owed: 0, key: 'credit', label: 'זיכוי להחזרה ₪500', tone: 'bad' },
+  };
+  const calls = await fakeConsole(page, { cards: [cancelled], found: [{ kind: 'cancelled', id: 'gone-1', ref: '1009', refAlias: '', name: 'מירה בוטלה', stayLabel: 'חופשה זוגית', start: '01.03.2027', end: '03.03.2027', status: 'בוטלה', payment: { key: 'credit', label: 'זיכוי להחזרה ₪500', tone: 'bad' } }], add: [{ cancelMoney: { fee: 1000, paid: 1000, credit: 0, owed: 0, key: 'settled', label: 'סגורה', tone: 'plain' } }] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#search-q').fill('1009');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  const result = page.locator('#search-results');
+  await expect(result).toContainText('הזמנה: בוטלה');
+  await expect(result).toContainText('תשלום: זיכוי להחזרה ₪500');
+  await result.getByRole('button').click();
+  await expect(labels(page)).toContainText('תשלום: זיכוי להחזרה ₪500');
+  expect((await money(page).locator('dl.lines').innerText()).replace(/\s+/g, ' ')).toContain('דמי ביטול (נקבעו בביטול) ₪1,000 שולם ₪1,500 זיכוי להחזרה ₪500');
+  await axe(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-form').getByRole('button', { name: 'החזר לאורח' }).click();
+  await page.locator('#pay-amount').fill('500');
+  await page.locator('#pay-form').getByRole('button', { name: 'העברה', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(labels(page)).toContainText('תשלום: סגורה');
+  expect(calls.find((c) => c.op === 'addPayment')!).toMatchObject({ id: 'gone-1', args: { kind: 'refund', amount: 500 } });
+});
+
+test('the lists: both labels in text on upcoming and past stays; checkout day is still upcoming; closings have none; at 320px nothing overflows', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await fakeConsole(page, { bookings: [
+    listItem(),
+    listItem({ id: 'book-2', ref: '1003', name: 'יוצאים היום', start: '2026-11-15', end: TODAY, stay: null, status: 'מאושרת', paid: 1800, payment: { key: 'full', label: 'שולמה במלואה', tone: 'ok' }, cancellable: false }),
+    listItem({ id: 'book-3', ref: '1004', name: 'יצאו אתמול', start: '2026-11-14', end: '2026-11-16', stay: null, status: 'הסתיימה', paid: 0, payment: { key: 'waiting', label: 'ממתינה לתשלום', tone: 'warn' }, cancellable: false }),
+    listItem({ id: 'blk-1', kind: 'block', source: 'console', ref: '', name: '', title: '🔒 סגור · שיפוץ', reason: 'שיפוץ', start: '2026-12-20', end: '2026-12-22', payable: false, paid: null, payment: null, status: 'מאושרת', cancellable: false, reopenable: true }),
+  ] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  const upcoming = page.locator('#bookings-upcoming');
+  const today = upcoming.locator('li', { hasText: 'יוצאים היום' });
+  await expect(today, 'checkout day is still upcoming').toContainText('הזמנה: מאושרת');
+  await expect(today).toContainText('תשלום: שולמה במלואה');
+  await expect(upcoming.locator('li', { hasText: 'רון בדיקה' })).toContainText('תשלום: שולמה מקדמה');
+  const past = page.locator('#bookings-past li', { hasText: 'יצאו אתמול' });
+  await expect(past).toContainText('הזמנה: הסתיימה');
+  await expect(past).toContainText('תשלום: ממתינה לתשלום');
+  await expect(page.locator('#blocks')).not.toContainText('תשלום:');
+  await expect(page.locator('#payments-warn')).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no horizontal scroll at 320px').toBe(true);
+  await axe(page);
+});
+
+test('a failed ledger read on the lists says so once, and shows no payment labels', async ({ page }) => {
+  await fakeConsole(page, { paymentsError: true, bookings: [listItem({ paid: null, payment: null })] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await expect(page.locator('#payments-warn')).toBeVisible();
+  await expect(page.locator('#bookings-upcoming')).toContainText('הזמנה: מאושרת');
+  await expect(page.locator('#bookings-upcoming')).not.toContainText('תשלום:');
+});
+
+test('the cancel dialog shows what was paid and the credit to return beside the fee', async ({ page }) => {
+  await fakeConsole(page, { bookings: [listItem({ paid: 1500 })] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
+  await expect(page.locator('#cf-paid')).toContainText('שולם עד כה: ₪1,500.');
+  await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
+  await expect(page.locator('#cf-paid')).toContainText('זיכוי להחזרה לאורח: ₪600.');
+  await page.locator('#cancel-panel [data-choice="by"][data-value="us"]').click();
+  await expect(page.locator('#cf-paid')).toContainText('זיכוי להחזרה לאורח: ₪1,500.');
+});
