@@ -19,6 +19,9 @@ var TERMS_URL = 'https://shorashimstay.com/terms/';
  * since 16.12.2026, because notes full of quotes or line breaks could push the request's JSON past the
  * property limit; older events still carry them inside the JSON.
  */
+/** The history's words for a summary that was not sent. */
+var SUMMARY_REASONS = { quota: 'מכסת הדואר היומית נגמרה', send: 'השליחה נכשלה', invalid: 'כתובת לא תקינה' };
+
 function requestOf_(props) {
   var req;
   try {
@@ -231,7 +234,7 @@ function sendBookingSummaryOnce_(item, actor) {
       console.error('summary marker not cleared', e);
     }
     logEvent_('summary.failed', { ref: req.ref, emailed: false, error: 'quota' }, actor || 'console');
-    historyAdd_(String(props.ref || req.ref), item.iCalUID || '', 'סיכום הזמנה לא נשלח', 'סיבה', '', 'quota');
+    historyAdd_(String(props.ref || req.ref), item.iCalUID || '', 'סיכום הזמנה לא נשלח', 'סיבה', '', SUMMARY_REASONS.quota);
     return { ok: false, emailed: false, error: 'quota' };
   }
   var content = summaryContent_(req, props);
@@ -244,7 +247,7 @@ function sendBookingSummaryOnce_(item, actor) {
   }
   logEvent_(sent.ok ? 'summary.sent' : 'summary.failed', { ref: req.ref, emailed: !!sent.ok, error: sent.error || '' }, actor || 'console');
   // No address in the history (user decision, 15.12.2026): that it went out, or why not.
-  historyAdd_(String(props.ref || req.ref), item.iCalUID || '', sent.ok ? 'סיכום הזמנה נשלח' : 'סיכום הזמנה לא נשלח', sent.ok ? '' : 'סיבה', '', sent.ok ? '' : sent.error || 'send');
+  historyAdd_(String(props.ref || req.ref), item.iCalUID || '', sent.ok ? 'סיכום הזמנה נשלח' : 'סיכום הזמנה לא נשלח', sent.ok ? '' : 'סיבה', '', sent.ok ? '' : SUMMARY_REASONS[sent.error] || SUMMARY_REASONS.send);
   return sent.ok ? { ok: true, emailed: true } : { ok: false, emailed: false, error: sent.error };
 }
 

@@ -32,13 +32,14 @@ function memorySheet(name, maxRows = 1000) {
     getRange: (row, col, nr = 1, nc = 1) => {
       if (row + nr - 1 > max) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
       return {
-      getDisplayValues: () => rows.slice(row - 1, row - 1 + nr).map((r) => r.slice(col - 1, col - 1 + nc)),
+      // Sheets shows a text cell without the apostrophe text_() puts before it.
+      getDisplayValues: () => rows.slice(row - 1, row - 1 + nr).map((r) => r.slice(col - 1, col - 1 + nc).map((v) => String(v ?? '').replace(/^'/, ''))),
       setValues: (vals) => vals.forEach((v, i) => { rows[row - 1 + i] = v.map(String); }),
       createTextFinder: (text) => ({
         matchEntireCell: () => ({
           findAll: () => {
             const out = [];
-            for (let r = row - 1; r < row - 1 + nr; r++) for (let c = col - 1; c < col - 1 + nc; c++) if (rows[r] && rows[r][c] === text) out.push({ getRow: () => r + 1 });
+            for (let r = row - 1; r < row - 1 + nr; r++) for (let c = col - 1; c < col - 1 + nc; c++) if (rows[r] && String(rows[r][c] ?? '').replace(/^'/, '') === text) out.push({ getRow: () => r + 1 });
             return out;
           },
         }),
@@ -285,4 +286,15 @@ test('a tab that cannot be read gives the pending rows and says the history is p
   const h = ctx.historyOf_(['1001']);
   assert.equal(h.partial, true);
   assert.equal(h.rows.length, 1);
+});
+
+test('rows the flush wrote are read back by ref and not written twice', () => {
+  const { ctx } = load();
+  ctx.historyAdd_('1001', 'ev1', 'בקשה נשלחה מהאתר');
+  ctx.historyAdd_('1002', 'ev2', 'אחר');
+  ctx.historyAdd_('1001', 'ev1', 'אושרה', 'מצב', 'ממתינה לאישור', 'מאושרת');
+  assert.equal(ctx.flushHistory_().flushed, 3);
+  const h = ctx.historyOf_(['1001']);
+  assert.deepEqual([...h.rows.map((r) => r.action)], ['בקשה נשלחה מהאתר', 'אושרה']);
+  assert.equal(h.partial, false);
 });
