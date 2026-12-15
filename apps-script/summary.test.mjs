@@ -464,7 +464,8 @@ test('the hours report reads a moved couple stay by its event dates, and skips a
   const r = ctx.hoursReport_();
   assert.deepEqual([...r.rows.map((x) => x.ref)], ['1040', '1041']);
   assert.deepEqual({ ...r.rows[0].next }, { start: '2027-02-28T15:00', end: '2027-03-01T11:00' });
-  assert.deepEqual([...r.clashes].map((p) => [...p].sort()), [['1040', '1041']], 'the clash on the moved dates is found');
+  assert.deepEqual([...r.overlapping].map((p) => [...p].sort()), [['1040', '1041']], 'the overlap on the moved dates is found (it exists today already)');
+  assert.equal(r.clashes.length, 0, 'and is not blamed on the new hours');
 });
 
 test('a retry with a different agreed price keeps the first one and says so', () => {
@@ -492,5 +493,18 @@ test('the summary carries the cancellation terms; a phone hold without a price i
   const base = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', ref: '1060', estimate: 0 };
   const hold = ctx.summaryContent_(base, { source: 'console' });
   assert.match(hold.lines[1], /^שמרנו עבורכם את התאריכים בשורשים\..*עד אז אפשר לוותר ללא חיוב/);
-  assert.ok(hold.rows.some((r) => r[0] === 'תנאי ביטול' && /^ביטול לפחות 14 ימים .*זכויות ביטול לפי הדין גוברות\.$/.test(r[1])));
+  assert.ok(hold.rows.some((r) => r[0] === 'תנאי ביטול (משיסוכמו המחיר והתנאים)' && /^ביטול לפחות 14 ימים .*זכויות ביטול לפי הדין גוברות\.$/.test(r[1])), 'unpriced: the terms apply once agreed');
+  const priced = ctx.summaryContent_({ ...base, estimate: 900 }, { source: 'console' });
+  assert.ok(priced.rows.some((r) => r[0] === 'תנאי ביטול'));
+});
+
+test('a retried approval\'s WhatsApp text follows the price the booking kept', () => {
+  const { ctx } = retryHarness();
+  const kept = (pricing) => ({ iCalUID: 'existing', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', ref: '1010' }), ...(pricing ? { pricing: JSON.stringify(pricing) } : {}) } } });
+  const text = (r) => decodeURIComponent(r.whatsapp.split('?text=')[1]);
+  ctx.findBookingByRef_ = () => kept({ final: 38000, agreed: true });
+  assert.match(text(ctx.decideOnce_('approve', 'req1', 3800)), /במחיר כולל של ₪38,000/);
+  assert.match(text(ctx.decideOnce_('approve', 'req1', 0)), /במחיר כולל של ₪38,000/, 'a retry from the email link, with no price, too');
+  ctx.findBookingByRef_ = () => kept(null);
+  assert.match(text(ctx.decideOnce_('approve', 'req1', 3800)), /אישרנו את בקשת ההזמנה/);
 });

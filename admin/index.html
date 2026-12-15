@@ -372,7 +372,7 @@
   // Built by Vite (vite.config.ts), so the console prices with the same shared rules as the website
   // and the web app: one place for the price logic.
   import { WHATSAPP_NUMBER } from '../shared/contact.js';
-  import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT } from '../shared/rules.js';
+  import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
   var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {} };
   // The owner email's button opens /admin/?request=<event id>&ref=<reference>: that request is shown
@@ -871,7 +871,13 @@
     if (e.target.hasAttribute('data-agreed') && state.confirming) {
       state.confirming.agreed = e.target.value;
       state.confirming.agreedBad = e.target.validity && e.target.validity.badInput;
-      state.confirming.agreedError = '';
+      if (state.confirming.agreedError) {
+        state.confirming.agreedError = '';
+        var err = e.target.parentNode.querySelector('.fielderr');
+        if (err) err.remove();
+        e.target.removeAttribute('aria-invalid');
+        e.target.setAttribute('aria-describedby', (e.target.getAttribute('aria-describedby') || '').split(' ')[0]);
+      }
       // Updated in place while typing: no re-render, and nothing moves when the field is left, so the
       // next tap on "כן, לאשר" lands where it was aimed. Not a live region (no announcement per digit);
       // it sits right after the field, where a screen reader reads it next.
@@ -898,8 +904,8 @@
     else if (action === 'cancel') state.confirming = null;
     else if (action === 'confirm') {
       var agreed = state.confirming.agreed;
-      if (state.confirming.decision === 'approve' && (state.confirming.agreedBad || agreed !== undefined && agreed !== '' && !(Number(agreed) >= 1 && Number(agreed) <= 100000 && Math.floor(Number(agreed)) === Number(agreed)))) {
-        state.confirming.agreedError = 'מחיר בשקלים שלמים, בין 1 ל-100,000 (או להשאיר ריק).';
+      if (state.confirming.decision === 'approve' && (state.confirming.agreedBad || agreed !== undefined && agreed !== '' && !(Number(agreed) >= 1 && Number(agreed) <= PHONE_PRICE_MAX && Math.floor(Number(agreed)) === Number(agreed)))) {
+        state.confirming.agreedError = 'מחיר בשקלים שלמים, בין 1 ל-' + PHONE_PRICE_MAX.toLocaleString('en-US') + ' (או להשאיר ריק).';
         renderRequests();
         var field = document.querySelector('[data-request-id="' + CSS.escape(id) + '"] [data-agreed]');
         if (field) field.focus();

@@ -153,10 +153,12 @@ function summaryContent_(req, props) {
     if (at > 0) rows.push([line.slice(0, at), line.slice(at + 2)]);
     else rows.push(['', line]);
   });
-  rows.push(summaryPriceRow_(req, props));
+  var priceRow = summaryPriceRow_(req, props);
+  var agreedRow = priceRow[0] === 'מחיר כולל';
+  rows.push(priceRow);
   rows.push(['כתובת', ADDRESS]);
   rows.push(['טלפון ו-WhatsApp', CONTACT_PHONE]);
-  rows.push(['תנאי ביטול', cancelShort_().replace(/^תנאי ביטול: /, '')]);
+  rows.push([agreedRow ? 'תנאי ביטול' : 'תנאי ביטול (משיסוכמו המחיר והתנאים)', cancelShort_().replace(/^תנאי ביטול: /, '')]);
   rows.push(['תנאי ההזמנה והביטול', TERMS_URL]);
   rows.push(['מדיניות הפרטיות', PRIVACY_URL]);
   // "We're happy to confirm" only with an agreed price; otherwise the email says the booking is approved
@@ -328,15 +330,21 @@ function hoursReport_() {
       });
     });
   });
+  // clashes: pairs the new hours would make overlap; overlapping: pairs that overlap already today
+  // (a note over a booking, channel events), listed apart so they don't read as caused by the change.
   var clashes = [];
+  var overlapping = [];
+  var meets = function (a, b) {
+    return a.start < b.end && b.start < a.end;
+  };
   for (var i = 0; i < rows.length; i++) {
     for (var j = i + 1; j < rows.length; j++) {
-      var a = rows[i].next;
-      var b = rows[j].next;
-      if (a.start < b.end && b.start < a.end) clashes.push([rows[i].ref || rows[i].calendar, rows[j].ref || rows[j].calendar]);
+      var pair = [rows[i].ref || rows[i].calendar, rows[j].ref || rows[j].calendar];
+      if (meets(rows[i].now, rows[j].now)) overlapping.push(pair);
+      else if (meets(rows[i].next, rows[j].next)) clashes.push(pair);
     }
   }
-  return { ok: true, today: today, rows: rows, changed: rows.filter(function (r) { return r.changes; }), clashes: clashes };
+  return { ok: true, today: today, rows: rows, changed: rows.filter(function (r) { return r.changes; }), clashes: clashes, overlapping: overlapping };
 }
 
 /** The props, checked against the property limit (throws rather than letting Google cut a value). */
