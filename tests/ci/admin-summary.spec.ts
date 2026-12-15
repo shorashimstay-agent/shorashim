@@ -25,13 +25,15 @@ function booking(extra: Record<string, unknown> = {}) {
   };
 }
 
-async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: Array<Record<string, unknown>>; decide?: Record<string, unknown>; found?: unknown[] } = {}) {
-  const calls: Array<{ op: string; id: string; decision: string; args: any }> = [];
+async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: Array<Record<string, unknown>>; decide?: Record<string, unknown>; found?: unknown[]; note?: Array<Record<string, unknown>>; history?: unknown; name?: string } = {}) {
+  const calls: Array<{ op: string; id: string; decision: string; args: any; actorName?: string }> = [];
   const summaryAnswers = [...(opts.summary ?? [{ ok: true, emailed: true }])];
-  await page.addInitScript((url) => {
+  await page.addInitScript(([url, name]) => {
     (window as any).CONSOLE_API = url;
     localStorage.setItem('shorashim-console-token', 'ci-session');
-  }, FAKE);
+    if (name) localStorage.setItem('shorashim-console-name', name);
+  }, [FAKE, opts.name ?? 'שרי']);
+  const noteAnswers = [...(opts.note ?? [])];
   await page.route(`${FAKE}**`, async (route) => {
     const req = route.request();
     if (req.method() === 'GET') return route.fulfill({ json: { ok: true, free: true, conflicts: [] } });
@@ -44,9 +46,11 @@ async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: A
         health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [] },
       } });
     }
-    calls.push({ op: body.op, id: body.id, decision: body.decision, args: body.args });
+    calls.push({ op: body.op, id: body.id, decision: body.decision, args: body.args, actorName: body.actorName });
     if (body.op === 'decide') return route.fulfill({ json: opts.decide ?? { ok: true, result: 'approved', invited: true, emailed: true, ref: '1001', whatsapp: 'https://wa.me/972501234567?text=x', nights: 2 } });
     if (body.op === 'sendSummary') return route.fulfill({ json: summaryAnswers.shift() ?? { ok: true, emailed: true } });
+    if (body.op === 'saveNote') return route.fulfill({ json: noteAnswers.shift() ?? { ok: true, note: body.args.note } });
+    if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: opts.history ?? { rows: [], cut: false } } });
     if (body.op === 'searchBookings') return route.fulfill({ json: { ok: true, results: (opts.found ?? []).filter((x: any) => x.ref === body.args.q || x.name.includes(body.args.q)), more: false } });
     if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: (opts.found ?? []).find((x: any) => (body.id ? x.id === body.id : x.ref === body.args.ref)) } });
     if (body.op === 'assignNumber') return route.fulfill({ json: { ok: true, ref: '1050', refAlias: 'SH-OLD12' } });
@@ -285,4 +289,63 @@ test('the calendar shows the guest\'s first name on booked nights, and a booking
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
   await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
   await expect(page.locator('#booking-card')).toContainText('1002');
+});
+
+// ---- P4: who did it, the internal note, the history.
+test('a device restored from its session without a name is asked once; the name set in the header goes with every call', async ({ page }) => {
+  const calls = await fakeConsole(page, { name: '' });
+  await page.goto('/admin/');
+  await expect(page.locator('#name-banner')).toBeVisible();
+  page.once('dialog', (d) => d.accept('שרי'));
+  await page.locator('#name-set').click();
+  await expect(page.locator('#name-banner')).toBeHidden();
+  await expect(page.locator('#name-btn')).toHaveAttribute('aria-label', 'השם שלך: שרי (לשינוי)');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByLabel('חיפוש הזמנה לפי מספר או שם').fill('מרים');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  expect(calls.filter((c) => c.op === 'searchBookings').every((c) => c.actorName === 'שרי')).toBe(true);
+  await page.reload();
+  await expect(page.locator('#name-banner'), 'asked once').toBeHidden();
+});
+
+test('the card: the internal note is edited and saved; a stale save says what changed; the history is listed oldest first', async ({ page }) => {
+  const history = { rows: [
+    { ts: '2026-12-16T08:00:00.000Z', actor: 'אורח/ת (אתר)', action: 'בקשה נשלחה מהאתר', field: '', old: '', new: '' },
+    { ts: '2026-12-16T09:00:00.000Z', actor: 'מסוף · שרי', action: 'אושרה', field: 'מצב', old: 'ממתינה לאישור', new: 'מאושרת' },
+  ], cut: false };
+  const calls = await fakeConsole(page, { found: [{ ...FOUND[0], internalNote: '' , historyKeys: ['1001', 'b-1'] }], history, note: [{ ok: false, error: 'stale', note: 'נכתב בטלפון' }, { ok: true, note: 'אלרגיה לאגוזים' }] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByLabel('חיפוש הזמנה לפי מספר או שם').fill('מרים');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  await page.locator('#search-results').getByRole('button', { name: /מרים כהן/ }).click();
+  const card = page.locator('#booking-card');
+  const items = card.locator('ol.history li');
+  await expect(items).toHaveCount(2);
+  await expect(items.first()).toContainText('בקשה נשלחה מהאתר');
+  await expect(items.nth(1)).toContainText('מצב: ממתינה לאישור ← מאושרת');
+  expect(calls.find((c) => c.op === 'getHistory')!.args.keys).toEqual(['1001', 'b-1']);
+  await card.getByRole('button', { name: 'הוספה' }).click();
+  const box = card.getByLabel('הערה פנימית');
+  await expect(box).toBeFocused();
+  await box.fill('אלרגיה לאגוזים');
+  await expect(card).toContainText('14/450');
+  await axe(page);
+  await card.getByRole('button', { name: 'שמירה' }).click();
+  await expect(card).toContainText('ההערה שונתה בינתיים במכשיר אחר. ההערה הנוכחית: "נכתב בטלפון"');
+  await card.getByRole('button', { name: 'שמירה' }).click();
+  await expect(card).toContainText('הערה פנימית: אלרגיה לאגוזים');
+  const saves = calls.filter((c) => c.op === 'saveNote');
+  expect(saves[0].args).toMatchObject({ note: 'אלרגיה לאגוזים', shown: '' });
+  expect(saves[1].args).toMatchObject({ note: 'אלרגיה לאגוזים', shown: 'נכתב בטלפון' });
+  expect(saves[1].args.requestId).not.toBe(saves[0].args.requestId);
+});
+
+test('the bookings list shows the internal note apart from the guest\'s note', async ({ page }) => {
+  await fakeConsole(page, { bookings: [booking({ notes: 'מגיעים עם תינוק', internalNote: 'להכין עריסה' })] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  const item = page.locator('#bookings-upcoming li').first();
+  await expect(item).toContainText('מגיעים עם תינוק');
+  await expect(item).toContainText('הערה פנימית: להכין עריסה');
 });

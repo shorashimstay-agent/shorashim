@@ -42,6 +42,10 @@
     .health { padding: 0 6px; min-width: 44px; justify-content: center; }
     .health span:not(.dot) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   }
+  @media (max-width: 360px) {
+    /* Four 44px controls: the brand keeps its logo, its words go to screen readers. */
+    .brand .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #2A8F4F; box-shadow: 0 0 0 3px rgba(42,143,79,.14); }
   /* A problem is a larger dot with an "!", not only a red one (WCAG 1.4.1). */
   .dot.bad { background: #C0392B; box-shadow: 0 0 0 3px rgba(192,57,43,.14); width: 14px; height: 14px; display: inline-grid; place-items: center; }
@@ -1721,7 +1725,7 @@
     var b = state.card;
     if (!b) { $('booking-card').innerHTML = ''; return; }
     var number = (b.ref ? '<span dir="ltr">' + esc(b.ref) + '</span>' : 'ללא מספר') + (b.refAlias ? ' (קודם: <span dir="ltr">' + esc(b.refAlias) + '</span>)' : '');
-    var html = '<div class="panel" role="region" aria-labelledby="card-h"><h3 id="card-h">' + esc(b.name || 'הזמנה') + '</h3><dl class="meta">' +
+    var html = '<div class="panel" role="region" aria-labelledby="card-h"><h3 id="card-h" tabindex="-1">' + esc(b.name || 'הזמנה') + '</h3><dl class="meta">' +
       '<div><dt>מספר הזמנה</dt><dd>' + number + '</dd></div>' +
       '<div><dt>מצב</dt><dd>' + statusPill(b.status) + '</dd></div>' +
       (b.stayLabel ? '<div><dt>מסלול</dt><dd>' + esc(b.stayLabel) + '</dd></div>' : '') +
@@ -1777,8 +1781,16 @@
     call('getHistory', { args: { keys: keys } }).then(function (res) {
       if (state.card !== b) return;
       state.cardHistory = res.ok ? res.history : { error: true };
-      renderCard();
-    }, function () { if (state.card === b) { state.cardHistory = { error: true }; renderCard(); } });
+      keepFocus(renderCard);
+    }, function () { if (state.card === b) { state.cardHistory = { error: true }; keepFocus(renderCard); } });
+  }
+  // Re-renders the card without losing the owner's place: the focused element is found again by its id
+  // or its data-note / data-card action.
+  function keepFocus(render) {
+    var a = document.activeElement, inside = a && $('booking-card').contains(a);
+    var sel = !inside ? '' : a.id ? '#' + CSS.escape(a.id) : a.getAttribute('data-note') ? '#booking-card [data-note="' + a.getAttribute('data-note') + '"]' : a.getAttribute('data-card') ? '#booking-card [data-card="' + a.getAttribute('data-card') + '"]' : '';
+    render();
+    if (sel) focusFirst(sel);
   }
   $('screen-bookings').addEventListener('input', function (e) {
     if (e.target.id === 'note-text' && state.noteEdit) {
@@ -2576,7 +2588,8 @@
     $('health-btn').setAttribute('aria-expanded', String(!p.hidden));
   };
 
-  if (token()) load(); else showLogin('');
+  // A device restored from its session never sees the login screen: ask for the name here too.
+  if (token()) { load(); renderName(); } else showLogin('');
 </script>
 </body>
 </html>
