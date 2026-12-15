@@ -25,7 +25,13 @@ function booking(extra: Record<string, unknown> = {}) {
   };
 }
 
-async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: Array<Record<string, unknown>>; decide?: Record<string, unknown>; found?: unknown[]; note?: Array<Record<string, unknown>>; history?: unknown; name?: string } = {}) {
+type Fake = {
+  bookings?: unknown[]; summary?: Array<Record<string, unknown>>; decide?: Record<string, unknown>; found?: unknown[]; note?: Array<Record<string, unknown>>; history?: unknown; name?: string;
+  // P5: the overview's pending requests, the edit's answers (each may replace the card that is read back), the preview's and the request edit's.
+  requests?: unknown[]; update?: Array<{ answer: Record<string, unknown>; card?: Record<string, unknown> }>; check?: Record<string, unknown>; requestEdit?: Array<Record<string, unknown>>; block?: Record<string, unknown>;
+};
+
+async function fakeConsole(page: Page, opts: Fake = {}) {
   const calls: Array<{ op: string; id: string; decision: string; args: any; actorName?: string }> = [];
   const summaryAnswers = [...(opts.summary ?? [{ ok: true, emailed: true }])];
   await page.addInitScript(([url, name]) => {
@@ -34,6 +40,9 @@ async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: A
     if (name) localStorage.setItem('shorashim-console-name', name);
   }, [FAKE, opts.name ?? 'שרי']);
   const noteAnswers = [...(opts.note ?? [])];
+  const updates = [...(opts.update ?? [])];
+  const requestEdits = [...(opts.requestEdit ?? [])];
+  const cards = new Map<string, any>();
   await page.route(`${FAKE}**`, async (route) => {
     const req = route.request();
     if (req.method() === 'GET') return route.fulfill({ json: { ok: true, free: true, conflicts: [] } });
@@ -42,7 +51,7 @@ async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: A
       const priceList = buildPriceList(BASE, [], TODAY, false);
       return route.fulfill({ json: {
         ok: true, today: TODAY, generatedAt: new Date().toISOString(), holdHours: 24, blockReasons: ['אחר'], holdChoices: [24],
-        prices: BASE, priceList, requests: calls.some((c) => c.op === 'decide') ? [] : [REQUEST], decisions: [], bookings: opts.bookings ?? [], channels: [],
+        prices: BASE, priceList, requests: calls.some((c) => c.op === 'decide') ? [] : opts.requests ?? [REQUEST], decisions: [], bookings: opts.bookings ?? [], channels: [],
         health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [] },
       } });
     }
@@ -52,8 +61,22 @@ async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: A
     if (body.op === 'saveNote') return route.fulfill({ json: noteAnswers.shift() ?? { ok: true, note: body.args.note } });
     if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: opts.history ?? { rows: [], cut: false } } });
     if (body.op === 'searchBookings') return route.fulfill({ json: { ok: true, results: (opts.found ?? []).filter((x: any) => x.ref === body.args.q || x.name.includes(body.args.q)), more: false } });
-    if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: (opts.found ?? []).find((x: any) => (body.id ? x.id === body.id : x.ref === body.args.ref)) } });
+    if (body.op === 'getBooking') {
+      const key = body.id || body.args.ref;
+      return route.fulfill({ json: { ok: true, booking: cards.get(key) ?? (opts.found ?? []).find((x: any) => (body.id ? x.id === body.id : x.ref === body.args.ref)) } });
+    }
+    if (body.op === 'checkEdit') return route.fulfill({ json: opts.check ?? { ok: true, valid: true, conflicts: [], rows: [['מספר הזמנה', '1010'], ['עזיבה', '11.03.2027 עד 13:00 (2 לילות)']] } });
+    if (body.op === 'updateBooking') {
+      const next = updates.shift() ?? { answer: { ok: true, ref: '1010', hash: 'h2', whatsapp: 'https://wa.me/972501234567?text=x' } };
+      if (next.card) {
+        cards.set(String(next.card.id), next.card);
+        cards.set(String(next.card.ref), next.card);
+      }
+      return route.fulfill({ json: next.answer });
+    }
+    if (body.op === 'updateRequest') return route.fulfill({ json: requestEdits.shift() ?? { ok: true, ref: '1001', hash: 'rh2' } });
     if (body.op === 'assignNumber') return route.fulfill({ json: { ok: true, ref: '1050', refAlias: 'SH-OLD12' } });
+    if (body.op === 'block' && opts.block) return route.fulfill({ json: opts.block });
     if (body.op === 'block') return route.fulfill({ json: { ok: true, result: 'booked', kind: 'phone', id: 'ph-1', start: body.args.start, end: body.args.end, nights: 1, snapshot: true, invited: true, emailed: true, ref: '1003', whatsapp: 'https://wa.me/972501111111?text=x' } });
     return route.fulfill({ json: { ok: false, error: 'bad_request' } });
   });
@@ -392,4 +415,236 @@ test('after a stale save, cancelling shows the note now saved, and editing start
   await card.getByRole('button', { name: 'שמירה' }).click();
   await expect(card).toContainText('הערה פנימית: חדש');
   expect(calls.filter((c) => c.op === 'saveNote')[1].args.shown).toBe('מהטלפון');
+});
+
+// ---- P5: editing a booking, adding nights and services, manual creation (docs/private/p5-editing-plan.md).
+// A one-night bride booking (prep day + wedding night, Tuesday 9.3.2027), agreed at the list's 2,750.
+const BRIDE_REQ = { stayType: 'bride_day_wedding_night', checkIn: '2027-03-09', checkOut: '2027-03-10', start: '2027-03-08', end: '2027-03-10', nights: 1, adults: 2, participants: 3, name: 'כלה בדיקה', phone: '0501234567', email: 'bride@example.com', notes: '', lang: 'he', estimate: 2750, ref: '1010' };
+function brideCard(extra: Record<string, unknown> = {}) {
+  return {
+    kind: 'booking', id: 'bk-1', ref: '1010', refAlias: '', name: 'כלה בדיקה', stayLabel: 'יום התארגנות + ליל כלולות', start: '2027-03-08', end: '2027-03-10', status: 'מאושרת',
+    phone: '0501234567', email: 'bride@example.com', notes: '', estimate: 2750, agreedPrice: 2750, numbered: true, adults: 2, participants: 3, nights: 1, source: 'console', stayType: 'bride_day_wedding_night', checkIn: '2027-03-09',
+    historyKeys: ['1010', 'bk-1'], hash: 'h1', priceNow: 2750, priceAgreed: true, pricing: null, editable: true, stayShape: '', started: false, ended: false, extraNights: 0, origin: '',
+    edit: { stayType: 'bride_day_wedding_night', checkIn: '2027-03-09', checkOut: '', extraNights: 0, adults: 2, participants: 3, name: 'כלה בדיקה', phone: '0501234567', email: 'bride@example.com', notes: '' },
+    request: BRIDE_REQ, range: { start: '2027-03-08', end: '2027-03-10' },
+    ...extra,
+  };
+}
+const COUPLE_REQ = { stayType: 'couple', checkIn: '2027-03-09', checkOut: '2027-03-11', start: '2027-03-09', end: '2027-03-11', nights: 2, adults: 2, participants: 0, name: 'זוג בדיקה', phone: '0507654321', email: '', notes: '', lang: 'he', estimate: 2100, ref: '1011' };
+function coupleCard(extra: Record<string, unknown> = {}) {
+  return {
+    kind: 'booking', id: 'bk-2', ref: '1011', refAlias: '', name: 'זוג בדיקה', stayLabel: 'אירוח זוגי בוטיק', start: '2027-03-09', end: '2027-03-11', status: 'מאושרת',
+    phone: '0507654321', email: '', notes: '', estimate: 2100, agreedPrice: 0, numbered: true, adults: 2, participants: 0, nights: 2, source: 'console', stayType: 'couple', checkIn: '2027-03-09',
+    historyKeys: ['1011'], hash: 'c1', priceNow: 2100, priceAgreed: true, pricing: null, editable: true, stayShape: '', started: false, ended: false, extraNights: 0, origin: 'whatsapp',
+    edit: { stayType: 'couple', checkIn: '2027-03-09', checkOut: '2027-03-11', extraNights: 0, adults: 2, participants: 0, name: 'זוג בדיקה', phone: '0507654321', email: '', notes: '' },
+    request: COUPLE_REQ, range: { start: '2027-03-09', end: '2027-03-11' },
+    ...extra,
+  };
+}
+
+async function openCard(page: Page, q: string, name: RegExp) {
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByLabel('חיפוש הזמנה לפי מספר או שם').fill(q);
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  await page.locator('#search-results').getByRole('button', { name }).click();
+  return page.locator('#booking-card');
+}
+
+test('z8r3fe7ecm: a night after and a service typed by hand: the preview, the save, and the card reopened with the new total', async ({ page }) => {
+  const after = brideCard({
+    hash: 'h2', nights: 2, end: '2027-03-11', range: { start: '2027-03-08', end: '2027-03-11' }, extraNights: 1, priceNow: 4100, estimate: 4100, agreedPrice: 4100,
+    edit: { ...brideCard().edit, extraNights: 1 },
+    pricing: { base: 2750, addedNights: 1050, extras: [{ label: 'ארוחת בוקר', price: 300 }], discountPct: 0, manualPrice: null, final: 4100, agreed: true },
+  });
+  const calls = await fakeConsole(page, { found: [brideCard()], update: [{ answer: { ok: true, ref: '1010', hash: 'h2', whatsapp: 'https://wa.me/972501234567?text=x', nights: 2 }, card: after }] });
+  const card = await openCard(page, 'כלה', /כלה בדיקה/);
+  await expect(card).toContainText('מחיר מוסכם');
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  await expect(form).toContainText('שמירה כותבת מחדש את תיאור האירוע ביומן');
+  await expect(form.getByRole('button', { name: 'שמירת השינויים' }), 'nothing changed yet').toBeDisabled();
+  await expect(form).toContainText('אין שינוי לשמור');
+  await form.getByLabel('לילות נוספים אחרי ליל החתונה').fill('1');
+  await form.getByRole('button', { name: '＋ שירות נוסף' }).click();
+  await form.getByLabel('שירות 1', { exact: true }).fill('ארוחת בוקר');
+  await form.getByLabel('מחיר ₪').fill('300');
+  const preview = form.locator('#edit-preview');
+  await expect(preview).toContainText('2 לילות');
+  await expect(preview).toContainText('תוספת לילות');
+  await expect(preview).toContainText('₪1,050');
+  await expect(preview).toContainText('₪4,100');
+  await expect(preview).toContainText('התאריכים החדשים פנויים');
+  await expect(preview.locator('details')).toContainText('הסיכום שיישלח לאורח/ת (בלי מחיר)');
+  await axe(page);
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  const result = card.locator('#edit-result');
+  await expect(result).toContainText('השינויים נשמרו');
+  await expect(result.getByRole('link', { name: /שליחת עדכון ב-WhatsApp/ })).toBeVisible();
+  await expect(card).toContainText('₪4,100');
+  await expect(card.getByLabel('פירוט המחיר')).toContainText('ארוחת בוקר');
+  await expect(card).toContainText('1010');
+  const save = calls.find((c) => c.op === 'updateBooking')!;
+  expect(save.id).toBe('bk-1');
+  expect(save.args).toMatchObject({ hash: 'h1', final: 4100, changes: { stayType: 'bride_day_wedding_night', checkIn: '2027-03-09', extraNights: 1, extras: [{ label: 'ארוחת בוקר', price: 300 }], discountPct: 0, manualPrice: null } });
+  expect(save.args.requestId).toBeTruthy();
+  expect(calls.some((c) => c.op === 'checkEdit' && c.args.changes.extraNights === 1), 'the live check ran on the new stay').toBe(true);
+  await axe(page);
+});
+
+test('a discount and a manual price separately; a manual total asks what to do after a change; each save its own requestId', async ({ page }) => {
+  const manual = coupleCard({ pricing: { base: 2100, addedNights: 0, extras: [], discountPct: 0, manualPrice: 2000, final: 2000, agreed: true }, priceNow: 2000, hash: 'c2' });
+  const calls = await fakeConsole(page, { found: [coupleCard(), { ...manual, id: 'bk-3', ref: '1012', name: 'ידני בדיקה' }], update: [{ answer: { ok: true, ref: '1011', hash: 'c3' } }, { answer: { ok: true, ref: '1012', hash: 'c4' } }] });
+  const card = await openCard(page, 'זוג', /זוג בדיקה/);
+  await expect(card, 'the origin of a manual booking').toContainText('WhatsApp');
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  await form.getByLabel('הנחה ב-%').fill('10');
+  await expect(form.locator('#edit-preview')).toContainText('₪1,890');
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
+  expect(calls.filter((c) => c.op === 'updateBooking')[0].args).toMatchObject({ final: 1890, changes: { discountPct: 10, manualPrice: null } });
+
+  const second = await openCard(page, 'ידני', /ידני בדיקה/);
+  await second.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const f2 = second.getByRole('group', { name: 'עריכת ההזמנה' });
+  await expect(f2.getByLabel('מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)')).toHaveValue('2000');
+  await f2.getByLabel('עזיבה').fill('2027-03-12');
+  // A Thursday night is added to an agreed 2,100: +1,200 to the additions; the manual total waits for a choice.
+  await expect(f2.getByRole('button', { name: /להוסיף את התוספות למחיר הידני \(₪3,200\)/ })).toBeVisible();
+  await f2.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(f2).toContainText('יש מחיר ידני: צריך לבחור');
+  expect(calls.filter((c) => c.op === 'updateBooking')).toHaveLength(1);
+  await f2.getByRole('button', { name: /להוסיף את התוספות/ }).click();
+  await expect(f2.locator('#edit-preview')).toContainText('₪3,200');
+  await axe(page);
+  await f2.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(second.locator('#edit-result')).toContainText('השינויים נשמרו');
+  const saves = calls.filter((c) => c.op === 'updateBooking');
+  expect(saves[1].args).toMatchObject({ final: 3200, changes: { checkOut: '2027-03-12', manualPrice: 3200, manualChoice: 'add' } });
+  expect(saves[1].args.requestId).not.toBe(saves[0].args.requestId);
+});
+
+test('the edit is refused plainly: taken nights, the combined arrival, a stale card (reload), a stay that only Google Calendar can change', async ({ page }) => {
+  await fakeConsole(page, {
+    found: [brideCard(), coupleCard({ id: 'bk-4', ref: '1013', name: 'נמתח בדיקה', stayShape: 'stretched_before' })],
+    check: { ok: true, valid: true, conflicts: ['2027-03-10'], rows: [] },
+    update: [
+      { answer: { ok: false, error: 'unavailable', nights: ['2027-03-10'] } },
+      { answer: { ok: false, error: 'unavailable', nights: ['2027-03-08'], reason: 'combined_arrival' } },
+      { answer: { ok: false, error: 'stale' } },
+    ],
+  });
+  const card = await openCard(page, 'כלה', /כלה בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  await form.getByLabel('לילות נוספים אחרי ליל החתונה').fill('1');
+  await expect(form.locator('#edit-preview')).toContainText('תפוס: 10.03.2027');
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(form.getByRole('alert')).toContainText('אי אפשר לשמור: 10.03.2027 כבר תפוס. לא נשמר דבר.');
+  await form.getByLabel('לילות נוספים אחרי ליל החתונה').fill('0');
+  await form.getByLabel('לילה לפני החתונה (בחבילה)').check();
+  // Adding the night before to a prep day + wedding night: no 17:30 arrival is moved, so no such note.
+  await expect(form).not.toContainText('במקום 17:30');
+  // The combined package has no list price here: an agreed price is never dropped.
+  await expect(form).toContainText('למסלול החדש אין מחיר במחירון');
+  await form.getByRole('button', { name: /להשאיר את המחיר הקודם/ }).click();
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(form.getByRole('alert')).toContainText('החבילה המשולבת לא יכולה להתחיל אחרי יום התארגנות; להזמין לילת כלולות בנפרד');
+  await form.getByLabel('שם').fill('כלה בדיקה ב');
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(form.getByRole('alert')).toContainText('ההזמנה השתנתה בינתיים');
+  await expect(form.getByRole('button', { name: 'טעינה מחדש' })).toBeVisible();
+  await axe(page);
+  const other = await openCard(page, 'נמתח', /נמתח בדיקה/);
+  await other.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  await expect(other).toContainText('לשנות ביומן Google, או לבטל ולהזמין מחדש');
+  await expect(other.getByLabel('הגעה')).toHaveCount(0);
+});
+
+test('an email change whose invitation failed offers to invite again, with the card\'s state and a new requestId', async ({ page }) => {
+  const after = brideCard({ email: 'new@example.com', hash: 'h3', edit: { ...brideCard().edit, email: 'new@example.com' }, request: { ...BRIDE_REQ, email: 'new@example.com' } });
+  const calls = await fakeConsole(page, { found: [brideCard()], update: [{ answer: { ok: true, ref: '1010', hash: 'h3', invited: false, whatsapp: 'https://wa.me/972501234567?text=x' }, card: after }, { answer: { ok: true, ref: '1010', hash: 'h3', invited: true, retried: true } }] });
+  const card = await openCard(page, 'כלה', /כלה בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  await form.getByLabel('מייל (לא חובה)').fill('new@example.com');
+  await form.getByLabel('לשלוח לאורח/ת הודעת עדכון מ-Google').check();
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(card.locator('#edit-result')).toContainText('הזימון ליומן לכתובת החדשה לא נשלח');
+  await card.getByRole('button', { name: 'לשלוח את הזימון שוב' }).click();
+  await expect(card).toContainText('הזימון נשלח.');
+  const saves = calls.filter((c) => c.op === 'updateBooking');
+  expect(saves[0].args).toMatchObject({ notifyGuest: true, changes: { email: 'new@example.com' } });
+  expect(saves[1].args).toMatchObject({ hash: 'h3', changes: { email: 'new@example.com', name: 'כלה בדיקה' } });
+  expect(saves[1].args.requestId).not.toBe(saves[0].args.requestId);
+});
+
+test('the bookings list shows the price now (agreed or an estimate) and a manual booking\'s origin; the card sends a summary', async ({ page }) => {
+  const calls = await fakeConsole(page, {
+    bookings: [booking({ priceNow: 1890, priceAgreed: true, kind: 'phone', source: 'console', origin: 'whatsapp' }), booking({ id: 'book-9', ref: '1009', name: 'אתר בדיקה', start: '2026-12-14', end: '2026-12-16', stay: { start: '2026-12-14T15:00', end: '2026-12-16T11:00' }, priceNow: 2100, priceAgreed: false })],
+    found: [brideCard()],
+  });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  const items = page.locator('#bookings-upcoming li');
+  await expect(items.first()).toContainText('מחיר מוסכם ₪1,890');
+  await expect(items.first().locator('.pill')).toHaveText('WhatsApp');
+  await expect(items.nth(1)).toContainText('הערכה ₪2,100');
+  const card = await openCard(page, 'כלה', /כלה בדיקה/);
+  await card.getByRole('button', { name: 'שליחת סיכום' }).click();
+  await expect(card).toContainText('סיכום ההזמנה נשלח במייל.');
+  expect(calls.filter((c) => c.op === 'sendSummary').map((c) => c.id)).toEqual(['bk-1']);
+});
+
+test('manual creation: the origin, a discount on the list\'s quote, the number; the list\'s quote is sent as such', async ({ page }) => {
+  const calls = await fakeConsole(page, { block: { ok: true, result: 'booked', kind: 'phone', id: 'ph-2', ref: '1020', start: '2026-12-20', end: '2026-12-22', nights: 2, snapshot: true, invited: false, whatsapp: 'https://wa.me/972501111111?text=x' } });
+  await phoneForm(page, '2026-12-20', '2026-12-22');
+  const panel = page.locator('#block-panel');
+  await expect(panel.locator('[data-choice="kind"][data-value="phone"]')).toContainText('הזמנה ידנית');
+  await panel.locator('[data-choice="origin"][data-value="whatsapp"]').click();
+  await panel.getByLabel('פרט קצר על המקור (לא חובה, פנימי)').fill('קבוצת כלות');
+  // Sunday and Monday nights: 1,050 each on the list.
+  await expect(panel.locator('#bf-total')).toContainText('₪2,100 (לפי המחירון)');
+  await panel.getByLabel('הנחה ב-% (לא חובה)').fill('10');
+  await expect(panel.locator('#bf-total')).toContainText('₪1,890');
+  await axe(page);
+  await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
+  await expect(panel).toContainText('לשמור הזמנה ידנית של טל בדיקה');
+  await page.getByRole('button', { name: 'כן, לשמור' }).click();
+  await expect(page.locator('#block-result')).toContainText('מספר הזמנה: 1020');
+  expect(calls.find((c) => c.op === 'block')!.args).toMatchObject({ kind: 'phone', origin: 'whatsapp', originNote: 'קבוצת כלות', discountPct: 10, useListPrice: true, price: 2100 });
+});
+
+test('a pending request: its details and an agreed price are edited; the approval starts from that price, and clearing it stores none', async ({ page }) => {
+  const r = { ...REQUEST, hash: 'rh1', agreedPrice: 0 };
+  const calls = await fakeConsole(page, { requests: [r], requestEdit: [{ ok: false, error: 'stale' }, { ok: true, ref: '1001', hash: 'rh2' }] });
+  await page.goto('/admin/');
+  const card = page.locator('[data-request-id="req-1"]');
+  await card.getByRole('button', { name: 'עריכת הפרטים של דנה בדיקה' }).click();
+  await expect(card.getByLabel('שם')).toBeFocused();
+  await card.getByLabel('שם').fill('דנה לוי');
+  await card.getByLabel('מחיר מוסכם ב-₪ (לא חובה; ממלא מראש את האישור)').fill('1900');
+  await axe(page);
+  await card.getByRole('button', { name: 'שמירת הפרטים' }).click();
+  await expect(card.getByRole('alert')).toContainText('הבקשה השתנתה בינתיים');
+  await card.getByRole('button', { name: 'שמירת הפרטים' }).click();
+  await expect(card.getByRole('button', { name: 'עריכת הפרטים של דנה בדיקה' })).toBeVisible();
+  const edits = calls.filter((c) => c.op === 'updateRequest');
+  expect(edits[0].args).toMatchObject({ hash: 'rh1', changes: { name: 'דנה לוי', phone: '0501234567', email: 'dana@example.com', agreedPrice: 1900 } });
+  expect(edits[1].args.requestId).not.toBe(edits[0].args.requestId);
+});
+
+test('approval with a price agreed on the request: the card is filled with it, and cleared it is sent as "none"', async ({ page }) => {
+  const calls = await fakeConsole(page, { requests: [{ ...REQUEST, hash: 'rh1', agreedPrice: 1900 }] });
+  await page.goto('/admin/');
+  const card = page.locator('[data-request-id="req-1"]');
+  await expect(card).toContainText('מחיר מוסכם');
+  await card.getByRole('button', { name: '✓ אישור' }).click();
+  const price = card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)');
+  await expect(price).toHaveValue('1900');
+  await price.fill('');
+  await card.getByRole('button', { name: 'כן, לאשר' }).click();
+  await expect(page.locator('[data-result-for="req-1"]')).toContainText('אושרה');
+  expect(calls.find((c) => c.op === 'decide')!.args).toEqual({ agreedPrice: 'none' });
 });

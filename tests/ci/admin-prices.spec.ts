@@ -497,6 +497,6 @@ test('a combined request shows its wedding date and two nights; over held nights
   await (await day('2026-12-20')).click();
   await (await day('2026-12-22')).click();
   await page.locator('[data-block="continue"]').click();
-  await page.locator('#block-panel [data-choice="kind"]', { hasText: 'הזמנה טלפונית' }).click();
+  await page.locator('#block-panel [data-choice="kind"]', { hasText: 'הזמנה ידנית' }).click();
   await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_combined"]')).toBeVisible();
 });
