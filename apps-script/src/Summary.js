@@ -171,6 +171,8 @@ function summaryContent_(req, props, range) {
     if (at > 0) rows.push([line.slice(0, at), line.slice(at + 2)]);
     else rows.push(['', line]);
   });
+  // The guest's own notes, as the booking's description shows them (never the internal note).
+  if (req.notes) rows.push(['הערות שלכם', String(req.notes)]);
   // The price decides the opening line only; it is not stated in the email (user decision, 15.12.2026).
   var agreed = agreedBooking_(req, props);
   rows.push(['כתובת', ADDRESS]);

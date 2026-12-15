@@ -818,7 +818,8 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
     expect(mail.text).toContain('עד 11:00');
     expect(mail.text, 'no price in guest messages').not.toMatch(/₪|מחיר/);
     expect(mail.text).toContain('051-500-6613');
-    expect(mail.text).not.toContain(notes.slice(0, 40));
+    // The guest's own notes are a row of the summary since P5 (the internal note never is: Q2).
+    expect(mail.text).toContain('הערות שלכם');
   });
   await test.step('M4: the owner resends it; a retried click is not another email', async () => {
     const booking = (await bookingEvents(cfg, name))[0];
@@ -955,5 +956,134 @@ test('Q: the internal note goes from request to booking, never to the guest; the
     expect(priv.internalNote).toBe('הערה חדשה');
     expect(priv.request).toBe(reqJson);
     expect(priv.ref).toBe(legacyRef);
+  });
+});
+
+test('U (P5 plan scenario E): a booking edited under its number: nights after a bride package, services, discount and manual price, a taken night refused, a manual WhatsApp booking, the summaries and the history', async () => {
+  // Nights 2-4 of slots 5, 7, 8 and 9 (their own scenarios use nights 0-1). A bride package's extra
+  // night ends at 13:00 on the next slot's first day, before that slot's 15:00 check-in.
+  const card = async (ref: string) => (await api.console('getBooking', { args: { ref } })).booking;
+  const target = (b: any, patch: Record<string, unknown> = {}) => ({
+    ...b.edit, extras: b.pricing?.extras ?? [], discountPct: b.pricing?.discountPct ?? 0, manualPrice: b.pricing?.manualPrice ?? null, ...patch,
+  });
+  /** One save, as the console makes it: the preview's total, a new requestId per attempt. */
+  const save = async (ref: string, patch: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
+    const b = await card(ref);
+    const changes = target(b, patch);
+    const preview = await api.console('checkEdit', { id: b.id, args: { changes } });
+    expect(preview.ok, JSON.stringify(preview)).toBe(true);
+    return api.console('updateBooking', { id: b.id, args: { hash: b.hash, changes, final: preview.price?.pricing?.final ?? null, requestId: `e2e-edit-${runTag}-${Math.random().toString(36).slice(2, 10)}`, ...extra } });
+  };
+
+  await test.step('U1 (z8r3fe7ecm): a one-night bride package + a free night + a manual service: the same number, the event extended, the night blocked, the summary', async () => {
+    const name = guestName('עריכה כלה');
+    const wedding = addDays(slot(5), 3);
+    const made = await api.console('block', { args: { requestId: `e2e-u1-${runTag}`, kind: 'phone', origin: 'phone', start: addDays(wedding, -1), end: addDays(wedding, 1), weddingDate: wedding, stayType: 'bride_day_wedding_night', name, phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 2750, note: '' } });
+    expect(made).toMatchObject({ ok: true, result: 'booked' });
+    const r = await save(made.ref, { extraNights: 1, extras: [{ label: 'ארוחת בוקר', price: 300 }] }, { sendSummary: true });
+    expect(r, JSON.stringify(r)).toMatchObject({ ok: true, ref: made.ref, emailed: true });
+    const events = await bookingEvents(cfg, name);
+    expect(events, 'no second booking').toHaveLength(1);
+    expect([events[0].start.date, events[0].end.date]).toEqual([addDays(wedding, -1), addDays(wedding, 2)]);
+    expect(`${events[0].description} ${events[0].summary}`).not.toMatch(/₪|ארוחת בוקר/);
+    expect(await blocked([addDays(wedding, 1)]), 'the extra night is taken on the site').toBe(true);
+    const b = await card(made.ref);
+    expect(b).toMatchObject({ ref: made.ref, nights: 2, extraNights: 1, priceAgreed: true });
+    expect(b.pricing.extras).toEqual([{ label: 'ארוחת בוקר', price: 300 }]);
+    expect(b.priceNow).toBe(2750 + b.pricing.addedNights + 300);
+    if (guestA) {
+      const [mail] = await waitFor('the summary after the edit', async () => {
+        const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
+        return found.length ? found : null;
+      }, 180_000);
+      expect(mail.text).toContain(`עזיבה: ${heDate(addDays(wedding, 2))} עד 13:00 (2 לילות)`);
+      expect(mail.text, 'no price and no services in guest messages').not.toMatch(/₪|מחיר|ארוחת בוקר/);
+    }
+  });
+
+  await test.step('U2: a taken night is refused and nothing changes; a discount, then a manual price, each reopened; an email change invites only the new address', async () => {
+    const name = guestName('עריכה תפוס');
+    const start = addDays(slot(7), 2);
+    const made = await api.console('block', { args: { requestId: `e2e-u2-${runTag}`, kind: 'phone', start, end: addDays(start, 1), stayType: 'couple', name, phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '' } });
+    expect(made).toMatchObject({ ok: true });
+    const closed = await api.console('block', { args: { requestId: `e2e-u2b-${runTag}`, kind: 'block', start: addDays(start, 1), end: addDays(start, 2), reason: 'אחר', note: `E2E ${runTag}` } });
+    expect(closed).toMatchObject({ ok: true });
+    const before = (await bookingEvents(cfg, name))[0];
+    const refused = await save(made.ref, { checkOut: addDays(start, 2) });
+    expect(refused).toMatchObject({ ok: false, error: 'unavailable', nights: [addDays(start, 1)] });
+    const after = (await bookingEvents(cfg, name))[0];
+    expect([after.end.date, after.extendedProperties?.private?.request]).toEqual([before.end.date, before.extendedProperties?.private?.request]);
+    await api.console('unblock', { id: closed.id, args: { requestId: `e2e-u2c-${runTag}` } });
+    expect(await save(made.ref, { discountPct: 10 })).toMatchObject({ ok: true });
+    expect(await card(made.ref)).toMatchObject({ priceNow: 810, priceAgreed: true });
+    expect(await save(made.ref, { manualPrice: 750 })).toMatchObject({ ok: true });
+    expect(await card(made.ref)).toMatchObject({ priceNow: 750, pricing: { manualPrice: 750, discountPct: 10 } });
+    if (guestB) {
+      const notices = async () => (await guestA!.messages(`"${name}" newer_than:1d`, { spam: true })).length;
+      const seen = guestA ? await notices() : 0;
+      expect(await save(made.ref, { email: e2e.guestB.email })).toMatchObject({ ok: true, invited: true });
+      const [mine] = await bookingEvents(cfg, name);
+      expect((mine.attendees ?? []).map((a) => a.email)).toEqual([e2e.guestB.email]);
+      await waitFor('the new address invited', async () => ((await guestB!.messages(`"${name}" newer_than:1d`, { spam: true })).length ? true : null), 180_000);
+      if (guestA) {
+        await new Promise((r) => setTimeout(r, 60_000));
+        expect(await notices(), 'the old address gets no cancellation').toBe(seen);
+      }
+    }
+  });
+
+  await test.step('U3: a night before + prep day with a night after becomes the combined package', async () => {
+    const name = guestName('עריכה משולב');
+    const wedding = addDays(slot(8), 3);
+    const made = await api.console('block', { args: { requestId: `e2e-u3-${runTag}`, kind: 'phone', start: addDays(wedding, -1), end: addDays(wedding, 1), weddingDate: wedding, stayType: 'bride_night_day', name, phone: randomPhone(), email: '', adults: 2, price: 2650, note: '' } });
+    expect(made).toMatchObject({ ok: true });
+    const b = await card(made.ref);
+    const preview = await api.console('checkEdit', { id: b.id, args: { changes: target(b, { stayType: 'bride_combined' }) } });
+    // The suite's prices may have no combined price: the agreed one is then kept by choice.
+    const patch = preview.price?.needs === 'price_needed' ? { stayType: 'bride_combined', manualPrice: 2650, manualChoice: 'keep' } : { stayType: 'bride_combined' };
+    expect(await save(made.ref, patch)).toMatchObject({ ok: true });
+    expect(await card(made.ref)).toMatchObject({ stayType: 'bride_combined', nights: 2 });
+    const [ev] = await bookingEvents(cfg, name);
+    expect(ev.description).toContain('מ-15:30');
+  });
+
+  await test.step('U4 (z8r3fec8mx): a manual WhatsApp booking with a discount: its number, its summary, an overlapping one refused; then name, notes, dates and price edited and summarised twice, in order in the history', async () => {
+    const name = guestName('ידנית וואטסאפ');
+    const start = addDays(slot(9), 2);
+    const made = await api.console('block', { args: { requestId: `e2e-u4-${runTag}`, kind: 'phone', origin: 'whatsapp', originNote: 'E2E', start, end: addDays(start, 2), stayType: 'couple', name, phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 2000, discountPct: 10, note: '', sendSummary: true } });
+    expect(made).toMatchObject({ ok: true, result: 'booked', invited: true, emailed: true });
+    expect(made.ref).toMatch(/^9\d{5}$/);
+    expect(await card(made.ref)).toMatchObject({ priceNow: 1800, priceAgreed: true, origin: 'whatsapp' });
+    const overlap = await api.console('block', { args: { requestId: `e2e-u4b-${runTag}`, kind: 'phone', start: addDays(start, 1), end: addDays(start, 2), stayType: 'couple', name: guestName('חופפת'), phone: randomPhone(), email: '', adults: 2, price: 900, note: '' } });
+    expect(overlap).toMatchObject({ ok: false, error: 'unavailable' });
+    const renamed = `${name} שונה`;
+    const edited = await save(made.ref, { name: renamed, notes: 'מגיעים מאוחר', checkOut: addDays(start, 1), manualPrice: 1500, manualChoice: 'typed' }, { sendSummary: true });
+    expect(edited, JSON.stringify(edited)).toMatchObject({ ok: true, ref: made.ref, emailed: true });
+    expect(await api.console('sendSummary', { id: (await card(made.ref)).id, args: { requestId: `e2e-u4-sum-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
+    const b = await card(made.ref);
+    expect(b).toMatchObject({ name: renamed, notes: 'מגיעים מאוחר', nights: 1, priceNow: 1500 });
+    if (guestA) {
+      const mails = await waitFor('the summaries', async () => {
+        const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
+        return found.length >= 3 ? found : null;
+      }, 240_000);
+      const latest = mails.find((m) => m.text.includes(renamed));
+      expect(latest, 'a summary carries the new name').toBeTruthy();
+      expect(latest!.text).toContain('מגיעים מאוחר');
+      expect(latest!.text).toContain(`עזיבה: ${heDate(addDays(start, 1))}`);
+      for (const m of mails) expect(m.text).not.toMatch(/₪|מחיר/);
+    }
+    await api.history('flush');
+    const h = await api.console('getHistory', { args: { keys: b.historyKeys } });
+    const actions: string[] = h.history.rows.map((r: any) => r.action);
+    const expected = ['הזמנה ידנית נשמרה', 'זימון ליומן נשלח', 'סיכום הזמנה נשלח', 'ההזמנה עודכנה', 'סיכום הזמנה נשלח', 'סיכום הזמנה נשלח'];
+    let at = 0;
+    for (const a of actions) if (a === expected[at]) at++;
+    expect(at, `in order: ${actions.join(' › ')}`).toBe(expected.length);
+    const text = JSON.stringify(h.history.rows);
+    expect(text).not.toContain(e2e.guestA.email);
+    expect(text).not.toContain('מגיעים מאוחר');
+    expect(text).not.toContain(renamed);
+    expect(h.history.rows.find((r: any) => r.field === 'מקור')?.new).toBe('WhatsApp');
   });
 });
