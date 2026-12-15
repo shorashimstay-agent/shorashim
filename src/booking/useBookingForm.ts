@@ -435,6 +435,9 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
     }
 
     setSubmission({ state: 'sending' });
+    // A new attempt drops the last "price updated" banner first, so a send stopped by the check below
+    // (the dates were taken meanwhile) never leaves the old banner beside the refusal.
+    setPriceChange(null);
     // No request without a confirmed check: the #booking direct link reaches here without "להזמנה".
     const confirmed = gate.state === 'free' && gate.verified && gate.key === chosenKey.current;
     if (bookingApiEnabled && !confirmed && (await continueToDetails(undefined, { beforeSend: true })) !== 'free') {
@@ -591,7 +594,9 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
     website,
     setWebsite,
     errors,
-    estimate,
+    // While a "price updated" banner is up, the summary shows the web app's price too: re-reading the
+    // published list can lag a minute or two, and two different prices on one screen confuse guests.
+    estimate: priceChange ? priceChange.price : estimate,
     priceChange,
     /** "שליחה במחיר המעודכן": sends again, agreeing to the web app's price (a new request and token). */
     acceptPriceChange: () => void submit(priceChange?.price ?? null),
