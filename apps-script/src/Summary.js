@@ -223,6 +223,23 @@ function sendBookingSummaryOnce_(item, actor) {
   } catch (e) {
     console.error('summary marker not set', e);
   }
+  // A consumer Gmail account sends to about 100 recipients a day; when they are used up, say so
+  // rather than fail with a generic error (staging met this on 15.12.2026).
+  var left = -1;
+  try {
+    left = MailApp.getRemainingDailyQuota();
+  } catch (quotaErr) {
+    left = -1;
+  }
+  if (left === 0) {
+    try {
+      store.deleteProperty(marker);
+    } catch (e) {
+      console.error('summary marker not cleared', e);
+    }
+    logEvent_('summary.failed', { ref: req.ref, emailed: false, error: 'quota' }, actor || 'console');
+    return { ok: false, emailed: false, error: 'quota' };
+  }
   var content = summaryContent_(req, props);
   // Hebrew only for now: the stay lines are Hebrew, and the form doesn't send lang 'en' yet.
   var sent = guestEmail_(req.email, 'he', content.subject, content.lines, { rows: content.rows });
