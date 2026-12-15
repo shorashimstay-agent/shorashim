@@ -64,6 +64,11 @@ function doPost(e) {
     if (body.action === 'console') return json_(consoleRequest_(body));
     // The WhatsApp bot's status report, signed with its own secret (BotStatus.js).
     if (body.action === 'botStatus') return json_(receiveBotStatus_(body));
+    // The bot's signed bridge: hold reminders (Reminders.js).
+    if (body.action === 'bot') return json_(receiveBotBridge_(body));
+    if (body.action === 'testFireHoldReminder' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+      return json_(testFireHoldReminder_(String(body.ref || '')));
+    }
     if (body.action === 'testResetConsoleLock' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
       CacheService.getScriptCache().remove(CONSOLE_FAILS_KEY);
       return json_({ ok: true, reset: true });
@@ -686,6 +691,9 @@ function onMirrorsDue() {
   ScriptApp.getProjectTriggers().forEach(function (trigger) {
     if (trigger.getHandlerFunction() === MIRROR_TRIGGER) ScriptApp.deleteTrigger(trigger);
   });
+  // Queued after every request and decision, so the hold reminder's trigger is armed here, first:
+  // never in the guest's own request, and never behind a slow rebuild (Reminders.js).
+  armReminderTrigger_();
   refreshMirrors_('queued');
 }
 
@@ -703,6 +711,12 @@ function onCalendarChange() {
 function onSnapshotTimer() {
   try {
     keepWarm_();
+    // Hold reminders: one property read; catches a lost trigger and closes ended lines.
+    try {
+      reminderTimerCheck_();
+    } catch (err) {
+      console.error('hold reminder check failed', err);
+    }
     // Cheap when nothing is pending: one property read (Prices.js).
     try {
       pricesEmailDue_();
@@ -780,6 +794,9 @@ function setup() {
   console.log('4/5 prices: triggers installed, published');
 
   refreshMirrors_('setup');
+  // All triggers were deleted above: the hold reminder's is armed again (Reminders.js).
+  PropertiesService.getScriptProperties().deleteProperty(REMINDER_ARMED_KEY);
+  armReminderTrigger_();
   console.log('5/5 tabs written. Setup done.');
 }
 
@@ -988,6 +1005,7 @@ function adminData_() {
   var stayLabel = function (type) {
     return STAY_TYPES[type] ? STAY_TYPES[type].label : '';
   };
+  var reminders = remindersForConsole_();
   var requests = lists.requests.map(function (item) {
     var props = eventProps_(item);
     var req = JSON.parse(props.request || '{}');
@@ -998,6 +1016,7 @@ function adminData_() {
       ref: req.ref || '',
       holding: props.status === 'pending' && isHoldActive(createdAt, now),
       holdUntil: createdAt ? new Date(Date.parse(createdAt) + HOLD_HOURS * 3600000).toISOString() : '',
+      reminder: reminders[item.iCalUID] || null,
       stayType: req.stayType || '',
       stayLabel: stayLabel(req.stayType),
       checkIn: req.checkIn || range.start,
@@ -1921,6 +1940,8 @@ function createRequestOnce_(body) {
     mark('conflictCheck');
     if (conflicts.length) return { ok: false, error: 'unavailable', nights: conflicts };
     req.ref = newRef_();
+    // One createdAt for the event and its hold reminder.
+    var createdAt = new Date().toISOString();
     eventId = calendarCall_(
       calendarRequest_('requests', 'post', '', { fields: 'iCalUID' }, {
         summary: '⏳ ' + req.name + ' · ' + STAY_TYPES[req.stayType].label,
@@ -1928,10 +1949,15 @@ function createRequestOnce_(body) {
         start: { date: req.start },
         end: { date: req.end },
         // The campaign tag is its own property, so it never grows the request's.
-        extendedProperties: { shared: requestProps_(req, check.campaign) },
+        extendedProperties: { shared: requestProps_(req, check.campaign, createdAt) },
       })
     ).iCalUID;
     mark('createEvent');
+    try {
+      reminderAdd_(eventId, req, createdAt);
+    } catch (err) {
+      console.error('hold reminder not scheduled', err);
+    }
     invalidateAvailability_();
   } finally {
     lock.releaseLock();
@@ -2042,8 +2068,8 @@ function fridayNote_(date) {
 }
 
 /** The request event's properties: the request, its state, and the campaign tag when there is one. */
-function requestProps_(req, campaign) {
-  var props = { request: JSON.stringify(req), createdAt: new Date().toISOString(), status: 'pending' };
+function requestProps_(req, campaign, createdAt) {
+  var props = { request: JSON.stringify(req), createdAt: createdAt || new Date().toISOString(), status: 'pending' };
   if (campaign) props.campaign = JSON.stringify(campaign);
   return props;
 }
@@ -2214,6 +2240,15 @@ function decideAndRecord_(action, id, syncMirrors, actor) {
   return result;
 }
 
+/** A decided request's hold reminder is dropped; a failure only leaves it to the live check. */
+function forgetReminder_(id) {
+  try {
+    reminderRemove_(id);
+  } catch (err) {
+    console.error('hold reminder not removed', err);
+  }
+}
+
 function decideOnce_(action, id) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -2229,6 +2264,7 @@ function decideOnce_(action, id) {
 
     if (action === 'decline') {
       ev.deleteEvent();
+      forgetReminder_(id);
       invalidateAvailability_();
       var declineLink = waLink_(req.phone, 'שלום ' + req.name + ', תודה על הפנייה לשורשים. לצערנו התאריכים שביקשת אינם פנויים. נשמח לעזור למצוא מועד אחר.');
       recordDecision_('declined', req, declineLink, campaignSource);
@@ -2251,6 +2287,7 @@ function decideOnce_(action, id) {
     if (req.email) booking.attendees = [{ email: req.email }];
     calendarCall_(calendarRequest_('bookings', 'post', '', { sendUpdates: req.email ? 'all' : 'none', fields: 'id' }, booking));
     ev.deleteEvent();
+    forgetReminder_(id);
     invalidateAvailability_();
     var approveLink = waLink_(req.phone, 'שלום ' + req.name + ', ההזמנה שלך בשורשים אושרה (' + stayDatesShort_(req) + '). מחכים לכם!');
     recordDecision_('approved', req, approveLink, campaignSource);

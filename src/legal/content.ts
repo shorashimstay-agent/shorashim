@@ -2,7 +2,7 @@
 // work (apps-script/, src/); change it together with them.
 // A body item is a paragraph (string), a bulleted list (string[]) or a component slot. URLs, emails and phone numbers
 // in the text become links.
-import { COMBINED_CHECK_IN, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, PREP_FRIDAY_START, PREP_GUEST_END, PREP_START, WEDDING_NIGHT_CHECK_OUT } from '../../shared/rules.js';
+import { COMBINED_CHECK_IN, HOLD_HOURS, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, PREP_FRIDAY_START, PREP_GUEST_END, PREP_START, WEDDING_NIGHT_CHECK_OUT } from '../../shared/rules.js';
 import { SITE_TOOLS } from '../consent/tools';
 
 export type Lang = 'he' | 'en';
@@ -42,8 +42,8 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'בקשת הזמנה',
           body: [
-            'טופס ההזמנה באתר שולח בקשה, ואינו הזמנה מחייבת. לאחר השליחה התאריכים שביקשתם מוחזקים עבורכם באופן זמני למשך 24 שעות, עד שנבדוק את הבקשה.',
-            'התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל עם האישור גם זימון ליומן. אם הבקשה לא אושרה תוך 24 שעות, התאריכים נפתחים שוב להזמנה.',
+            `טופס ההזמנה באתר שולח בקשה, ואינו הזמנה מחייבת. לאחר השליחה התאריכים שביקשתם מוחזקים עבורכם באופן זמני למשך ${HOLD_HOURS} שעות, עד שנבדוק את הבקשה.`,
+            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל עם האישור גם זימון ליומן. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
             'אנחנו רשאים לדחות בקשה, למשל כשהתאריכים אינם פנויים. הודעה על דחייה תימסר לכם בטלפון או ב-WhatsApp.',
           ],
         },
@@ -125,8 +125,8 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'Booking requests',
           body: [
-            'The booking form sends a request, not a binding reservation. After you send it, the dates you asked for are held for you temporarily, for 24 hours, while we check the request.',
-            'A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, the confirmation also includes a calendar invitation. If a request is not confirmed within 24 hours, its dates become available again.',
+            `The booking form sends a request, not a binding reservation. After you send it, the dates you asked for are held for you temporarily, for ${HOLD_HOURS} hours, while we check the request.`,
+            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, the confirmation also includes a calendar invitation. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
             'We may decline a request, for example when the dates are not available. We will tell you by phone or WhatsApp.',
           ],
         },
@@ -225,6 +225,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
             [
               'כדי לטפל בבקשת ההזמנה, לחזור אליכם ולנהל את השהות שלכם',
               'כדי לשלוח לכם זימון ליומן לאחר אישור ההזמנה, אם מסרתם כתובת דוא"ל',
+              'כדי להזכיר לכם ב-WhatsApp ובדוא"ל, לפני שמירת התאריכים שביקשתם מסתיימת, שאפשר להתקשר אלינו ולסגור את ההזמנה',
               'כדי למנוע ספאם ושימוש לרעה בטופס',
               'כדי לעמוד בחובות שלנו לפי דין',
               'רק אם אישרתם: כדי למדוד ולשפר את המודעות שלנו, כולל הצגתן לאנשים בעלי מאפיינים דומים, ולהציג לכם מודעות מותאמות בפלטפורמות פרסום',
@@ -336,6 +337,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
             [
               'To handle your booking request, get back to you and manage your stay',
               'To send you a calendar invitation once the booking is confirmed, if you gave an email address',
+              'To remind you, by WhatsApp and email, before the hold on the dates you asked for ends, that you can call us to complete the booking',
               'To prevent spam and abuse of the form',
               'To meet our legal obligations',
               'Only if you agreed: to measure and improve our ads, including showing them to people with similar characteristics, and to show you relevant ads on advertising platforms',

@@ -60,7 +60,7 @@ function storeBotStatus_(t, status, parsed) {
   var props = PropertiesService.getScriptProperties();
   var previous = botStatusMeta_(props);
   if (previous && previous.t >= t) return { ok: false, error: 'stale' };
-  var mode = ['OFF', 'SHADOW', 'LIVE'].indexOf(parsed.mode) >= 0 ? parsed.mode : '';
+  var mode = ['OFF', 'SHADOW', 'REMIND', 'LIVE'].indexOf(parsed.mode) >= 0 ? parsed.mode : '';
   var meta = { t: t, receivedAt: new Date(Date.now()).toISOString(), mode: mode, by: String(parsed.modeSetBy || '').slice(0, 40) };
   var values = {};
   values[BOT_STATUS_KEY] = status;
@@ -68,7 +68,14 @@ function storeBotStatus_(t, status, parsed) {
   props.setProperties(values);
   if (!previous || previous.mode !== mode) logEvent_('bot.mode', { result: mode, by: meta.by });
   ensureBotWatch_();
-  return { ok: true, stored: t };
+  // The WhatsApp hold reminders the bot still has to send (Reminders.js): no extra call.
+  var reminders = [];
+  try {
+    reminders = remindersForBot_();
+  } catch (err) {
+    console.error('reminder list failed', err);
+  }
+  return { ok: true, stored: t, reminders: reminders };
 }
 
 // ---- The owner is emailed when the bot goes quiet, without relying on WhatsApp.

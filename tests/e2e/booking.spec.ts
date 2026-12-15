@@ -30,7 +30,7 @@ const api = webApp(cfg);
 // Every scenario gets its own nights, 5 days apart, starting at a random day 245–280 days ahead, so
 // the last slot (16) and its nights stay inside the 365-day booking window (at most day 364).
 const base = addDays(israelToday(), 245 + Math.floor(Math.random() * 36));
-const LAST_SLOT = 16;
+const LAST_SLOT = 17;
 const slot = (i: number) => {
   if (i > LAST_SLOT) throw new Error(`slot ${i} is past LAST_SLOT; raise it only if it stays within the booking window`);
   return addDays(base, i * 5);
@@ -277,6 +277,30 @@ test('D: owner declines from the email; the nights open again and the guest gets
   });
   await test.step('D3: the admin sheet shows it declined', async () => {
     await waitFor('declined row', async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status === 'נדחתה ✗'), 240_000);
+  });
+});
+
+test('H: the guest is emailed a hold reminder with the call number, once', async ({ page }) => {
+  const name = guestName('אורחת תזכורת');
+  const [checkIn, checkOut] = [slot(17), addDays(slot(17), 1)];
+  await openBooking(page);
+  const ref = await submitBooking(page, { stayType: 'couple', checkIn, checkOut, adults: 2, name, phone: randomPhone(), email: e2e.guestA.email });
+  await test.step('H1: the reminder is due now and goes out', async () => {
+    const fired = await waitFor('reminder scheduled', async () => {
+      const res = (await api.fireHoldReminder(ref)) as { ok: boolean };
+      return res.ok && res;
+    }, 120_000, 10_000);
+    expect(fired.ok).toBe(true);
+  });
+  await test.step('H2: the guest gets it, in Hebrew, with the number and the request', async () => {
+    const mailbox = guestA;
+    if (!mailbox) return;
+    const mails = await waitFor('reminder email', async () => {
+      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" "051-500-6613" newer_than:1d`);
+      return found.length ? found : null;
+    }, 180_000);
+    expect(mails).toHaveLength(1);
+    expect(mails[0].subject).toContain('התאריכים שמורים עבורך עד');
   });
 });
 

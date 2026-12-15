@@ -19,6 +19,14 @@ export var CHECK_OUT_MINUTES = 11 * 60;
 export var MAX_NIGHTS = 14;
 export var HORIZON_DAYS = 365;
 export var HOLD_HOURS = 24;
+// The guest is reminded (email and WhatsApp) this long before a website request's hold ends.
+// At least REMINDER_MIN_LEAD_MINUTES: the WhatsApp bot learns of a reminder through its status
+// report, which goes out at least every 20 minutes (validHoldReminder).
+export var HOLD_REMINDER_MINUTES = 60;
+export var REMINDER_MIN_LEAD_MINUTES = 30;
+// The number guests are asked to call (the reminder), in E.164 digits; shown by callNumberLocal
+// and callNumberIntl. shared/contact.js takes the site's WhatsApp number from it.
+export var REMINDER_CALL_NUMBER = '972515006613';
 export var MAX_ADULTS = 3;
 // Bride-day packages: people present during the day, including the bride, her companions and the
 // professionals. Optional on the server (requests from before it existed carry none).
@@ -900,13 +908,93 @@ export function isHoldActive(createdAtIso, nowMs) {
   return !isNaN(created) && nowMs - created < HOLD_HOURS * 3600 * 1000;
 }
 
-/** Israeli local numbers (05x...) become 9725x... for wa.me links. */
-/** @param {string} phone @returns {string} */
+/**
+ * Israeli local numbers (05x...) become 9725x... for wa.me links; an international number typed
+ * with 00 loses it (0044... -> 44...), never becoming 972044....
+ * @param {string} phone @returns {string}
+ */
 export function whatsappNumber(phone) {
   var digits = String(phone || '').replace(/\D/g, '');
+  if (digits.indexOf('00') === 0) return digits.slice(2);
   if (digits.indexOf('972') === 0) return digits;
   if (digits.charAt(0) === '0') return '972' + digits.slice(1);
   return digits;
+}
+
+/**
+ * The number a hold reminder may go to, in E.164 digits, or '' when it is not certain whose it is
+ * (a reminder carries the guest's name and dates, so it must never reach a stranger): an Israeli
+ * number (05x..., 9725x..., +972...), or one typed as international with + or 00.
+ * @param {string} phone @returns {string}
+ */
+export function reminderNumber(phone) {
+  var raw = String(phone || '').trim();
+  var digits = raw.replace(/\D/g, '');
+  var international = raw.charAt(0) === '+' || digits.indexOf('00') === 0;
+  var number = whatsappNumber(raw);
+  if (/^972\d{9}$/.test(number)) return number;
+  return international && /^[1-9]\d{7,14}$/.test(number) ? number : '';
+}
+
+/** 972515006613 -> 051-500-6613. @param {string} e164 @returns {string} */
+export function callNumberLocal(e164) {
+  var local = '0' + String(e164).replace(/^972/, '');
+  return local.slice(0, 3) + '-' + local.slice(3, 6) + '-' + local.slice(6);
+}
+
+/** 972515006613 -> +972 51-500-6613. @param {string} e164 @returns {string} */
+export function callNumberIntl(e164) {
+  var rest = String(e164).replace(/^972/, '');
+  return '+972 ' + rest.slice(0, 2) + '-' + rest.slice(2, 5) + '-' + rest.slice(5);
+}
+
+/**
+ * When a request's hold ends and when its guest is reminded, from its createdAt and the current
+ * settings; null when createdAt is not a time.
+ * @param {string} createdAtIso @returns {{ holdEnd: number, remindAt: number } | null}
+ */
+export function holdReminderTimes(createdAtIso) {
+  var created = Date.parse(createdAtIso);
+  if (isNaN(created)) return null;
+  var holdEnd = created + HOLD_HOURS * 3600 * 1000;
+  return { holdEnd: holdEnd, remindAt: holdEnd - HOLD_REMINDER_MINUTES * 60 * 1000 };
+}
+
+/** Whether the reminder settings work: lead at least 30 minutes, inside a hold of at least an hour. */
+export function validHoldReminder(holdHours, reminderMinutes) {
+  return holdHours * 60 >= 60 && reminderMinutes >= REMINDER_MIN_LEAD_MINUTES && reminderMinutes < holdHours * 60;
+}
+
+/**
+ * The hold reminder: { subject, text } in 'he' or 'en'. vars: name (the guest's full name; the
+ * first word is used), dates (as the guest knows them), holdEndTime (formatted by the caller in
+ * Israel time), ref. The number comes from REMINDER_CALL_NUMBER.
+ * @param {'he'|'en'} lang
+ * @param {{ name: string, dates: string, holdEndTime: string, ref: string }} vars
+ * @returns {{ subject: string, text: string }}
+ */
+export function holdReminderMessage(lang, vars) {
+  var first = String(vars.name || '').trim().split(/\s+/)[0] || '';
+  if (lang === 'en') {
+    return {
+      subject: 'Shorashim · your dates are held until ' + vars.holdEndTime,
+      text:
+        'Hi ' + first + ', this is Shorashim 🌿\n' +
+        'The dates you asked for (' + vars.dates + ') are held for you until ' + vars.holdEndTime + '. ' +
+        'To complete the booking and the payment, please call us at ' + callNumberIntl(REMINDER_CALL_NUMBER) + ', and we will guide you through it.\n' +
+        'If your plans have changed, there is nothing to do: at that time the hold on your dates will be cancelled.\n' +
+        'Request number: ' + vars.ref,
+    };
+  }
+  return {
+    subject: 'שורשים · התאריכים שמורים עבורך עד ' + vars.holdEndTime,
+    text:
+      'שלום ' + first + ', כאן שורשים 🌿\n' +
+      'התאריכים שביקשת (' + vars.dates + ') שמורים עבורך עד ' + vars.holdEndTime + '. ' +
+      'כדי לסגור את ההזמנה ואת התשלום, נשמח שתתקשר/י אלינו ל-' + callNumberLocal(REMINDER_CALL_NUMBER) + ', ונדריך אותך בכל השלבים.\n' +
+      'אם התוכניות השתנו, אין צורך לעשות דבר: בשעה זו שמירת התאריכים תבוטל.\n' +
+      'מספר בקשה: ' + vars.ref,
+  };
 }
 
 /**
@@ -995,6 +1083,8 @@ export function validateRequest(input, today, prices) {
       phone: phone,
       email: email,
       notes: notes,
+      // The guest's language: 'he' unless the form says 'en' (the reminder's language).
+      lang: input.lang === 'en' ? 'en' : 'he',
       estimate: estimatePrice(stayType, stayed, adults, prices || null, range.start),
     },
     // The ad campaign's tag stays outside `value`: it is stored as its own calendar property.

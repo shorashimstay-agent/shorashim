@@ -81,7 +81,7 @@ API = "https://script.googleapis.com/v1"
 CONFIG_KEYS = (
     "calendars", "hmacSecret", "ownerEmail", "notifyEmail", "webAppUrl", "recaptchaSecret", "adminSheetId",
     "availabilitySheetId", "testHooks", "pricesSheetId", "pricesPublishedGid", "consolePasswordHash", "recaptchaMinScore", "firestore",
-    "botStatusSecret",
+    "botStatusSecret", "botBridgeSecret",
 )
 
 

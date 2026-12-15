@@ -548,12 +548,12 @@
 
   // ---- The WhatsApp bot. It posts its status here (apps-script/src/BotStatus.js); nothing here
   // calls it. The buttons open WhatsApp with an owner command typed in, sent from an owner number.
-  var BOT_MODES = { OFF: 'כבוי', SHADOW: 'טיוטות בלבד', LIVE: 'פעיל' };
+  var BOT_MODES = { OFF: 'כבוי', SHADOW: 'טיוטות בלבד', REMIND: 'טיוטות + תזכורות', LIVE: 'פעיל' };
   var BOT_STATES = {
     needsHuman: 'ממתינה לך', deferred: 'ממתינה לניסיון חוזר', answered: 'נענתה', observed: 'התקבלה', sending: 'נשלחת',
     sent: 'נשלחה', unconfirmed: 'לא אושרה שליחה', failed: 'השליחה נכשלה', not_sent: 'לא נשלחה', blocked: 'נחסמה'
   };
-  var BOT_COMMANDS = [['כבה', '#כבה'], ['טיוטות בלבד', '#טיוטות'], ['פעיל', '#פעיל'], ['מצב', '#מצב']];
+  var BOT_COMMANDS = [['כבה', '#כבה'], ['טיוטות בלבד', '#טיוטות'], ['טיוטות + תזכורות', '#תזכורות'], ['פעיל', '#פעיל'], ['מצב', '#מצב']];
   function botAge(ms) {
     var min = Math.round((Date.now() - ms) / 60000);
     return min < 1 ? 'עכשיו' : min < 60 ? 'לפני ' + min + ' דק׳' : 'לפני ' + Math.round(min / 60) + ' שע׳';
@@ -590,7 +590,7 @@
     }
   }
   var BOT_EVENTS = { in: 'הודעה התקבלה', out: 'תשובה נשלחה', hand: 'הועבר אליך', alert: 'התראה נשלחה', cmd: 'פקודה', mode: 'מצב שונה',
-    wa: 'וואטסאפ', draft: 'ניסוח', unread: 'סומן כלא נקרא', resume: 'שיחה חזרה לבוט' };
+    wa: 'וואטסאפ', draft: 'ניסוח', unread: 'סומן כלא נקרא', resume: 'שיחה חזרה לבוט', remind: 'תזכורת לאורח' };
   // The bot's recent events (newer bots send `events`; older ones `incoming`).
   function botLog(s) {
     if (Array.isArray(s.events) && s.events.length) {
@@ -635,7 +635,28 @@
   function holdText(r) {
     if (!r.holding) return '<span class="pill bad">פג תוקף השמירה</span>';
     var hours = Math.max(1, Math.round((Date.parse(r.holdUntil) - Date.now()) / 3600000));
-    return '<span class="pill warn">התאריכים שמורים עוד ' + hours + ' שעות</span>';
+    return '<span class="pill warn">התאריכים שמורים עוד ' + hours + ' שעות</span>' + reminderText(r.reminder);
+  }
+
+  // The guest's hold reminder (apps-script/src/Reminders.js): when it goes out, then how it went.
+  var REMINDER_WHY = { bad_number: 'מספר לא ודאי', shadow: 'הבוט במצב טיוטות', bot_off: 'הבוט כבוי', too_late: 'מאוחר מדי',
+    no_whatsapp: 'אין WhatsApp במספר', unconfirmed: 'לא אושרה שליחה' };
+  function reminderText(rem) {
+    if (!rem || typeof rem !== 'object') return '';
+    var parts = [];
+    var pending = rem.email === 'pending' || rem.whatsapp === 'pending' || rem.whatsapp === 'claimed' || rem.whatsapp === 'failed';
+    if (rem.email === 'sent') parts.push('נשלחה במייל');
+    else if (rem.email === 'failed') parts.push('המייל נכשל');
+    if (rem.whatsapp === 'sent') parts.push('נשלחה ב-WhatsApp');
+    else if (rem.whatsapp === 'unconfirmed') parts.push('WhatsApp: לא אושרה שליחה');
+    else if (String(rem.whatsapp).indexOf('not_sent:') === 0) {
+      var why = String(rem.whatsapp).slice(9);
+      parts.push('לא נשלחה ב-WhatsApp: ' + (REMINDER_WHY[why] || why.replace(/_/g, ' ')));
+    }
+    if (pending && Number(rem.remindAt) > Date.now()) {
+      parts.unshift('תזכורת לאורח ב-' + new Date(Number(rem.remindAt)).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }));
+    }
+    return parts.length ? ' <span class="pill plain">' + esc(parts.join(' · ')) + '</span>' : '';
   }
 
   function datesMeta(r) {

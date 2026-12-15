@@ -65,7 +65,10 @@ test('the signature matches the bot: one fixed vector, web-safe base64 without p
 
 test('a valid report is stored, echoed by its t, and shown to the console', () => {
   const { ctx, props, logged } = load();
-  assert.deepEqual({ ...ctx.receiveBotStatus_(report(1700000000000)) }, { ok: true, stored: 1700000000000 });
+  // The reply also carries the WhatsApp hold reminders due (Reminders.js; none loaded here).
+  const stored = ctx.receiveBotStatus_(report(1700000000000));
+  assert.deepEqual({ ok: stored.ok, stored: stored.stored }, { ok: true, stored: 1700000000000 });
+  assert.deepEqual([...stored.reminders], []);
   assert.equal(JSON.parse(props.get('botStatusMeta')).mode, 'LIVE');
   const shown = ctx.botStatusForConsole_();
   assert.equal(shown.status.mode, 'LIVE');
