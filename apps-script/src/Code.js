@@ -2508,6 +2508,7 @@ function decideOnce_(action, id, agreedPrice) {
     forgetReminder_(id);
     invalidateAvailability_();
     recordDecision_('approved', req, campaignSource);
+    booking.iCalUID = created.iCalUID; // the summary's history row keys on it
     historyAdd_(req.ref, created.iCalUID, 'אושרה', 'מצב', 'ממתינה לאישור', 'מאושרת');
     if (req.email) historyAdd_(req.ref, created.iCalUID, 'זימון ליומן נשלח');
     return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: booking };

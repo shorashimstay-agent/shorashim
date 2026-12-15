@@ -299,6 +299,7 @@ function testHistory_(op) {
  * events are gone). Run before those lists are pruned.
  */
 function testPruneHistory_(keys, tag) {
+  if (!CONFIG.adminSheetId) return { ok: false, error: 'no_sheet' };
   var want = {};
   (keys || []).forEach(function (k) {
     if (k) want[String(k)] = true;

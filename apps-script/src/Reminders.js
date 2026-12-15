@@ -240,7 +240,7 @@ function onHoldReminderDue() {
       var sent = guestEmail_(mail.to, mail.lang, mail.message.subject, mail.message.text.split('\n'));   // GuestMail.js
       var result = sent.ok ? 'sent' : 'failed';
       logEvent_('hold.reminder_email', sent.ok ? { ref: mail.ref, id: mail.id, result: 'sent' } : { ref: mail.ref, id: mail.id, result: 'failed', error: sent.error }, 'system');
-      historyAdd_(mail.ref, mail.id, 'תזכורת לפני סוף השמירה', 'מייל', '', sent.ok ? 'נשלחה' : 'לא נשלחה (' + (sent.error || 'send') + ')', 'מערכת');
+      historyAdd_(mail.ref, mail.id, 'תזכורת לפני סוף השמירה', 'מייל', '', sent.ok ? 'נשלחה' : 'לא נשלחה (' + (SUMMARY_REASONS[sent.error] || SUMMARY_REASONS.send) + ')', 'מערכת');
       reminderUpdate_(mail.id, { email: result });
     });
   } catch (err) {

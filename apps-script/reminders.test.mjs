@@ -406,3 +406,10 @@ test('the WhatsApp outcome goes to the history once per change, in Hebrew; an un
   h.ctx.reminderResult_('nobody@google.com', 'failed', '');
   assert.deepEqual(rows().map((r) => [r.ref, r.new, r.actor]), [['1077', 'לא ודאי שנשלחה', 'מערכת'], ['1077', 'נשלחה', 'מערכת']]);
 });
+
+test('a hold-reminder email that is not sent is recorded with a Hebrew reason', () => {
+  const src = fs.readFileSync(path.join(here, 'src/Reminders.js'), 'utf8');
+  assert.match(src, /SUMMARY_REASONS\[sent\.error\] \|\| SUMMARY_REASONS\.send/);
+  const h = load();
+  assert.equal(h.ctx.SUMMARY_REASONS.quota, 'מכסת הדואר היומית נגמרה');
+});

@@ -14,13 +14,14 @@ var SUMMARY_PENDING_PREFIX = 'summaryPending:';
 var SUMMARY_PENDING_DAYS = 14;
 var TERMS_URL = 'https://shorashimstay.com/terms/';
 
+/** The history's words for an email (summary, hold reminder) that was not sent. */
+var SUMMARY_REASONS = { quota: 'מכסת הדואר היומית נגמרה', send: 'השליחה נכשלה', invalid: 'כתובת לא תקינה' };
+
 /**
  * The request stored on an event. Its guest notes are a separate property (`notes`) on events made
  * since 16.12.2026, because notes full of quotes or line breaks could push the request's JSON past the
  * property limit; older events still carry them inside the JSON.
  */
-/** The history's words for a summary that was not sent. */
-var SUMMARY_REASONS = { quota: 'מכסת הדואר היומית נגמרה', send: 'השליחה נכשלה', invalid: 'כתובת לא תקינה' };
 
 function requestOf_(props) {
   var req;
