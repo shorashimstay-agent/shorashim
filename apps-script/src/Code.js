@@ -585,6 +585,7 @@ function refreshMirrors_(why) {
       PropertiesService.getScriptProperties().setProperties({ [FULL_REFRESH_KEY]: String(started), [SNAPSHOT_FROM_KEY]: data.from });
     }
     logEvent_('mirror.rebuild', { ok: ok, ms: Date.now() - started, why: why || '' }, 'system');
+    return ok && !!data;
   } finally {
     releaseRefreshMutex_(mutex);
   }
@@ -715,9 +716,13 @@ function onSnapshotTimer() {
       reason = 'check failed';
       console.warn('change check failed; rebuilding', err);
     }
-    if (!reason) return stampSnapshot_();
+    if (!reason) {
+      stampSnapshot_();
+      markMirrorsChecked_();
+      return;
+    }
     console.log('rebuilding: ' + reason);
-    refreshMirrors_(reason);
+    if (refreshMirrors_(reason)) markMirrorsChecked_();
   } finally {
     // Last, so a slow Firestore can never delay the rebuild; it never throws.
     flushEventLog_(false);
@@ -957,6 +962,13 @@ function writeTab_(sheet, width, rows) {
 }
 
 var MIRRORS_REFRESHED_KEY = 'mirrorsRefreshedAt';
+// When the timer last confirmed the mirrors are current (rebuilt or found unchanged). The
+// console judges health by this: the full rebuild runs only on a change or every 6 hours.
+var MIRRORS_CHECKED_KEY = 'mirrorsCheckedAt';
+
+function markMirrorsChecked_() {
+  PropertiesService.getScriptProperties().setProperty(MIRRORS_CHECKED_KEY, new Date(Date.now()).toISOString());
+}
 
 /**
  * What the admin sheet and the owner console show, read from the calendars: pending and expired
@@ -1370,6 +1382,7 @@ function consoleOverview_() {
     health: {
       staging: CONFIG.testHooks === true,
       mirrorsRefreshedAt: props.getProperty(MIRRORS_REFRESHED_KEY) || '',
+      mirrorsCheckedAt: props.getProperty(MIRRORS_CHECKED_KEY) || '',
       pricesVersion: overviewPrices.version,
       // The WhatsApp bot's last status report (BotStatus.js), or null before the first one.
       bot: botStatusForConsole_(),
