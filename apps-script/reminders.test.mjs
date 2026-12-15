@@ -74,6 +74,7 @@ function load({ now = T0 } = {}) {
     },
     today_: () => ctx.fmt_(new Date(clock.now), 'yyyy-MM-dd'),
     heDate_: (d) => d.split('-').reverse().join('.'),
+    esc_: (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
     stayDatesShort_: (req) => req.checkIn.split('-').reverse().join('.') + '–' + req.checkOut.split('-').reverse().join('.'),
   });
   // A website request as createRequestOnce_ writes it, and its schedule line.
@@ -146,7 +147,9 @@ test('at the reminder time a pending request\'s guest is emailed once, in Hebrew
   const mail = h.mails[0];
   assert.equal(mail.to, 'guest@example.com');
   assert.match(mail.subject, /שמורים עבורך עד 10:00/);
-  assert.match(mail.body, /^שלום דנה, כאן שורשים/);
+  assert.match(mail.body, /^שלום דנה,/);
+  assert.doesNotMatch(mail.body + mail.subject, /🌿|תשלום/, 'the email avoids emoji and "payment"');
+  assert.match(mail.htmlBody, /dir="rtl"/);
   assert.match(mail.body, /051-500-6613/);
   assert.match(mail.body, /שמירת התאריכים תבוטל/);
   assert.match(mail.body, /SH-AAA@G/);
@@ -161,8 +164,9 @@ test('an English request gets the English email', () => {
   h.clock.now = T0 + 23 * HOUR;
   h.ctx.onHoldReminderDue();
   assert.match(h.mails[0].subject, /^Shorashim · your dates are held until 10:00$/);
-  assert.match(h.mails[0].body, /^Hi דנה, this is Shorashim/);
+  assert.match(h.mails[0].body, /^Hi דנה,/);
   assert.match(h.mails[0].body, /\+972 51-500-6613, and we will guide you/);
+  assert.match(h.mails[0].htmlBody, /dir="ltr"/);
 });
 
 test('a request approved, declined or deleted by hand is never reminded', () => {

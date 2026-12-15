@@ -968,16 +968,43 @@ export function validHoldReminder(holdHours, reminderMinutes) {
   return holdHours * 60 >= 60 && reminderMinutes >= REMINDER_MIN_LEAD_MINUTES && reminderMinutes < holdHours * 60;
 }
 
+function holdReminderEmail_(lang, first, vars) {
+  if (lang === 'en') {
+    return {
+      subject: 'Shorashim · your dates are held until ' + vars.holdEndTime,
+      text:
+        'Hi ' + first + ',\n\n' +
+        'The dates you asked for (' + vars.dates + ') are held for you until ' + vars.holdEndTime + '.\n' +
+        'To complete the booking, please call us at ' + callNumberIntl(REMINDER_CALL_NUMBER) + ', and we will guide you through it.\n' +
+        'If your plans have changed, there is nothing to do: at that time the hold on your dates will be cancelled.\n\n' +
+        'Request number: ' + vars.ref + '\n' +
+        'Shorashim, Zichron Ya\'akov',
+    };
+  }
+  return {
+    subject: 'שורשים · התאריכים שמורים עבורך עד ' + vars.holdEndTime,
+    text:
+      'שלום ' + first + ',\n\n' +
+      'התאריכים שביקשת (' + vars.dates + ') שמורים עבורך עד ' + vars.holdEndTime + '.\n' +
+      'להשלמת ההזמנה, נשמח שתתקשר/י אלינו ל-' + callNumberLocal(REMINDER_CALL_NUMBER) + ', ונדריך אותך בכל השלבים.\n' +
+      'אם התוכניות השתנו, אין צורך לעשות דבר: בשעה זו שמירת התאריכים תבוטל.\n\n' +
+      'מספר בקשה: ' + vars.ref + '\n' +
+      'שורשים, זכרון יעקב',
+  };
+}
+
 /**
- * The hold reminder: { subject, text } in 'he' or 'en'. vars: name (the guest's full name; the
+ * The hold reminder: { subject, text } in 'he' or 'en'; channel 'email' gives the email's wording. vars: name (the guest's full name; the
  * first word is used), dates (as the guest knows them), holdEndTime (formatted by the caller in
  * Israel time), ref. The number comes from REMINDER_CALL_NUMBER.
  * @param {'he'|'en'} lang
  * @param {{ name: string, dates: string, holdEndTime: string, ref: string }} vars
  * @returns {{ subject: string, text: string }}
  */
-export function holdReminderMessage(lang, vars) {
+export function holdReminderMessage(lang, vars, channel) {
   var first = String(vars.name || '').trim().split(/\s+/)[0] || '';
+  // The email is worded to read as a personal note to spam filters: no emoji, no "payment".
+  if (channel === 'email') return holdReminderEmail_(lang, first, vars);
   if (lang === 'en') {
     return {
       subject: 'Shorashim · your dates are held until ' + vars.holdEndTime,

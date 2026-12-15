@@ -165,13 +165,22 @@ function reminderDatesEn_(req) {
   return heDate_(req.checkIn) + '–' + heDate_(req.checkOut);
 }
 
-function reminderMessages_(record, holdEnd) {
+function reminderMessages_(record, holdEnd, channel) {
   var req = record.req;
   var base = { name: req.name, ref: req.ref };
   return {
-    he: holdReminderMessage('he', { name: base.name, ref: base.ref, dates: stayDatesShort_(req), holdEndTime: reminderHoldEndText_(holdEnd, 'he') }),
-    en: holdReminderMessage('en', { name: base.name, ref: base.ref, dates: reminderDatesEn_(req), holdEndTime: reminderHoldEndText_(holdEnd, 'en') }),
+    he: holdReminderMessage('he', { name: base.name, ref: base.ref, dates: stayDatesShort_(req), holdEndTime: reminderHoldEndText_(holdEnd, 'he') }, channel),
+    en: holdReminderMessage('en', { name: base.name, ref: base.ref, dates: reminderDatesEn_(req), holdEndTime: reminderHoldEndText_(holdEnd, 'en') }, channel),
   };
+}
+
+/** The email as simple HTML: the same lines, right-to-left in Hebrew. */
+function reminderEmailHtml_(message, lang) {
+  var dir = lang === 'en' ? 'ltr' : 'rtl';
+  var body = message.text.split('\n').map(function (line) {
+    return line ? '<p style="margin:0 0 10px">' + esc_(line) + '</p>' : '';
+  }).join('');
+  return '<div dir="' + dir + '" style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#2b2a27;max-width:520px">' + body + '</div>';
 }
 
 /** One-off trigger, and the timer's catch-up: emails every guest whose reminder is due. */
@@ -228,7 +237,8 @@ function onHoldReminderDue() {
         }
         entry.email = 'sending';
         entry.emailAt = now;
-        outbox.push({ id: id, ref: entry.ref, to: record.req.email, message: reminderMessages_(record, times.holdEnd)[record.req.lang === 'en' ? 'en' : 'he'] });
+        var lang = record.req.lang === 'en' ? 'en' : 'he';
+        outbox.push({ id: id, ref: entry.ref, to: record.req.email, lang: lang, message: reminderMessages_(record, times.holdEnd, 'email')[lang] });
       });
       writeReminders_(props, map, before);
     } finally {
@@ -238,7 +248,9 @@ function onHoldReminderDue() {
     outbox.forEach(function (mail) {
       var result = 'sent';
       try {
-        MailApp.sendEmail({ to: mail.to, subject: mail.message.subject, body: mail.message.text, name: 'שורשים' });
+        var mailOptions = { to: mail.to, subject: mail.message.subject, body: mail.message.text, htmlBody: reminderEmailHtml_(mail.message, mail.lang), name: 'שורשים' };
+        if (CONFIG.ownerEmail) mailOptions.replyTo = CONFIG.ownerEmail;
+        MailApp.sendEmail(mailOptions);
       } catch (err) {
         result = 'failed';
         console.error('hold reminder email failed', err);
