@@ -512,7 +512,7 @@ test('a retried approval\'s WhatsApp text follows the price the booking kept', (
 test('with no email quota left the summary says so without trying', () => {
   let tried = 0;
   const props = memoryProps();
-  const ctx = load({ MailApp: { getRemainingDailyQuota: () => 0, sendEmail: () => { tried++; } }, PropertiesService: { getScriptProperties: () => props } });
+  const ctx = load({ MailApp: { getRemainingDailyQuota: () => -1, sendEmail: () => { tried++; } }, PropertiesService: { getScriptProperties: () => props } });
   ctx.logEvent_ = () => {};
   const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', email: 'g@example.com', ref: '1070' };
   assert.deepEqual({ ...ctx.sendBookingSummary_({ extendedProperties: { private: { request: JSON.stringify(req) } } }, 'console') }, { ok: false, emailed: false, error: 'quota' });
