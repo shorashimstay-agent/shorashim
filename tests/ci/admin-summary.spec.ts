@@ -187,7 +187,7 @@ test('an agreed price that is not a whole positive number is refused before appr
   expect(calls.filter((c) => c.op === 'decide')).toHaveLength(0);
 });
 
-test('a lost answer: the console says it is not known whether the summary went out', async ({ page }) => {
+test('an answer without the summary outcome (replayed while the first call was still sending): the console says it is not known', async ({ page }) => {
   await fakeConsole(page, { decide: { ok: true, result: 'approved', invited: true, ref: '1001', nights: 2 } });
   await page.goto('/admin/');
   const card = page.locator('[data-request-id="req-1"]');

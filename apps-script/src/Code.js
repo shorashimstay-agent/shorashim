@@ -1077,7 +1077,12 @@ function adminData_() {
         campaignSource: d.campaignSource || '',
       };
     });
-  var pendingSummary = pendingSummaries_();
+  var pendingSummary = {};
+  try {
+    pendingSummary = pendingSummaries_();
+  } catch (markerErr) {
+    console.error('summary markers not read', markerErr);
+  }
   var bookings = lists.bookings.map(function (item) {
     var props = eventProps_(item);
     var req = requestOf_(props);
@@ -2359,6 +2364,9 @@ function decideOnce_(action, id, agreedPrice) {
     // request's only when its stored stay and guest match too.
     if (existing && !sameStay_(requestOf_(eventProps_(existing)), req)) existing = null;
     if (existing) {
+      // The booking keeps the price its first attempt wrote; the WhatsApp text says the same as the
+      // summary sent from that booking.
+      approveLink = waLink_(req.phone, approvalText_(req, agreedOf_(eventProps_(existing))));
       ev.deleteEvent();
       forgetReminder_(id);
       invalidateAvailability_();

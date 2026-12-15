@@ -474,7 +474,8 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
       recaptchaToken: token,
       ...(landingCampaign() ? { campaign: landingCampaign()! } : {}),
       // The price the guest agreed to: the one shown, or the updated one after "שליחה במחיר המעודכן".
-      shownPrice: acceptedPrice !== undefined ? acceptedPrice : estimate,
+      // The price the guest agreed to: the one just accepted, the one accepted earlier for this stay, or the one shown.
+      shownPrice: acceptedPrice !== undefined ? acceptedPrice : acceptedShown !== undefined ? acceptedShown : estimate,
     });
     if (result.ok) {
       const { ref, holdHours } = result;
