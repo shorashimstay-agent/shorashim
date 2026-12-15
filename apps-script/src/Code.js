@@ -794,6 +794,9 @@ function setup() {
   console.log('4/5 prices: triggers installed, published');
 
   refreshMirrors_('setup');
+  if (!validHoldReminder(HOLD_HOURS, HOLD_REMINDER_MINUTES)) {
+    console.error('hold reminder settings invalid: HOLD_REMINDER_MINUTES must be at least ' + REMINDER_MIN_LEAD_MINUTES + ' and inside the hold');
+  }
   // All triggers were deleted above: the hold reminder's is armed again (Reminders.js).
   PropertiesService.getScriptProperties().deleteProperty(REMINDER_ARMED_KEY);
   armReminderTrigger_();

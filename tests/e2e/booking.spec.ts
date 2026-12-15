@@ -305,6 +305,9 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
     // day, Gmail files it as spam; from the production sender to a clean mailbox it reaches the
     // inbox (checked by hand, 2026-12-15).
     expect(mails).toHaveLength(1);
+    // Once: no second copy arrives in the next 30 seconds either.
+    await new Promise((r) => setTimeout(r, 30_000));
+    expect(await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"שמורים עבורך" newer_than:1d`, { spam: true })).toHaveLength(1);
     expect(mails[0].subject).toContain('התאריכים שמורים עבורך עד');
     expect(mails[0].text).toContain('051-500-6613');
     expect(mails[0].text).toContain('שמירת התאריכים תבוטל');

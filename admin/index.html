@@ -43,7 +43,10 @@
     .health span:not(.dot) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #2E9E57; box-shadow: 0 0 0 3px rgba(46,158,87,.14); }
-  .dot.bad { background: #C0392B; box-shadow: 0 0 0 3px rgba(192,57,43,.14); }
+  /* A problem is a larger dot with an "!", not only a red one (WCAG 1.4.1). */
+  .dot.bad { background: #C0392B; box-shadow: 0 0 0 3px rgba(192,57,43,.14); width: 14px; height: 14px; display: inline-grid; place-items: center; }
+  .dot.bad::after { content: '!'; color: #fff; font: 700 10px/1 Arial, sans-serif; }
+  .health .hicon { flex: none; color: var(--muted); }
   .dot.unknown { background: #A89F92; box-shadow: none; }
 
   main { padding: 26px 20px 0; }
@@ -233,10 +236,10 @@
     <h1 class="brand"><img src="/shorashim-logo-transparent.png" alt="" width="44" height="44"><span class="word">שורשים<small>ניהול הזמנות</small></span></h1>
     <div class="tools">
       <button type="button" class="health" id="health-btn" aria-controls="health-panel" aria-expanded="false">
-        <span class="dot unknown" id="health-dot"></span><span id="health-text">בודקים…</span>
+        <svg class="hicon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4"/></svg><span class="dot unknown" id="health-dot"></span><span id="health-text">בודקים…</span>
       </button>
-      <button type="button" class="health" id="bot-btn" aria-label="מצב הבוט">
-        <span class="dot unknown" id="bot-dot"></span><span id="bot-text">הבוט</span>
+      <button type="button" class="health" id="bot-btn">
+        <svg class="hicon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9.5 13h.01M14.5 13h.01"/></svg><span class="dot unknown" id="bot-dot"></span><span id="bot-text">הבוט</span>
       </button>
       <button type="button" class="btn quiet icon" id="refresh-btn" aria-label="רענון">
         <svg id="refresh-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>
@@ -659,7 +662,10 @@
       parts.push('לא נשלחה ב-WhatsApp: ' + (REMINDER_WHY[why] || why.replace(/_/g, ' ')));
     }
     if (pending && Number(rem.remindAt) > Date.now()) {
-      parts.unshift('תזכורת לאורח ב-' + new Date(Number(rem.remindAt)).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }));
+      var at = new Date(Number(rem.remindAt));
+      var day = function (d) { return d.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' }); };
+      var time = at.toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
+      parts.unshift('תזכורת לאורח ' + (day(at) === day(new Date()) ? 'ב-' + time : 'ב-' + at.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric' }) + ' ' + time));
     }
     return parts.length ? ' <span class="pill plain">' + esc(parts.join(' · ')) + '</span>' : '';
   }
