@@ -183,9 +183,25 @@ function getBooking_(ref, id) {
   card.stayType = req.stayType || '';
   card.checkIn = req.checkIn || '';
   card.nights = x.kind === 'booking' ? stayedNights_(req, itemRange_(x.item)) : req.nights || 0;
+  // `estimate` and `agreedPrice` keep their meaning for the console page from before P5; the price now
+  // is priceNow (agreed or a site estimate, priceAgreed), and the stored pricing is `pricing`.
   card.estimate = Number(req.estimate) || 0;
-  card.agreedPrice = agreedOf_(x.props);
+  card.agreedPrice = x.kind === 'request' ? sharedAgreedPrice_(x.props) : agreedOf_(x.props);
   card.source = x.props.source || (x.kind === 'request' ? 'website' : 'manual');
+  if (x.kind === 'booking') {
+    var info = editInfo_(x.item);
+    Object.keys(info).forEach(function (k) {
+      card[k] = info[k];
+    });
+    // The wedding date (or arrival) as the event says it is now, which the edit form starts from.
+    if (info.edit) card.checkIn = info.edit.checkIn;
+  } else {
+    // A pending request: the limited edit (its guest's details and an agreed price).
+    card.hash = requestHash_(x.props);
+    card.editable = x.status === 'ממתינה לאישור';
+    card.priceNow = Number(req.estimate) > 0 ? Number(req.estimate) : null;
+    card.priceAgreed = false;
+  }
   card.numbered = isNumericRef_(x.ref);
   var pendingNow = pendingSummaries_();
   card.summaryPending = !!((x.ref && pendingNow[x.ref]) || (x.refAlias && pendingNow[x.refAlias]));

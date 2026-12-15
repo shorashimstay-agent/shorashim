@@ -250,6 +250,27 @@ function onHoldReminderDue() {
   }
 }
 
+/**
+ * A pending request's email or phone changed in the console (P5, under updateRequest_'s lock, which
+ * the caller holds): an email added turns `none` into `pending` (the timer's overdue check sends it),
+ * one removed turns an unsent `pending` into `none`; a WhatsApp reminder not yet claimed
+ * (`pending`, `not_sent:bad_number`) is worked out again from the new number, and `last4` follows
+ * it. `claimed`, `sent` and `failed` are left alone: no second send.
+ */
+function reminderUpdateLocked_(id, req) {
+  var props = PropertiesService.getScriptProperties();
+  var map = readReminders_(props);
+  var entry = map[id];
+  if (!entry) return false;
+  var before = copyReminders_(map);
+  if (req.email && entry.email === 'none') entry.email = 'pending';
+  else if (!req.email && entry.email === 'pending') entry.email = 'none';
+  if (entry.whatsapp === 'pending' || entry.whatsapp === 'not_sent:bad_number') entry.whatsapp = reminderNumber(req.phone) ? 'pending' : 'not_sent:bad_number';
+  entry.last4 = whatsappNumber(req.phone).slice(-4);
+  writeReminders_(props, map, before);
+  return true;
+}
+
 /** Changes one line under the lock, if it still exists. */
 function reminderUpdate_(id, changes) {
   var lock = LockService.getScriptLock();
