@@ -48,7 +48,7 @@ async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: A
     if (body.op === 'decide') return route.fulfill({ json: opts.decide ?? { ok: true, result: 'approved', invited: true, emailed: true, ref: '1001', whatsapp: 'https://wa.me/972501234567?text=x', nights: 2 } });
     if (body.op === 'sendSummary') return route.fulfill({ json: summaryAnswers.shift() ?? { ok: true, emailed: true } });
     if (body.op === 'searchBookings') return route.fulfill({ json: { ok: true, results: (opts.found ?? []).filter((x: any) => x.ref === body.args.q || x.name.includes(body.args.q)), more: false } });
-    if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: (opts.found ?? []).find((x: any) => x.ref === body.args.ref) } });
+    if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: (opts.found ?? []).find((x: any) => (body.id ? x.id === body.id : x.ref === body.args.ref)) } });
     if (body.op === 'assignNumber') return route.fulfill({ json: { ok: true, ref: '1050', refAlias: 'SH-OLD12' } });
     if (body.op === 'block') return route.fulfill({ json: { ok: true, result: 'booked', kind: 'phone', id: 'ph-1', start: body.args.start, end: body.args.end, nights: 1, snapshot: true, invited: true, emailed: true, ref: '1003', whatsapp: 'https://wa.me/972501111111?text=x' } });
     return route.fulfill({ json: { ok: false, error: 'bad_request' } });

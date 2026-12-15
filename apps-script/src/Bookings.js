@@ -219,15 +219,33 @@ function assignNumber_(id) {
       // can read and which eventProps_ prefers: move it to private in the same PATCH.
       var shared = (item.extendedProperties || {}).shared || {};
       if (shared.request !== undefined || shared.notes !== undefined) patch.extendedProperties.shared = { request: null, notes: null };
-      patch.description = guestDescription_(req);
+      patch.description = numberedDescription_(item.description, ref);
     }
     assertEventFits_(patch);
     calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, patch));
     logEvent_('booking.numbered', { ref: ref, id: item.iCalUID, why: current ? 'was ' + current : '' }, 'console');
+    // An unfinished summary's marker follows the booking to its new number.
+    var store = PropertiesService.getScriptProperties();
+    var marker = current ? store.getProperty(SUMMARY_PENDING_PREFIX + current) : null;
+    if (marker) {
+      store.setProperty(SUMMARY_PENDING_PREFIX + ref, marker);
+      store.deleteProperty(SUMMARY_PENDING_PREFIX + current);
+    }
     return { ok: true, ref: ref, refAlias: current };
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * The event's own description with its "מספר הזמנה:" line set to the new number (added if missing):
+ * whatever else it says now (dates the owner moved, words she typed) stays as it is.
+ */
+function numberedDescription_(description, ref) {
+  var text = String(description || '');
+  var line = 'מספר הזמנה: ' + ref;
+  if (/^מספר הזמנה: .*$/m.test(text)) return text.replace(/^מספר הזמנה: .*$/m, line);
+  return text ? text + '\n' + line : line;
 }
 
 /**
@@ -237,29 +255,48 @@ function assignNumber_(id) {
 function indexRefs_(dryRun) {
   var today = today_();
   var lists = listEvents_(['bookings'], localDate_(addDays(today, -730)), localDate_(addDays(today, 800)));
+  var sharedOf = function (item) {
+    return (item.extendedProperties || {}).shared || {};
+  };
   var needs = function (item) {
     var props = eventProps_(item);
-    var shared = (item.extendedProperties || {}).shared || {};
-    return (!props.ref && !!requestOf_(props).ref) || shared.request !== undefined;
+    return (!props.ref && !!requestOf_(props).ref) || sharedOf(item).request !== undefined;
+  };
+  // A shared request that no longer reads (cut by Google at 1024 characters) is the only copy of the
+  // guest's details: never overwritten here, listed for handling by hand.
+  var unreadable = function (item) {
+    var raw = sharedOf(item).request;
+    if (raw === undefined) return false;
+    try {
+      return !(JSON.parse(raw) || {}).stayType;
+    } catch (e) {
+      return true;
+    }
   };
   var todo = (lists.bookings || []).filter(needs);
+  var skipped = todo.filter(unreadable).map(function (item) {
+    return item.iCalUID;
+  });
+  todo = todo.filter(function (item) {
+    return !unreadable(item);
+  });
   var done = 0;
   var moved = 0;
-  if (!dryRun && todo.length) {
-    var lock = LockService.getScriptLock();
-    lock.waitLock(20000);
-    try {
-      todo.forEach(function (listed) {
-        // Re-read under the lock: an assignNumber_ meanwhile must not be overwritten.
+  if (!dryRun) {
+    todo.forEach(function (listed) {
+      // One booking at a time under the lock, so guests' requests and the owner's decisions never wait
+      // for the whole run; re-read inside it, so an assignNumber_ meanwhile is not overwritten.
+      var lock = LockService.getScriptLock();
+      lock.waitLock(20000);
+      try {
         var item = findBooking_(listed.iCalUID);
-        if (!item || !needs(item)) return;
+        if (!item || !needs(item) || unreadable(item)) return;
         var props = eventProps_(item);
         var req = requestOf_(props);
         var priv = {};
         if (!props.ref && req.ref) priv.ref = String(req.ref);
         var patch = { extendedProperties: { private: priv } };
-        var shared = (item.extendedProperties || {}).shared || {};
-        if (shared.request !== undefined) {
+        if (sharedOf(item).request !== undefined) {
           // Approved before 15.11.2026: the request (name, phone, notes) moves out of what attendees see.
           var parts = splitRequest_(req);
           priv.request = parts.request;
@@ -267,13 +304,14 @@ function indexRefs_(dryRun) {
           patch.extendedProperties.shared = { request: null, notes: null };
           moved++;
         }
+        assertEventFits_(patch);
         calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, patch));
         done++;
-      });
-    } finally {
-      lock.releaseLock();
-    }
-    logEvent_('booking.indexed', { result: String(done), counts: String(moved) }, 'console');
+      } finally {
+        lock.releaseLock();
+      }
+    });
+    logEvent_('booking.indexed', { result: String(done), why: 'moved ' + moved + ', skipped ' + skipped.length }, 'console');
   }
-  return { ok: true, dryRun: !!dryRun, found: todo.length, indexed: done, moved: moved };
+  return { ok: true, dryRun: !!dryRun, found: todo.length, indexed: done, moved: moved, skipped: skipped };
 }
