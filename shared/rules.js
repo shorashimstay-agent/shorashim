@@ -968,12 +968,22 @@ export function validHoldReminder(holdHours, reminderMinutes) {
   return holdHours * 60 >= 60 && reminderMinutes >= REMINDER_MIN_LEAD_MINUTES && reminderMinutes < holdHours * 60;
 }
 
+/**
+ * The first word of the name the guest typed, only when it is a name (letters, ' and -, up to 30):
+ * a reminder goes out from the business's own email and WhatsApp, so text someone else chose (a
+ * link) is never repeated to whoever's details were entered. Otherwise '' (no name in the greeting).
+ */
+export function greetingName(name) {
+  var first = String(name || '').trim().split(/\s+/)[0] || '';
+  return /^[A-Za-z\u05D0-\u05EA][A-Za-z\u05D0-\u05EA'\u05F3\-]{0,29}$/.test(first) ? first : '';
+}
+
 function holdReminderEmail_(lang, first, vars) {
   if (lang === 'en') {
     return {
       subject: 'Shorashim · your dates are held until ' + vars.holdEndTime,
       text:
-        'Hi ' + first + ',\n\n' +
+        (first ? 'Hi ' + first : 'Hi') + ',\n\n' +
         'The dates you asked for (' + vars.dates + ') are held for you until ' + vars.holdEndTime + '.\n' +
         'To complete the booking, please call us at ' + callNumberIntl(REMINDER_CALL_NUMBER) + ', and we will guide you through it.\n' +
         'If your plans have changed, there is nothing to do: at that time the hold on your dates will be cancelled.\n\n' +
@@ -984,7 +994,7 @@ function holdReminderEmail_(lang, first, vars) {
   return {
     subject: 'שורשים · התאריכים שמורים עבורך עד ' + vars.holdEndTime,
     text:
-      'שלום ' + first + ',\n\n' +
+      (first ? 'שלום ' + first : 'שלום') + ',\n\n' +
       'התאריכים שביקשת (' + vars.dates + ') שמורים עבורך עד ' + vars.holdEndTime + '.\n' +
       'להשלמת ההזמנה, נשמח שתתקשר/י אלינו ל-' + callNumberLocal(REMINDER_CALL_NUMBER) + ', ונדריך אותך בכל השלבים.\n' +
       'אם התוכניות השתנו, אין צורך לעשות דבר: בשעה זו שמירת התאריכים תבוטל.\n\n' +
@@ -1002,14 +1012,14 @@ function holdReminderEmail_(lang, first, vars) {
  * @returns {{ subject: string, text: string }}
  */
 export function holdReminderMessage(lang, vars, channel) {
-  var first = String(vars.name || '').trim().split(/\s+/)[0] || '';
+  var first = greetingName(vars.name);
   // The email is worded to read as a personal note to spam filters: no emoji, no "payment".
   if (channel === 'email') return holdReminderEmail_(lang, first, vars);
   if (lang === 'en') {
     return {
       subject: 'Shorashim · your dates are held until ' + vars.holdEndTime,
       text:
-        'Hi ' + first + ', this is Shorashim 🌿\n' +
+        (first ? 'Hi ' + first : 'Hi') + ', this is Shorashim 🌿\n' +
         'The dates you asked for (' + vars.dates + ') are held for you until ' + vars.holdEndTime + '. ' +
         'To complete the booking and the payment, please call us at ' + callNumberIntl(REMINDER_CALL_NUMBER) + ', and we will guide you through it.\n' +
         'If your plans have changed, there is nothing to do: at that time the hold on your dates will be cancelled.\n' +
@@ -1019,7 +1029,7 @@ export function holdReminderMessage(lang, vars, channel) {
   return {
     subject: 'שורשים · התאריכים שמורים עבורך עד ' + vars.holdEndTime,
     text:
-      'שלום ' + first + ', כאן שורשים 🌿\n' +
+      (first ? 'שלום ' + first : 'שלום') + ', כאן שורשים 🌿\n' +
       'התאריכים שביקשת (' + vars.dates + ') שמורים עבורך עד ' + vars.holdEndTime + '. ' +
       'כדי לסגור את ההזמנה ואת התשלום, נשמח שתתקשר/י אלינו ל-' + callNumberLocal(REMINDER_CALL_NUMBER) + ', ונדריך אותך בכל השלבים.\n' +
       'אם התוכניות השתנו, אין צורך לעשות דבר: בשעה זו שמירת התאריכים תבוטל.\n' +
