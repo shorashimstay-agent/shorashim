@@ -13,7 +13,6 @@ var PROPERTY_MAX_CHARS = 1024;
 var SUMMARY_PENDING_PREFIX = 'summaryPending:';
 var SUMMARY_PENDING_DAYS = 14;
 var TERMS_URL = 'https://shorashimstay.com/terms/';
-var PRIVACY_URL = 'https://shorashimstay.com/privacy/';
 
 /**
  * The request stored on an event. Its guest notes are a separate property (`notes`) on events made
@@ -89,20 +88,13 @@ function sameStay_(a, b) {
 }
 
 /**
- * The WhatsApp text the owner sends on approving a website request (the confirmation the terms speak
- * of): the package and dates, and either the agreed total with the terms, or the site's estimate and
- * that the booking is set once price and cancellation terms are agreed.
+ * The WhatsApp text the owner sends on approving a website request: the facts and a friendly line,
+ * nothing from the terms (guest communication stays clean, user decision 15.12.2026).
  */
 function approvalText_(req, agreedPrice) {
   var what = STAY_TYPES[req.stayType].label + ', ' + stayDatesShort_(req);
-  if (Number(agreedPrice) > 0) {
-    return 'שלום ' + req.name + ', כפי שסיכמנו, ההזמנה שלכם בשורשים נקבעה (' + what + '), במחיר כולל של ' + shekels_(agreedPrice) + '. ' + cancelShort_() +
-      ' התנאים המלאים: ' + TERMS_URL + ' · נשמח לאישור קצר בהודעה חוזרת; אם משהו לא מדויק, כתבו לנו. מחכים לכם!';
-  }
-  var estimate = Number(req.estimate) || 0;
-  return 'שלום ' + req.name + ', אישרנו את בקשת ההזמנה שלכם בשורשים (' + what + '). ' +
-    (estimate > 0 ? 'הערכת המחיר לפי האתר: ' + shekels_(estimate) + '. ' : 'המחיר ייקבע איתכם. ') +
-    'ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול; עד אז כל צד רשאי לוותר ללא חיוב. התנאים: ' + TERMS_URL;
+  return 'שלום ' + req.name + ', ההזמנה שלכם בשורשים אושרה (' + what + ')' +
+    (Number(agreedPrice) > 0 ? ', במחיר ' + shekels_(agreedPrice) : '') + '. מחכים לכם!';
 }
 
 /** The agreed total stored on a booking, or 0. */
@@ -113,12 +105,6 @@ function agreedOf_(props) {
   } catch (e) {
     return 0;
   }
-}
-
-/** The cancellation terms in short, for the confirmations (the full terms: TERMS_URL). */
-function cancelShort_() {
-  return 'תנאי ביטול: ביטול לפחות ' + CANCEL_FREE_DAYS + ' ימים לפני תחילת האירוח ללא חיוב; כשנותרו לפחות ' + CANCEL_HALF_DAYS +
-    ' ופחות מ־' + CANCEL_FREE_DAYS + ' ימים: 50% מהמחיר; פחות מ־' + CANCEL_HALF_DAYS + ' ימים או אי־הגעה: 100%. לפי חוק הגנת הצרכן, ביטול תוך 14 ימים מאישור ההזמנה, כשנותרו לפחות 7 ימים שאינם ימי מנוחה עד ההגעה, כרוך בדמי ביטול של 5% מהמחיר או 100 ₪, הנמוך מביניהם. זכויות ביטול לפי הדין גוברות.';
 }
 
 /** The WhatsApp text for a declined request. */
@@ -152,8 +138,8 @@ function summaryPriceRow_(req, props) {
   if (pricing && pricing.agreed && Number(pricing.final) > 0) return ['מחיר כולל', shekels_(pricing.final)];
   var estimate = Number(req.estimate) || 0;
   if (props && props.source === 'console' && estimate > 0) return ['מחיר כולל', shekels_(estimate)];
-  if (estimate > 0) return ['מחיר', 'הערכת מחיר לפי האתר: ' + shekels_(estimate) + '. המחיר הסופי ייקבע איתכם.'];
-  return ['מחיר', 'המחיר ייקבע איתכם'];
+  if (estimate > 0) return ['הערכת מחיר', shekels_(estimate) + ' (לפי האתר; את המחיר הסופי נסכם איתכם)'];
+  return ['מחיר', 'נסכם איתכם'];
 }
 
 /** The summary's subject, lines and rows for a stored booking. */
@@ -169,12 +155,8 @@ function summaryContent_(req, props) {
   rows.push(priceRow);
   rows.push(['כתובת', ADDRESS]);
   rows.push(['טלפון ו-WhatsApp', CONTACT_PHONE]);
-  rows.push([agreedRow ? 'תנאי ביטול' : 'תנאי ביטול (משיסוכמו המחיר והתנאים)', cancelShort_().replace(/^תנאי ביטול: /, '')]);
-  rows.push(['תנאי ההזמנה והביטול', TERMS_URL]);
-  rows.push(['מדיניות הפרטיות', PRIVACY_URL]);
-  // "We're happy to confirm" only with an agreed price; otherwise the email says the booking is approved
-  // on our side and is set by what is agreed with the guest (the terms: confirmed by both sides).
-  var agreed = summaryPriceRow_(req, props)[0] === 'מחיר כולל';
+  rows.push(['תנאי ההזמנה', TERMS_URL]);
+  var agreed = agreedRow;
   var phoneHold = !agreed && props && props.source === 'console';
   return {
     subject: 'פרטי ההזמנה שלכם בשורשים · מספר ' + req.ref,
@@ -182,11 +164,10 @@ function summaryContent_(req, props) {
     lines: [
       'שלום ' + req.name + ',',
       agreed
-        ? 'שמחים לאשר את ההזמנה שלכם בשורשים, כפי שסיכמנו איתכם. הפרטים מופיעים למטה.'
+        ? 'שמחים לאשר את ההזמנה שלכם בשורשים. הפרטים מופיעים למטה.'
         : phoneHold
-        ? 'שמרנו עבורכם את התאריכים בשורשים. הפרטים מופיעים למטה; ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול, בדרך כלל ב-WhatsApp. עד אז כל צד רשאי לוותר ללא חיוב.'
-        : 'ההזמנה שלכם בשורשים אושרה מצדנו. הפרטים מופיעים למטה; ההזמנה נקבעת סופית לפי מה שנסכם איתכם (כולל המחיר ותנאי הביטול), בדרך כלל ב-WhatsApp. עד אז כל צד רשאי לוותר ללא חיוב.',
-      agreed ? 'אם משהו בסיכום שונה ממה שסיכמנו איתכם, קובע מה שסוכם. כתבו לנו ונתקן.' : 'אם משהו בסיכום שונה ממה שנסכם איתכם, קובע מה שסוכם. כתבו לנו ונתקן.',
+        ? 'שמרנו עבורכם את התאריכים בשורשים. הפרטים מופיעים למטה.'
+        : 'ההזמנה שלכם בשורשים אושרה. הפרטים מופיעים למטה.',
       'לשינויים או לשאלות אפשר להשיב למייל הזה או לכתוב לנו ב-WhatsApp למספר ' + CONTACT_PHONE + '. מחכים לכם!',
     ],
     rows: rows,

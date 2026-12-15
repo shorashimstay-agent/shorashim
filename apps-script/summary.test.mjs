@@ -69,16 +69,6 @@ test('an agreed price on approval is stored as the booking pricing', () => {
   assert.equal(ctx.bookingPrivate_({ ref: '1002', estimate: 3400 }, '', 0).pricing, undefined);
 });
 
-test('the summary price line: agreed total, a console price, a labelled estimate, or none', () => {
-  const ctx = load();
-  const agreed = JSON.stringify({ final: 3800, agreed: true });
-  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 3400 }, { pricing: agreed })], ['מחיר כולל', '₪3,800']);
-  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'console' })], ['מחיר כולל', '₪1,200']);
-  assert.match(ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'website' })[1], /^הערכת מחיר לפי האתר: ₪1,200\. המחיר הסופי ייקבע איתכם\.$/);
-  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 0 }, { source: 'console' })], ['מחיר', 'המחיר ייקבע איתכם']);
-  assert.deepEqual([...ctx.summaryPriceRow_({}, { pricing: JSON.stringify({ final: 0, agreed: true }) })], ['מחיר', 'המחיר ייקבע איתכם']);
-});
-
 test('the summary carries the number, the hours from the rules, the price, and nothing internal', () => {
   const sent = [];
   const props = memoryProps();
@@ -368,20 +358,6 @@ test('old summary markers expire; the test hook is armed for ten minutes only', 
   assert.doesNotThrow(() => ctx.testFailRequestDeleteOnce_(), 'once only');
 });
 
-test('the summary says "happy to confirm" only with an agreed price, says what prevails, and links the privacy policy', () => {
-  const ctx = load();
-  const base = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', ref: '1016', estimate: 900 };
-  const agreed = ctx.summaryContent_(base, { source: 'console' });
-  assert.match(agreed.subject, /^פרטי ההזמנה שלכם בשורשים · מספר 1016$/);
-  assert.match(agreed.lines[1], /^שמחים לאשר/);
-  const site = ctx.summaryContent_(base, { source: 'website' });
-  assert.match(site.lines[1], /^ההזמנה שלכם בשורשים אושרה מצדנו\..*ההזמנה נקבעת סופית לפי מה שנסכם איתכם/);
-  for (const c of [agreed, site]) {
-    assert.ok(c.lines.some((l) => /קובע מה שסוכם/.test(l)));
-    assert.ok(c.rows.some((r) => r[0] === 'מדיניות הפרטיות' && r[1] === 'https://shorashimstay.com/privacy/'));
-  }
-});
-
 test('the server refuses an agreed price that is not a whole number up to the ceiling, before deciding', () => {
   const { ctx, calls } = decideHarness({ ok: true, result: 'approved', invited: false, ref: '1017', booked: {} }, { ok: true, emailed: true });
   for (const bad of [0, -5, 1500.5, 100001, 'abc']) {
@@ -442,16 +418,6 @@ test('a decline that finished a half-done approval is logged as the approval, an
   assert.equal(refreshed, 1);
 });
 
-test('the phone booking\'s WhatsApp text: with a price it states it and links the terms; without one the dates are held', () => {
-  const priced = phoneHarness({ ok: true, emailed: true });
-  const a = decodeURIComponent(priced.ctx.closeDates_(priced.args({})).whatsapp.split('?text=')[1]);
-  assert.match(a, /כפי שסיכמנו, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, .*במחיר כולל של ₪900\. תנאי ביטול: ביטול לפחות 14 ימים .*50% .*100%.* התנאים המלאים: https:\/\/shorashimstay\.com\/terms\/ · .*https:\/\/shorashimstay\.com\/privacy\//);
-  const free = phoneHarness({ ok: true, emailed: true });
-  const b = decodeURIComponent(free.ctx.closeDates_(free.args({ price: 0 })).whatsapp.split('?text=')[1]);
-  assert.match(b, /^שלום טל בדיקה, שמרנו עבורכם את התאריכים .*ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול; עד אז כל צד רשאי לוותר ללא חיוב/);
-  assert.doesNotMatch(b, /נקבעה/);
-});
-
 test('the hours report reads a moved couple stay by its event dates, and skips a lapsed hold', () => {
   const ctx = load();
   ctx.today_ = () => '2026-12-16';
@@ -478,37 +444,6 @@ test('a retry with a different agreed price keeps the first one and says so', ()
   assert.equal(same.agreedIgnored, undefined);
 });
 
-test('the approval\'s WhatsApp text: the package, and the agreed total with the terms, or the estimate and what is still open', () => {
-  const ctx = load();
-  const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-04', name: 'דנה', estimate: 2100, ref: '1050' };
-  assert.match(ctx.approvalText_(req, 1990), /^שלום דנה, כפי שסיכמנו, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, 02\.09\.2027–04\.09\.2027\), במחיר כולל של ₪1,990\. תנאי ביטול: .* התנאים המלאים: https:\/\/shorashimstay\.com\/terms\//);
-  const open = ctx.approvalText_(req, 0);
-  assert.match(open, /^שלום דנה, אישרנו את בקשת ההזמנה שלכם בשורשים \(אירוח זוגי בוטיק, .*\)\. הערכת המחיר לפי האתר: ₪2,100\. ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול; עד אז כל צד רשאי לוותר ללא חיוב/);
-  assert.doesNotMatch(open, /נקבעה/);
-  assert.match(ctx.approvalText_({ ...req, estimate: 0 }, 0), /המחיר ייקבע איתכם\./);
-});
-
-test('the summary carries the cancellation terms; a phone hold without a price is called a hold', () => {
-  const ctx = load();
-  const base = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', ref: '1060', estimate: 0 };
-  const hold = ctx.summaryContent_(base, { source: 'console' });
-  assert.match(hold.lines[1], /^שמרנו עבורכם את התאריכים בשורשים\..*עד אז כל צד רשאי לוותר ללא חיוב/);
-  assert.ok(hold.rows.some((r) => r[0] === 'תנאי ביטול (משיסוכמו המחיר והתנאים)' && /^ביטול לפחות 14 ימים .*זכויות ביטול לפי הדין גוברות\.$/.test(r[1])), 'unpriced: the terms apply once agreed');
-  const priced = ctx.summaryContent_({ ...base, estimate: 900 }, { source: 'console' });
-  assert.ok(priced.rows.some((r) => r[0] === 'תנאי ביטול'));
-});
-
-test('a retried approval\'s WhatsApp text follows the price the booking kept', () => {
-  const { ctx } = retryHarness();
-  const kept = (pricing) => ({ iCalUID: 'existing', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', ref: '1010' }), ...(pricing ? { pricing: JSON.stringify(pricing) } : {}) } } });
-  const text = (r) => decodeURIComponent(r.whatsapp.split('?text=')[1]);
-  ctx.findBookingByRef_ = () => kept({ final: 38000, agreed: true });
-  assert.match(text(ctx.decideOnce_('approve', 'req1', 3800)), /במחיר כולל של ₪38,000/);
-  assert.match(text(ctx.decideOnce_('approve', 'req1', 0)), /במחיר כולל של ₪38,000/, 'a retry from the email link, with no price, too');
-  ctx.findBookingByRef_ = () => kept(null);
-  assert.match(text(ctx.decideOnce_('approve', 'req1', 3800)), /אישרנו את בקשת ההזמנה/);
-});
-
 test('with no email quota left the summary says so without trying', () => {
   let tried = 0;
   const props = memoryProps();
@@ -527,24 +462,6 @@ test('staging sends the owner no notification for the suite\'s requests unless t
   assert.equal(ctx.quietTestRequest_({ name: 'דנה' }), false, 'a real-looking name is notified');
   const prod = load({ CONFIG: { testHooks: false } });
   assert.equal(prod.quietTestRequest_({ name: 'E2E-ABC אורחת' }), false, 'production always notifies');
-});
-
-test('the short cancellation terms state the statutory right (5% or ₪100 within 14 days of booking)', () => {
-  const ctx = load();
-  assert.match(ctx.cancelShort_(), /לפי חוק הגנת הצרכן, ביטול תוך 14 ימים מאישור ההזמנה, כשנותרו לפחות 7 ימים שאינם ימי מנוחה עד ההגעה, כרוך בדמי ביטול של 5% מהמחיר או 100 ₪, הנמוך מביניהם\./);
-});
-
-test('the decisions list keeps the WhatsApp text, so ten priced approvals in three days all stay listed', () => {
-  const props = memoryProps();
-  const ctx = load({ PropertiesService: { getScriptProperties: () => props } });
-  for (let i = 0; i < 10; i++) {
-    const req = { stayType: 'bride_combined', checkIn: '2027-06-09', checkOut: '2027-06-10', start: '2027-06-08', end: '2027-06-10', name: 'א'.repeat(30), phone: '0521234567', estimate: 3800, ref: String(2000 + i) };
-    ctx.recordDecision_('approved', req, 3800, '');
-  }
-  const kept = JSON.parse(props.getProperty('recentDecisions') || props.getProperties()[Object.keys(props.getProperties())[0]]);
-  assert.equal(kept.length, 10);
-  assert.equal(kept[0].whatsapp, undefined, 'no link or text stored');
-  assert.match(decodeURIComponent(ctx.decisionWhatsapp_(kept[0]).split('?text=')[1]), /במחיר כולל של ₪3,800/, 'rebuilt when read');
 });
 
 test('an agreed price must be a number or a string of digits', () => {
@@ -571,4 +488,65 @@ test('the console\'s sendSummary: a missing booking, and a summary sent once per
 test('the guest email links its https addresses', () => {
   const ctx = load();
   assert.equal(ctx.guestEmailLinked_('ראו https://shorashimstay.com/terms/ <x>'), 'ראו <a href="https://shorashimstay.com/terms/" style="color:#1f5f8b">https://shorashimstay.com/terms/</a> &lt;x&gt;');
+});
+
+const TERMS_WORDS = /תנאי ביטול|קובע מה שסוכם|רשאי לוותר|ללא חיוב|מדיניות הפרטיות|privacy|חוק הגנת הצרכן|נשמח לאישור/;
+
+test('the WhatsApp texts carry the facts and a friendly line, nothing from the terms', () => {
+  const ctx = load();
+  const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-04', name: 'דנה', estimate: 2100, ref: '1050' };
+  assert.equal(ctx.approvalText_(req, 1990), 'שלום דנה, ההזמנה שלכם בשורשים אושרה (אירוח זוגי בוטיק, 02.09.2027–04.09.2027), במחיר ₪1,990. מחכים לכם!');
+  assert.equal(ctx.approvalText_(req, 0), 'שלום דנה, ההזמנה שלכם בשורשים אושרה (אירוח זוגי בוטיק, 02.09.2027–04.09.2027). מחכים לכם!');
+  const priced = phoneHarness({ ok: true, emailed: true });
+  const a = decodeURIComponent(priced.ctx.closeDates_(priced.args({})).whatsapp.split('?text=')[1]);
+  assert.match(a, /^שלום טל בדיקה, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, .*\), במחיר ₪900\. מחכים לכם!$/);
+  const free = phoneHarness({ ok: true, emailed: true });
+  const b = decodeURIComponent(free.ctx.closeDates_(free.args({ price: 0 })).whatsapp.split('?text=')[1]);
+  assert.match(b, /^שלום טל בדיקה, ההזמנה שלכם בשורשים נקבעה \(.*\)\. מחכים לכם!$/);
+  for (const t of [ctx.approvalText_(req, 1990), ctx.approvalText_(req, 0), a, b, ctx.declineText_(req)]) assert.doesNotMatch(t, TERMS_WORDS, t);
+});
+
+test('the summary email: an agreed total, a labelled estimate or "to be agreed"; the opening by case; no terms language', () => {
+  const ctx = load();
+  const base = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', ref: '1016', estimate: 900 };
+  const agreed = ctx.summaryContent_(base, { source: 'console' });
+  assert.match(agreed.subject, /^פרטי ההזמנה שלכם בשורשים · מספר 1016$/);
+  assert.equal(agreed.lines[1], 'שמחים לאשר את ההזמנה שלכם בשורשים. הפרטים מופיעים למטה.');
+  assert.ok(agreed.rows.some((r) => r[0] === 'מחיר כולל' && r[1] === '₪900'));
+  const site = ctx.summaryContent_(base, { source: 'website' });
+  assert.equal(site.lines[1], 'ההזמנה שלכם בשורשים אושרה. הפרטים מופיעים למטה.');
+  assert.ok(site.rows.some((r) => r[0] === 'הערכת מחיר' && r[1] === '₪900 (לפי האתר; את המחיר הסופי נסכם איתכם)'));
+  const hold = ctx.summaryContent_({ ...base, estimate: 0 }, { source: 'console' });
+  assert.equal(hold.lines[1], 'שמרנו עבורכם את התאריכים בשורשים. הפרטים מופיעים למטה.');
+  assert.ok(hold.rows.some((r) => r[0] === 'מחיר' && r[1] === 'נסכם איתכם'));
+  for (const c of [agreed, site, hold]) {
+    const text = c.lines.join(' ') + ' ' + c.rows.map((r) => r.join(' ')).join(' ');
+    assert.doesNotMatch(text, TERMS_WORDS);
+    assert.ok(c.rows.some((r) => r[0] === 'תנאי ההזמנה' && r[1] === 'https://shorashimstay.com/terms/'), 'one plain link to the terms page');
+  }
+  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 3400 }, { pricing: JSON.stringify({ final: 3800, agreed: true }) })], ['מחיר כולל', '₪3,800']);
+});
+
+test('a retried approval\'s WhatsApp text follows the price the booking kept', () => {
+  const { ctx } = retryHarness();
+  const kept = (pricing) => ({ iCalUID: 'existing', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', ref: '1010' }), ...(pricing ? { pricing: JSON.stringify(pricing) } : {}) } } });
+  const text = (r) => decodeURIComponent(r.whatsapp.split('?text=')[1]);
+  ctx.findBookingByRef_ = () => kept({ final: 38000, agreed: true });
+  assert.match(text(ctx.decideOnce_('approve', 'req1', 3800)), /במחיר ₪38,000/);
+  assert.match(text(ctx.decideOnce_('approve', 'req1', 0)), /במחיר ₪38,000/);
+  ctx.findBookingByRef_ = () => kept(null);
+  assert.doesNotMatch(text(ctx.decideOnce_('approve', 'req1', 3800)), /במחיר/);
+});
+
+test('the decisions list keeps only what rebuilds the WhatsApp text, so a busy week all stays listed', () => {
+  const props = memoryProps();
+  const ctx = load({ PropertiesService: { getScriptProperties: () => props } });
+  for (let i = 0; i < 10; i++) {
+    const req = { stayType: 'bride_combined', checkIn: '2027-06-09', checkOut: '2027-06-10', start: '2027-06-08', end: '2027-06-10', name: 'א'.repeat(30), phone: '0521234567', estimate: 3800, ref: String(2000 + i) };
+    ctx.recordDecision_('approved', req, 3800, '');
+  }
+  const kept = JSON.parse(props.getProperty('recentDecisions'));
+  assert.equal(kept.length, 10);
+  assert.equal(kept[0].whatsapp, undefined);
+  assert.match(decodeURIComponent(ctx.decisionWhatsapp_(kept[0]).split('?text=')[1]), /במחיר ₪3,800/);
 });
