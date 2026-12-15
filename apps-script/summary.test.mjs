@@ -506,7 +506,7 @@ test('the WhatsApp texts carry the facts and a friendly line, nothing from the t
   for (const t of [ctx.approvalText_(req), ctx.approvalText_(req), a, b, ctx.declineText_(req)]) assert.doesNotMatch(t, TERMS_WORDS, t);
 });
 
-test('the summary email: an agreed total, a labelled estimate or "to be agreed"; the opening by case; no terms language', () => {
+test('the summary email: the opening by case, never a price and no terms language', () => {
   const ctx = load();
   const base = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', ref: '1016', estimate: 900 };
   const agreed = ctx.summaryContent_(base, { source: 'console' });
@@ -526,7 +526,7 @@ test('the summary email: an agreed total, a labelled estimate or "to be agreed";
   assert.equal(websiteAgreed.lines[1], 'שמחים לאשר את ההזמנה שלכם בשורשים. הפרטים מופיעים למטה.', 'a website booking with an agreed price');
 });
 
-test('a retried approval\'s WhatsApp text follows the price the booking kept', () => {
+test('a retried approval\'s WhatsApp text has no price', () => {
   const { ctx } = retryHarness();
   const kept = (pricing) => ({ iCalUID: 'existing', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', ref: '1010' }), ...(pricing ? { pricing: JSON.stringify(pricing) } : {}) } } });
   const text = (r) => decodeURIComponent(r.whatsapp.split('?text=')[1]);
@@ -539,7 +539,7 @@ test('the decisions list keeps only what rebuilds the WhatsApp text, so a busy w
   const ctx = load({ PropertiesService: { getScriptProperties: () => props } });
   for (let i = 0; i < 10; i++) {
     const req = { stayType: 'bride_combined', checkIn: '2027-06-09', checkOut: '2027-06-10', start: '2027-06-08', end: '2027-06-10', name: 'א'.repeat(30), phone: '0521234567', estimate: 3800, ref: String(2000 + i) };
-    ctx.recordDecision_('approved', req, 3800, '');
+    ctx.recordDecision_('approved', req, '');
   }
   const kept = JSON.parse(props.getProperty('recentDecisions'));
   assert.equal(kept.length, 10);

@@ -919,7 +919,7 @@ function fitDecisions_(list) {
   return json;
 }
 
-function recordDecision_(result, req, agreed, campaignSource) {
+function recordDecision_(result, req, campaignSource) {
   var props = PropertiesService.getScriptProperties();
   var cutoff = Date.now() - DECISION_DAYS * 86400000;
   var list = JSON.parse(props.getProperty(DECISIONS_KEY) || '[]').filter(function (d) {
@@ -2373,13 +2373,10 @@ function decideOnce_(action, id, agreedPrice) {
     // request's only when its stored stay and guest match too.
     if (existing && !sameStay_(requestOf_(eventProps_(existing)), req)) existing = null;
     if (existing) {
-      // The booking keeps the price its first attempt wrote; the WhatsApp text says the same as the
-      // summary sent from that booking.
-      approveLink = waLink_(req.phone, approvalText_(req));
       ev.deleteEvent();
       forgetReminder_(id);
       invalidateAvailability_();
-      recordDecision_('approved', req, agreedOf_(eventProps_(existing)), campaignSource);
+      recordDecision_('approved', req, campaignSource);
       if (action === 'decline') return { ok: false, error: 'already_approved', ref: req.ref };
       // The booking was written by the first attempt; a price given only on this retry is not added.
       var done = { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: existing, retried: true };
@@ -2403,7 +2400,7 @@ function decideOnce_(action, id, agreedPrice) {
       forgetReminder_(id);
       invalidateAvailability_();
       var declineLink = waLink_(req.phone, declineText_(req));
-      recordDecision_('declined', req, 0, campaignSource);
+      recordDecision_('declined', req, campaignSource);
       return { ok: true, result: 'declined', whatsapp: declineLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights };
     }
 
@@ -2428,7 +2425,7 @@ function decideOnce_(action, id, agreedPrice) {
     ev.deleteEvent();
     forgetReminder_(id);
     invalidateAvailability_();
-    recordDecision_('approved', req, agreedPrice, campaignSource);
+    recordDecision_('approved', req, campaignSource);
     return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: booking };
   } finally {
     lock.releaseLock();

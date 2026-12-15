@@ -123,10 +123,6 @@ function decisionWhatsapp_(d) {
   }
 }
 
-/** ₪1,234 */
-function shekels_(n) {
-  return '₪' + Number(n).toLocaleString('en-US');
-}
 
 /**
  * Whether a booking's price is agreed: set on approval, or a booking made in the console (whose
@@ -146,11 +142,10 @@ function summaryContent_(req, props) {
     else rows.push(['', line]);
   });
   // The price decides the opening line only; it is not stated in the email (user decision, 15.12.2026).
-  var agreedRow = agreedBooking_(req, props);
+  var agreed = agreedBooking_(req, props);
   rows.push(['כתובת', ADDRESS]);
   rows.push(['טלפון ו-WhatsApp', CONTACT_PHONE]);
   rows.push(['תנאי ההזמנה', TERMS_URL]);
-  var agreed = agreedRow;
   var phoneHold = !agreed && props && props.source === 'console';
   return {
     subject: 'פרטי ההזמנה שלכם בשורשים · מספר ' + req.ref,
