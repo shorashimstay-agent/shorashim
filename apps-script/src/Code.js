@@ -101,6 +101,12 @@ function doPost(e) {
 function diagnose_(pricesVersion) {
   var out = {};
   out.pricesVersion = currentPrices_(String(pricesVersion || '')).version;
+  // Emails left today (MailApp): a consumer account sends to about 100 recipients a day.
+  try {
+    out.mailQuota = MailApp.getRemainingDailyQuota();
+  } catch (quotaErr) {
+    out.mailQuota = null;
+  }
   var t = Date.now();
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
