@@ -101,6 +101,8 @@ function editPlan_(cur, args, list) {
   var current = { req: cur.req, range: cur.range, pricing: cur.pricing, estimate: Number(cur.req.estimate) || 0, consoleBooking: cur.consoleBooking };
   var price = priceEdit(list, current, { req: v.req, range: v.range }, changes.extras, changes.discountPct, changes.manualPrice, { choice: changes.manualChoice });
   var req = v.req;
+  // The event's new dates, as itemRange_ gives them (stayedNights_ reads `nights`).
+  v.range = { start: v.range.start, end: v.range.end, nights: daysBetween(v.range.start, v.range.end) };
   // A console booking's estimate is its agreed price, rewritten on every price change.
   if (price.changed && cur.consoleBooking) req.estimate = price.pricing.final === null ? 0 : price.pricing.final;
   var oldEmail = String(cur.req.email || '');
@@ -283,8 +285,12 @@ function updateBooking_(id, args) {
   var plan = editPlan_(cur, args, list);
   // Already the requested state, the invitation included: a retry of a save that went through.
   if (plan.equal && plan.attendeesMatch && !plan.error) return editDone_(cur, plan, args, first, { retried: true });
-  if (bookingHash_(first) !== String(args.hash || '')) return { ok: false, error: 'stale' };
-  if (plan.error) return editError_(plan);
+  // Anything that needs a write goes on to the lock: the same state missing only its invitation
+  // too. Otherwise a changed event is stale, and an invalid target is refused before the lock.
+  if (!(plan.equal && !plan.error)) {
+    if (bookingHash_(first) !== String(args.hash || '')) return { ok: false, error: 'stale' };
+    if (plan.error) return editError_(plan);
+  }
 
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
