@@ -72,6 +72,7 @@ test('approval takes an optional agreed price and says the summary was emailed',
   const result = page.locator('[data-result-for="req-1"]');
   await expect(result).toContainText('אושרה');
   await expect(result).toContainText('נשלח לאורח/ת סיכום הזמנה במייל.');
+  await expect(result, 'the owner is reminded what the WhatsApp text leaves out').toContainText('ההודעה לא כוללת מחיר ותנאי ביטול');
   const decide = calls.find((c) => c.op === 'decide')!;
   expect(decide).toMatchObject({ id: 'req-1', decision: 'approve', args: { agreedPrice: 1990 } });
 });

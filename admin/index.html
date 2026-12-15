@@ -716,7 +716,7 @@
           '<input id="agreed-' + index + '" data-agreed type="number" inputmode="numeric" min="1" step="1" value="' + esc(state.confirming.agreed || '') + '" aria-describedby="agreed-hint-' + index + (state.confirming.agreedError ? ' agreed-err-' + index + '" aria-invalid="true"' : '"') + (busy ? ' disabled' : '') + '>' +
           (state.confirming.agreedError ? '<p class="fielderr" id="agreed-err-' + index + '">' + esc(state.confirming.agreedError) + '</p>' : '') +
           '<div data-agreed-echo>' + agreedEcho(Number(state.confirming.agreed), r.estimate) + '</div>' +
-          '<p class="hint" id="agreed-hint-' + index + '">יישמר בהזמנה ויופיע כאן ובכרטיס ההזמנה. המחיר ותנאי הביטול לא נשלחים לאורח/ת; אותם מסכמים בשיחה.</p>' : '') +
+          '<p class="hint" id="agreed-hint-' + index + '">יישמר בהזמנה ויופיע כאן ובכרטיס ההזמנה. המחיר ותנאי הביטול לא מופיעים בהודעות לאורח/ת (במייל יש רק קישור לתנאים); אותם מסכמים בשיחה.</p>' : '') +
         '<div class="actions two"><button type="button" class="btn ' + (approve ? 'primary' : 'danger primary') + '" data-action="confirm" ' + (busy ? 'disabled' : '') + '>' +
         (busy ? 'שומרים…' : approve ? 'כן, לאשר' : 'כן, לדחות') + '</button>' +
         '<button type="button" class="btn quiet" data-action="cancel" ' + (busy ? 'disabled' : '') + '>ביטול</button></div></div>';
@@ -768,7 +768,7 @@
     if (res.whatsapp) {
       html += '<a class="btn wa primary" href="' + esc(res.whatsapp) + '" target="_blank" rel="noopener">' + waIcon() +
         (res.kind === 'approved' ? 'שליחת אישור ב-WhatsApp' : 'שליחת דחייה ב-WhatsApp') + '</a> ' +
-        (res.kind === 'approved' ? '<p class="hint">ההודעה לא כוללת מחיר ותנאי ביטול; אותם מסכמים עם האורח/ת בשיחה.</p>' : '');
+        (res.kind === 'approved' ? '<p class="hint">ההודעה לא כוללת מחיר ותנאי ביטול (במייל יש רק קישור לתנאים); אותם מסכמים עם האורח/ת בשיחה.</p>' : '');
     }
     return html + '<button type="button" class="btn quiet" data-dismiss="' + esc(res.id) + '">סגירה</button></div>';
   }
@@ -1249,7 +1249,7 @@
       '<li>האתר<span class="pill ' + (r.snapshot ? 'ok">מעודכן' : 'warn">יתעדכן תוך כמה דקות') + '</span></li></ul>';
     if (r.kind === 'hold') html += '<p>' + holdLeft(r.expiresAt) + ', אם לא תהפכי אותה להזמנה קודם.</p>';
     if (r.kind === 'phone') html += '<p>' + (r.invited ? 'נשלחה הזמנה ליומן אל ' + esc(r.email) + '.' : 'לא נשלחה הזמנה ליומן: לא נמסר מייל.') + '</p>' + (r.summaryAsked ? summaryLine(r.emailed, r.emailError) : '') +
-      (r.whatsapp ? '<a class="btn wa primary" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener">' + waIcon() + 'שליחת אישור ב-WhatsApp</a> ' : '');
+      (r.whatsapp ? '<a class="btn wa primary" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener">' + waIcon() + 'שליחת אישור ב-WhatsApp</a><p class="hint">ההודעה לא כוללת מחיר ותנאי ביטול; אותם מסכמים עם האורח/ת בשיחה.</p>' : '');
     html += '<div class="actions two" style="margin-top:10px">' + (r.kind !== 'phone' ? '<button type="button" class="btn quiet" data-block="undo"' + (r.undoing ? ' disabled' : '') + '>' + (r.undoing ? 'פותחים…' : 'ביטול הסגירה') + '</button>' : '<span></span>') +
       '<button type="button" class="btn primary" data-block="done">סיום</button></div></div>';
     return html;
