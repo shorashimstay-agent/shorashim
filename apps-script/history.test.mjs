@@ -18,15 +18,20 @@ function memoryProps() {
 }
 
 /** A sheet in memory: rows of strings, with the few Range calls History.js makes. */
-function memorySheet(name) {
+function memorySheet(name, maxRows = 1000) {
   const rows = [];
+  let max = maxRows;
   const sheet = {
     name, rows,
+    getMaxRows: () => max,
+    insertRowsAfter: (after, n) => { max += n; },
     getLastRow: () => rows.length,
     getName: () => name,
     protect: () => ({ setDescription() { return this; }, removeEditors() {}, getEditors: () => [], canDomainEdit: () => false }),
     deleteRow: (n) => rows.splice(n - 1, 1),
-    getRange: (row, col, nr = 1, nc = 1) => ({
+    getRange: (row, col, nr = 1, nc = 1) => {
+      if (row + nr - 1 > max) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
+      return {
       getDisplayValues: () => rows.slice(row - 1, row - 1 + nr).map((r) => r.slice(col - 1, col - 1 + nc)),
       setValues: (vals) => vals.forEach((v, i) => { rows[row - 1 + i] = v.map(String); }),
       createTextFinder: (text) => ({
@@ -38,7 +43,7 @@ function memorySheet(name) {
           },
         }),
       }),
-    }),
+    }; },
   };
   return sheet;
 }
@@ -262,4 +267,22 @@ test('a note saved on a booking whose approval is half done reaches its leftover
   assert.equal(patches[1].body.extendedProperties.shared.internalNote, 'B');
   assert.equal(ctx.saveNote_({ id: 'hold1', note: 'x', shown: '' }).error, 'not_a_booking');
   assert.equal(patches.length, 2);
+});
+
+test('the flush grows a full tab instead of failing forever', () => {
+  const { ctx, tabs } = load();
+  const t = memorySheet('היסטוריה', 3); tabs.set('היסטוריה', t);
+  t.rows.push(['h'], ['a'], ['b']);
+  ctx.historyAdd_('1001', 'ev1', 'בקשה נשלחה מהאתר');
+  ctx.historyAdd_('1001', 'ev1', 'אושרה');
+  assert.equal(ctx.flushHistory_().flushed, 2);
+  assert.equal(t.rows.length, 5);
+});
+
+test('a tab that cannot be read gives the pending rows and says the history is partial', () => {
+  const { ctx } = load({ SpreadsheetApp: { openById: () => { throw new Error('down'); } } });
+  ctx.historyAdd_('1001', 'ev1', 'אושרה');
+  const h = ctx.historyOf_(['1001']);
+  assert.equal(h.partial, true);
+  assert.equal(h.rows.length, 1);
 });

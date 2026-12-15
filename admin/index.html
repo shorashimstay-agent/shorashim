@@ -1753,7 +1753,7 @@
     var e = state.noteEdit;
     if (e && e.id === b.id) {
       return '<div class="panel"><label for="note-text">הערה פנימית</label>' +
-        '<textarea id="note-text" maxlength="450" aria-describedby="note-help">' + esc(e.text) + '</textarea>' +
+        '<textarea id="note-text" maxlength="450" aria-describedby="note-help"' + (e.busy ? ' readonly' : '') + '>' + esc(e.text) + '</textarea>' +
         '<p class="hint" id="note-help"><span id="note-count">' + e.text.length + '</span>/450 · האורח/ת לא רואה את ההערה.</p>' +
         (e.error ? '<p class="warnline" role="alert">' + esc(e.error) + '</p>' : '') +
         '<div class="actions two"><button type="button" class="btn primary" data-note="save"' + (e.busy ? ' aria-disabled="true"' : '') + '>' + (e.busy ? 'שומרים…' : 'שמירה') + '</button>' +
@@ -1766,8 +1766,9 @@
     var h = state.cardHistory;
     if (!h) return '<h4 class="tag">היסטוריה</h4><p class="what">טוענים…</p>';
     if (h.error) return '<h4 class="tag">היסטוריה</h4><p class="warnline">ההיסטוריה לא נטענה.</p>';
-    if (!h.rows.length) return '<h4 class="tag">היסטוריה</h4><p class="what">אין עדיין רישומים.</p>';
-    return '<h4 class="tag">היסטוריה</h4>' + (h.cut ? '<p class="what">מוצגים 100 הרישומים האחרונים.</p>' : '') +
+    var warn = h.partial ? '<p class="warnline">חלק מההיסטוריה לא נטען. נסו לפתוח שוב.</p>' : '';
+    if (!h.rows.length) return '<h4 class="tag">היסטוריה</h4>' + (warn || '<p class="what">אין עדיין רישומים.</p>');
+    return '<h4 class="tag">היסטוריה</h4>' + warn + (h.cut ? '<p class="what">מוצגים 100 הרישומים האחרונים.</p>' : '') +
       '<ol class="history">' + h.rows.map(function (r) {
         var when = new Date(r.ts);
         var stamp = isNaN(when) ? esc(r.ts) : when.toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -1806,6 +1807,7 @@
         var ed = state.noteEdit;
         ed.busy = true; ed.error = '';
         renderCard();
+        focusFirst('#note-text');
         // The same requestId only for the same text (a retry after an unclear answer); edited text is a new save.
         if (ed.sentText !== undefined && ed.sentText !== ed.text) ed.requestId = requestId();
         ed.sentText = ed.text;
@@ -1819,7 +1821,7 @@
               renderCard(); announce('ההערה נשמרה.'); focusFirst('#booking-card [data-note="edit"]'); loadHistory(b); load(true);
               return;
             }
-            if (res.error === 'stale') { ed.error = 'ההערה שונתה בינתיים במכשיר אחר. ההערה הנוכחית: "' + (res.note || '') + '". אפשר לערוך אותה ולשמור שוב.'; ed.shown = res.note || ''; ed.requestId = requestId(); ed.sentText = undefined; }
+            if (res.error === 'stale') { ed.error = 'ההערה שונתה בינתיים במכשיר אחר. ההערה הנוכחית: "' + (res.note || '') + '". אפשר לערוך אותה ולשמור שוב.'; ed.shown = res.note || ''; b.internalNote = res.note || ''; ed.requestId = requestId(); ed.sentText = undefined; }
             else if (res.error === 'invalid') { ed.error = 'ההערה ארוכה מדי (עד 450 תווים).'; ed.requestId = requestId(); ed.sentText = undefined; }
             else if (res.error === 'network' || res.error === 'in_progress') ed.error = 'לא ידוע אם נשמר. בדקו בעוד רגע.';
             else { ed.error = 'לא הצלחנו לשמור. נסו שוב.'; ed.requestId = requestId(); ed.sentText = undefined; }

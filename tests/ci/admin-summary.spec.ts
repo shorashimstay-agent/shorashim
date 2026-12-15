@@ -371,3 +371,25 @@ test('the note: a retry after an unclear answer keeps its requestId only while t
   expect(ids[0]).toBe(ids[1]);
   expect(ids[2]).not.toBe(ids[1]);
 });
+
+test('after a stale save, cancelling shows the note now saved, and editing starts from it', async ({ page }) => {
+  const calls = await fakeConsole(page, { found: [{ ...FOUND[0], internalNote: 'ישן', historyKeys: ['1001'] }], note: [{ ok: false, error: 'stale', note: 'מהטלפון' }, { ok: true, note: 'חדש' }] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByLabel('חיפוש הזמנה לפי מספר או שם').fill('מרים');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  await page.locator('#search-results').getByRole('button', { name: /מרים כהן/ }).click();
+  const card = page.locator('#booking-card');
+  await card.getByRole('button', { name: 'עריכה' }).click();
+  await card.getByLabel('הערה פנימית').fill('חדש');
+  await card.getByRole('button', { name: 'שמירה' }).click();
+  await expect(card).toContainText('ההערה שונתה בינתיים');
+  await card.getByRole('button', { name: 'ביטול' }).click();
+  await expect(card).toContainText('הערה פנימית: מהטלפון');
+  await card.getByRole('button', { name: 'עריכה' }).click();
+  await expect(card.getByLabel('הערה פנימית')).toHaveValue('מהטלפון');
+  await card.getByLabel('הערה פנימית').fill('חדש');
+  await card.getByRole('button', { name: 'שמירה' }).click();
+  await expect(card).toContainText('הערה פנימית: חדש');
+  expect(calls.filter((c) => c.op === 'saveNote')[1].args.shown).toBe('מהטלפון');
+});
