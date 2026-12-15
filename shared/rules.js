@@ -1815,6 +1815,8 @@ export function validateEdit(current, changes, opts) {
       }
       if (!Object.keys(errors).length) {
         range = editRange(next.stayType, next.checkIn, next.checkOut, next.extraNights);
+        // A bride package's extra nights may not run past the booking window either.
+        if (bride && opts.today && daysBetween(opts.today, range.end) > HORIZON_DAYS + 1) errors.extraNights = 'too_far';
         if (started) {
           // While the stay runs only its end may move: the same start (and wedding date), no night
           // before added or removed, and an end after today.

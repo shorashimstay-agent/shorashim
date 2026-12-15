@@ -622,7 +622,7 @@ test('a pending request: its details and an agreed price are edited; the stale c
   const calls = await fakeConsole(page, { requests: () => [{ ...REQUEST, hash, agreedPrice: 0 }], requestEdit: [{ ok: false, error: 'stale' }, { ok: true, ref: '1001', hash: 'rh3' }] });
   await page.goto('/admin/');
   const card = page.locator('[data-request-id="req-1"]');
-  await card.getByRole('button', { name: 'עריכת הפרטים של דנה בדיקה' }).click();
+  await card.getByRole('button', { name: 'עריכת פרטים של דנה בדיקה' }).click();
   await expect(card.getByLabel('שם')).toBeFocused();
   await card.getByLabel('שם').fill('דנה לוי');
   await card.getByLabel('מחיר מוסכם ב-₪ (לא חובה; ממלא מראש את האישור)').fill('1900');
@@ -639,7 +639,7 @@ test('a pending request: its details and an agreed price are edited; the stale c
   await expect(card.getByLabel('שם'), 'the form shows the request as it is now').toHaveValue('דנה בדיקה');
   await card.getByLabel('שם').fill('דנה לוי');
   await card.getByRole('button', { name: 'שמירת הפרטים' }).click();
-  await expect(card.getByRole('button', { name: 'עריכת הפרטים של דנה בדיקה' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'עריכת פרטים של דנה בדיקה' })).toBeVisible();
   const edits = calls.filter((c) => c.op === 'updateRequest');
   expect(edits[0].args).toMatchObject({ hash: 'rh1', changes: { name: 'דנה לוי', phone: '0501234567', email: 'dana@example.com', agreedPrice: 1900 } });
   expect(edits[1].args).toMatchObject({ hash: 'rh2', changes: { name: 'דנה לוי' } });
@@ -727,7 +727,7 @@ test('field and service errors follow the form: a new service row is not an erro
   await form.getByRole('button', { name: 'שמירת השינויים' }).click();
   await expect(form.locator('#ef-xl-1')).toBeFocused();
   await expect(form.locator('#ef-xl-1')).toHaveAttribute('aria-describedby', 'ef-extras-err');
-  await form.getByRole('button', { name: 'הסרת שירות 2' }).click();
+  await form.getByRole('button', { name: 'הסרה של שירות 2' }).click();
   await expect(extrasError).toBeHidden();
   const out = form.getByLabel('עזיבה');
   await out.fill('2027-03-08');
@@ -755,4 +755,30 @@ test('an agreed night before + prep day switched to the combined package without
   await form.getByRole('button', { name: 'שמירת השינויים' }).click();
   await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
   expect(calls.find((c) => c.op === 'updateBooking')!.args).toMatchObject({ final: 2650, changes: { stayType: 'bride_combined', manualPrice: 2650, manualChoice: 'kept' } });
+});
+
+test('a number the browser cannot read (a comma, a letter) is refused in both edit forms, and nothing is sent', async ({ page }) => {
+  const calls = await fakeConsole(page, { requests: [{ ...REQUEST, hash: 'rh1', agreedPrice: 0 }], found: [coupleCard()] });
+  await page.goto('/admin/');
+  const req = page.locator('[data-request-id="req-1"]');
+  await req.getByRole('button', { name: 'עריכת פרטים של דנה בדיקה' }).click();
+  const agreed = req.getByLabel('מחיר מוסכם ב-₪ (לא חובה; ממלא מראש את האישור)');
+  await agreed.pressSequentially('1e');
+  expect(await agreed.evaluate((el: HTMLInputElement) => el.validity.badInput), 'the browser could not read it').toBe(true);
+  await req.getByRole('button', { name: 'שמירת הפרטים' }).click();
+  await expect(req).toContainText('מספר שלם בלבד');
+  await expect(agreed).toHaveAttribute('aria-invalid', 'true');
+  expect(calls.filter((c) => c.op === 'updateRequest')).toHaveLength(0);
+
+  const card = await openCard(page, 'זוג', /זוג בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  const discount = form.getByLabel('הנחה ב-%');
+  await discount.fill('');
+  await discount.pressSequentially('1e');
+  await expect(form.locator('#ef-discountPct-err')).toContainText('מספר שלם בלבד');
+  await expect(discount).toHaveAttribute('aria-invalid', 'true');
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(form.getByRole('alert')).toContainText('יש שדות לתקן');
+  expect(calls.filter((c) => c.op === 'updateBooking')).toHaveLength(0);
 });

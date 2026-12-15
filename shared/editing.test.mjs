@@ -308,3 +308,10 @@ test('untouched fields with spaces or CRLF line breaks are not changes', () => {
   const v = validateEdit({ req, range: r('2027-03-09', '2027-03-11'), shape: '' }, { ...f, notes: 'שורה\r\nשנייה' }, { today: '2027-01-01', now: '2027-01-01T10:00' });
   assert.deepEqual([...v.changed], []);
 });
+
+test('a bride package\'s extra nights may not run past the booking window', () => {
+  const req = { stayType: 'bride_day_wedding_night', checkIn: '2027-12-28', checkOut: '2027-12-29', start: '2027-12-27', end: '2027-12-29', nights: 1, adults: 2, participants: 0, name: 'כלה', phone: '0501234567', ref: '1' };
+  const opts = { today: '2027-01-01', now: '2027-01-01T10:00' };
+  assert.equal(validateEdit({ req, range: r('2027-12-27', '2027-12-29'), shape: '' }, { extraNights: 3 }, opts).ok, true, 'ends 1.1.2028, inside the window');
+  assert.equal(validateEdit({ req, range: r('2027-12-27', '2027-12-29'), shape: '' }, { extraNights: 5 }, opts).errors.extraNights, 'too_far');
+});
