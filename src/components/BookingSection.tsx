@@ -423,7 +423,7 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
           </div>
 
           <div>
-            <label htmlFor={ids.email}>אימייל (לא חובה) · לסיכום ההזמנה ולזימון ליומן לאחר האישור</label>
+            <label htmlFor={ids.email}>אימייל (לא חובה) · לתזכורת, לסיכום ההזמנה ולזימון ליומן</label>
             <input
               id={ids.email}
               name="email"
