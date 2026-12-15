@@ -142,7 +142,6 @@ function decideHarness(decided, summary) {
   ctx.logEvent_ = () => {};
   ctx.scheduleMirrorRefresh_ = () => {};
   ctx.decideOnce_ = (_a, _id, agreed) => { calls.once++; calls.agreed.push(agreed); return { ...decided }; };
-  ctx.findBooking_ = (id) => ({ id });
   ctx.sendBookingSummary_ = () => { calls.sent++; return summary; };
   return { ctx, calls, cache };
 }
@@ -262,7 +261,7 @@ test('the hours report runs over the calendars: what changes, and a pair that wo
   // A prep day on Monday 1.3 and a night-before arrival the same day for Tuesday's wedding: fine at
   // 17:30 today, a clash at 15:00 under the new rules.
   const prep = ev('bookings', '2027-02-28', '2027-03-02', { stayType: 'bride_day', checkIn: '2027-03-01', checkOut: '2027-03-02', ref: '1020' }, { source: 'console', kind: 'phone' });
-  const next = ev('requests', '2027-03-01', '2027-03-03', { stayType: 'bride_night_day', checkIn: '2027-03-02', checkOut: '2027-03-03', ref: '1021' }, { status: 'pending' });
+  const next = ev('requests', '2027-03-01', '2027-03-03', { stayType: 'bride_night_day', checkIn: '2027-03-02', checkOut: '2027-03-03', ref: '1021' }, { status: 'pending', createdAt: new Date().toISOString() });
   const expired = ev('requests', '2027-04-01', '2027-04-02', { stayType: 'couple', checkIn: '2027-04-01', checkOut: '2027-04-02', ref: '1022' }, { status: 'expired' });
   const channel = ev('channels', '2027-05-01', '2027-05-03', null);
   const seen = [];
@@ -451,4 +450,29 @@ test('the phone booking\'s WhatsApp text: with a price it states it and links th
   const b = decodeURIComponent(free.ctx.closeDates_(free.args({ price: 0 })).whatsapp.split('?text=')[1]);
   assert.match(b, /^שלום טל בדיקה, שמרנו עבורכם את התאריכים .*ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול/);
   assert.doesNotMatch(b, /נקבעה/);
+});
+
+test('the hours report reads a moved couple stay by its event dates, and skips a lapsed hold', () => {
+  const ctx = load();
+  ctx.today_ = () => '2026-12-16';
+  const ev = (cal, start, end, req, extra = {}) => ({ iCalUID: `${cal}-${start}`, start: { date: start }, end: { date: end }, extendedProperties: { shared: { ...extra }, private: req ? { request: JSON.stringify(req) } : {} } });
+  // Booked for 10-12.3, moved in Google Calendar to 28.2-1.3, the night before a prep day on 1.3.
+  const moved = ev('bookings', '2027-02-28', '2027-03-01', { stayType: 'couple', checkIn: '2027-03-10', checkOut: '2027-03-12', ref: '1040' }, { source: 'website' });
+  const prep = ev('bookings', '2027-02-28', '2027-03-02', { stayType: 'bride_day', checkIn: '2027-03-01', checkOut: '2027-03-02', ref: '1041' }, { source: 'website' });
+  const lapsed = ev('requests', '2027-04-01', '2027-04-02', { stayType: 'couple', checkIn: '2027-04-01', checkOut: '2027-04-02', ref: '1042' }, { status: 'pending', createdAt: '2026-12-01T10:00:00Z' });
+  ctx.listEvents_ = () => ({ bookings: [moved, prep], requests: [lapsed], channels: [] });
+  const r = ctx.hoursReport_();
+  assert.deepEqual([...r.rows.map((x) => x.ref)], ['1040', '1041']);
+  assert.deepEqual({ ...r.rows[0].next }, { start: '2027-02-28T15:00', end: '2027-03-01T11:00' });
+  assert.deepEqual([...r.clashes].map((p) => [...p].sort()), [['1040', '1041']], 'the clash on the moved dates is found');
+});
+
+test('a retry with a different agreed price keeps the first one and says so', () => {
+  const { ctx } = retryHarness();
+  ctx.findBookingByRef_ = () => ({ iCalUID: 'existing', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', ref: '1010' }), pricing: JSON.stringify({ final: 38000, agreed: true }) } } });
+  const r = ctx.decideOnce_('approve', 'req1', 3800);
+  assert.equal(r.agreedIgnored, true);
+  assert.equal(r.agreedKept, 38000);
+  const same = ctx.decideOnce_('approve', 'req1', 38000);
+  assert.equal(same.agreedIgnored, undefined);
 });

@@ -267,13 +267,16 @@ function hoursReport_() {
   ['bookings', 'requests', 'channels'].forEach(function (key) {
     (lists[key] || []).forEach(function (item) {
       var props = eventProps_(item);
-      if (key === 'requests' && props.status === 'expired') return;
+      if (key === 'requests' && (props.status === 'expired' || !isHoldActive(props.createdAt, Date.now()))) return;
       var range = itemRange_(item);
       var now = itemSpanEvent_(item);
       var req = requestOf_(props);
       var next = now;
-      var stored = STAY_TYPES[req.stayType] && range.nights <= 2 && (!STAY_TYPES[req.stayType].wedding || (range.start < req.checkIn && req.checkIn < range.end));
-      if (stored) next = spanEvent(newStaySpan_(req.stayType, req.checkIn, req.checkOut));
+      var type = STAY_TYPES[req.stayType];
+      // A couple stay or a wedding night by the event's dates as they are now (the owner may have moved
+      // it); a bride package by its wedding date while its event still covers it.
+      if (type && (!type.wedding || req.stayType === 'wedding_night')) next = spanEvent(newStaySpan_(req.stayType, range.start, range.end));
+      else if (type && range.nights <= 2 && range.start < req.checkIn && req.checkIn < range.end) next = spanEvent(newStaySpan_(req.stayType, req.checkIn, req.checkOut));
       rows.push({
         calendar: key,
         ref: req.ref || '',
