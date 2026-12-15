@@ -201,7 +201,9 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
   await test.step('E4: guest A receives a calendar invitation for the stay', async () => {
     test.skip(!guestA, 'no token for guest A');
     const invite = await waitFor('invite email to guest A', async () =>
-      (await guestA!.messages(`"${name}" newer_than:1d`)).find((m) => /Invitation|הזמנה/.test(m.subject)), 180_000);
+      // The invitation is the message with a calendar part: the booking summary (P1) also mentions the
+      // name and says "הזמנה" in its subject.
+      (await guestA!.messages(`"${name}" newer_than:1d`)).find((m) => m.types.includes('text/calendar')), 180_000);
     expect(invite.from).toContain(cfg.ownerEmail);
     expect(invite.types).toContain('text/calendar');
     // Google adds invitations from unknown senders to the guest's calendar only after they respond to
@@ -730,7 +732,8 @@ test('G9: the web app prices requests from the prices it is given, not from its 
   try {
     expect((await api.diag()).pricesVersion).toBe(changed.version);
     expect(await api.setPrices({ ...changed, base: { ...changed.base, bride_day: 5 } })).toMatchObject({ ok: false });
-    const name = guestName('מחיר');
+    // Not 'מחיר': every request's description says 'הערכת מחיר', and the calendar search matches words.
+  const name = guestName('תמחור');
     const [checkIn, checkOut] = [slot(10), addDays(slot(10), 2)];
     await openBooking(page);
     expect(await postRequest(page, { stayType: 'couple', checkIn, checkOut, adults: 2, name, phone: randomPhone(), pricesVersion: changed.version })).toMatchObject({ ok: true });
@@ -774,7 +777,7 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
     if (first.ok) expect(first.retried).toBe(true);
     else expect(first.error).toBe('server_error');
     const again = await api.console('decide', { id: ev.iCalUID, decision: 'approve', args: { agreedPrice: 777 } });
-    expect(again).toMatchObject({ ok: true, result: 'approved', invited: true, emailed: true });
+    expect(again, `summary outcome: ${again.emailError ?? 'sent'}`).toMatchObject({ ok: true, result: 'approved', invited: true, emailed: true });
     expect(await requestEvents(cfg, name)).toHaveLength(0);
     const bookings = await bookingEvents(cfg, name);
     expect(bookings).toHaveLength(1);
