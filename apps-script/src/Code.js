@@ -2289,7 +2289,11 @@ function decideAndRecord_(action, id, syncMirrors, actor, args) {
   var booked = result.booked || null;
   delete result.booked;
   if (result.ok) logEvent_('request.' + result.result, { ref: result.ref, id: id, start: result.start, end: result.end, nights: result.nights, invited: result.invited }, actor);
-  else logEvent_('request.decision_failed', { id: id, action: action, error: result.error }, actor);
+  else if (result.error === 'already_approved') {
+    // The decline met a half-done approval and finished it: the booking stands, the request is gone.
+    logEvent_('request.approved', { ref: result.ref, id: id, why: 'finished on a decline' }, actor);
+    scheduleMirrorRefresh_();
+  } else logEvent_('request.decision_failed', { id: id, action: action, error: result.error }, actor);
   if (result.ok) {
     cache.put(key, JSON.stringify({ action: action, result: result }), 3600);
     if (result.result === 'approved' && result.invited && booked) {
@@ -2340,6 +2344,9 @@ function decideOnce_(action, id, agreedPrice) {
     } catch (lookupErr) {
       console.error('booking lookup by ref failed', lookupErr);
     }
+    // Old refs are random and never checked for uniqueness: a booking found by ref counts as this
+    // request's only when its stored stay and guest match too.
+    if (existing && !sameStay_(requestOf_(eventProps_(existing)), req)) existing = null;
     if (existing) {
       ev.deleteEvent();
       forgetReminder_(id);

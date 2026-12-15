@@ -82,6 +82,12 @@ function findBookingByRef_(ref, start, end) {
   })[0] || null;
 }
 
+/** Whether a booking's stored request is this request's: same stay and the same guest. */
+function sameStay_(a, b) {
+  return !!a && !!b && a.stayType === b.stayType && a.start === b.start && a.end === b.end &&
+    (String(a.phone || '') === String(b.phone || '') || String(a.name || '') === String(b.name || ''));
+}
+
 /** ₪1,234 */
 function shekels_(n) {
   return '₪' + Number(n).toLocaleString('en-US');
@@ -157,6 +163,19 @@ function sendBookingSummaryOnce_(item, actor) {
   var props = eventProps_(item || {});
   var req = requestOf_(props);
   if (!req.ref || !STAY_TYPES[req.stayType]) return { ok: false, emailed: false, error: 'not_a_booking' };
+  // The owner may have moved the event in Google Calendar since it was booked. A couple stay or a
+  // wedding night is summarised with the event's dates as they are now; a bride package whose event no
+  // longer matches its wedding date is not summarised (its hours would be guesswork) until it is edited.
+  if (item && item.start && item.start.date && item.end && item.end.date) {
+    var range = itemRange_(item);
+    if (!STAY_TYPES[req.stayType].wedding || req.stayType === 'wedding_night') {
+      req.checkIn = range.start;
+      req.checkOut = range.end;
+    } else {
+      var own = stayRange(req.stayType, req.checkIn, req.checkOut);
+      if (own.start !== range.start || own.end !== range.end) return { ok: false, emailed: false, error: 'dates_changed' };
+    }
+  }
   if (!req.email) return { ok: false, emailed: false, error: 'no_email' };
   var store = PropertiesService.getScriptProperties();
   var marker = SUMMARY_PENDING_PREFIX + req.ref;
@@ -194,6 +213,8 @@ function pendingSummaries_() {
       }
       return;
     }
+    // Younger than two minutes: a send still running, not a failed one.
+    if (Date.now() - Date.parse(all[k]) < 120000) return;
     out[k.slice(SUMMARY_PENDING_PREFIX.length)] = all[k];
   });
   return out;

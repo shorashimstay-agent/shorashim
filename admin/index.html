@@ -715,8 +715,8 @@
         (approve ? '<label for="agreed-' + index + '">מחיר מוסכם ב-₪ (לא חובה)</label>' +
           '<input id="agreed-' + index + '" data-agreed type="number" inputmode="numeric" min="1" step="1" value="' + esc(state.confirming.agreed || '') + '" aria-describedby="agreed-hint-' + index + (state.confirming.agreedError ? ' agreed-err-' + index + '" aria-invalid="true"' : '"') + (busy ? ' disabled' : '') + '>' +
           (state.confirming.agreedError ? '<p class="fielderr" id="agreed-err-' + index + '">' + esc(state.confirming.agreedError) + '</p>' : '') +
-          '<div data-agreed-echo role="status">' + agreedEcho(Number(state.confirming.agreed), r.estimate) + '</div>' +
-          '<p class="hint" id="agreed-hint-' + index + '">אם ימולא, יופיע לאורח כמחיר הכולל בסיכום ההזמנה. בלי מחיר, הסיכום מציג את הערכת האתר ומציין שהמחיר הסופי כפי שסוכם.</p>' : '') +
+          '<div data-agreed-echo>' + agreedEcho(Number(state.confirming.agreed), r.estimate) + '</div>' +
+          '<p class="hint" id="agreed-hint-' + index + '">אם ימולא, יופיע לאורח כמחיר הכולל בסיכום ההזמנה. בלי מחיר, הסיכום מציג את הערכת האתר ומציין שהמחיר הסופי ייקבע עם האורח/ת.</p>' : '') +
         '<div class="actions two"><button type="button" class="btn ' + (approve ? 'primary' : 'danger primary') + '" data-action="confirm" ' + (busy ? 'disabled' : '') + '>' +
         (busy ? 'שומרים…' : approve ? 'כן, לאשר' : 'כן, לדחות') + '</button>' +
         '<button type="button" class="btn quiet" data-action="cancel" ' + (busy ? 'disabled' : '') + '>ביטול</button></div></div>';
@@ -734,7 +734,9 @@
 
   // Why a booking summary email did not go out (apps-script/src/Summary.js, GuestMail.js).
   var SUMMARY_WHY = { no_email: 'אין מייל להזמנה', quota: 'הגענו למכסת המיילים היומית של Google', send: 'Google לא שלח את המייל', invalid: 'כתובת המייל לא תקינה', not_found: 'ההזמנה לא נמצאה ביומן', not_a_booking: 'זו לא הזמנה של אורח',
-    network: 'אין חיבור. נסו שוב', server_error: 'המערכת עסוקה. נסו שוב בעוד רגע', busy: 'המערכת עסוקה. נסו שוב בעוד רגע' };
+    network: 'אין חיבור. נסו שוב', server_error: 'המערכת עסוקה. נסו שוב בעוד רגע', busy: 'המערכת עסוקה. נסו שוב בעוד רגע',
+    in_progress: 'לא ידוע אם נשלח (השליחה עוד נמשכת). כדאי לבדוק לפני ששולחים שוב',
+    dates_changed: 'התאריכים ביומן Google השתנו מאז ההזמנה, ולמסלול כלה אין סיכום אוטומטי לתאריכים חדשים. כדאי לעדכן את האורחת ב-WhatsApp' };
   function summaryLine(emailed, error) {
     if (emailed) return '<p>נשלח לאורח/ת סיכום הזמנה במייל.</p>';
     if (error) return '<p class="warnline">⚠ סיכום ההזמנה לא נשלח: ' + esc(SUMMARY_WHY[error] || error) + '. אפשר לשלוח שוב מלשונית ההזמנות.</p>';
@@ -867,8 +869,11 @@
   $('screen-requests').addEventListener('input', function (e) {
     if (e.target.hasAttribute('data-agreed') && state.confirming) {
       state.confirming.agreed = e.target.value;
+      state.confirming.agreedBad = e.target.validity && e.target.validity.badInput;
       state.confirming.agreedError = '';
-      // Updated in place (no re-render, so the next tap on "כן, לאשר" is never lost).
+      // Updated in place while typing: no re-render, and nothing moves when the field is left, so the
+      // next tap on "כן, לאשר" lands where it was aimed. Not a live region (no announcement per digit);
+      // it sits right after the field, where a screen reader reads it next.
       var echo = e.target.parentNode.querySelector('[data-agreed-echo]');
       var r = state.data.requests.filter(function (x) { return x.id === state.confirming.id; })[0];
       if (echo && r) echo.innerHTML = agreedEcho(Number(e.target.value), r.estimate);
@@ -892,7 +897,7 @@
     else if (action === 'cancel') state.confirming = null;
     else if (action === 'confirm') {
       var agreed = state.confirming.agreed;
-      if (state.confirming.decision === 'approve' && agreed !== undefined && agreed !== '' && !(Number(agreed) >= 1 && Number(agreed) <= 100000 && Math.floor(Number(agreed)) === Number(agreed))) {
+      if (state.confirming.decision === 'approve' && (state.confirming.agreedBad || agreed !== undefined && agreed !== '' && !(Number(agreed) >= 1 && Number(agreed) <= 100000 && Math.floor(Number(agreed)) === Number(agreed)))) {
         state.confirming.agreedError = 'מחיר בשקלים שלמים, בין 1 ל-100,000 (או להשאיר ריק).';
         renderRequests();
         var field = document.querySelector('[data-request-id="' + CSS.escape(id) + '"] [data-agreed]');
