@@ -11,7 +11,9 @@
  * The schedule keeps no personal data except the phone's last 4 digits; name, phone and email are
  * read from the request event when a reminder goes out.
  */
-var REMINDERS_KEY = 'holdReminders';
+// One Script Property per request ('hr:' + event id), so no single value can outgrow Apps Script's
+// 9 KB limit however many requests are pending.
+var REMINDER_PREFIX = 'hr:';
 var REMINDER_TRIGGER = 'onHoldReminderDue';
 var REMINDER_ARMED_KEY = 'holdReminderTriggerAt';
 // A WhatsApp claim the bot did not finish is offered to it again after this long.
@@ -24,17 +26,34 @@ var REMINDER_EMAIL_SENDING_MS = 10 * 60000;
 var BOT_BRIDGE_MAX_SKEW_MS = 300000;
 
 function readReminders_(props) {
-  try {
-    var value = JSON.parse(props.getProperty(REMINDERS_KEY) || '{}');
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  } catch (err) {
-    return {};
-  }
+  var all = props.getProperties();
+  var map = {};
+  Object.keys(all).forEach(function (key) {
+    if (key.indexOf(REMINDER_PREFIX) !== 0) return;
+    try {
+      var entry = JSON.parse(all[key]);
+      if (entry && typeof entry === 'object') map[key.slice(REMINDER_PREFIX.length)] = entry;
+    } catch (err) {
+      props.deleteProperty(key);
+    }
+  });
+  return map;
 }
 
-function writeReminders_(props, map) {
-  if (Object.keys(map).length) props.setProperty(REMINDERS_KEY, JSON.stringify(map));
-  else props.deleteProperty(REMINDERS_KEY);
+/** Writes the lines that changed and deletes the ones gone (compared with `before`, as read). */
+function writeReminders_(props, map, before) {
+  var old = before || readReminders_(props);
+  Object.keys(old).forEach(function (id) {
+    if (!map[id]) props.deleteProperty(REMINDER_PREFIX + id);
+  });
+  Object.keys(map).forEach(function (id) {
+    var text = JSON.stringify(map[id]);
+    if (!old[id] || JSON.stringify(old[id]) !== text) props.setProperty(REMINDER_PREFIX + id, text);
+  });
+}
+
+function copyReminders_(map) {
+  return JSON.parse(JSON.stringify(map));
 }
 
 /**
@@ -47,6 +66,7 @@ function reminderAdd_(id, req, createdAt) {
   var number = reminderNumber(req.phone);
   var props = PropertiesService.getScriptProperties();
   var map = readReminders_(props);
+  var before = copyReminders_(map);
   map[id] = {
     ref: req.ref,
     last4: whatsappNumber(req.phone).slice(-4),
@@ -57,16 +77,14 @@ function reminderAdd_(id, req, createdAt) {
     whatsapp: number ? 'pending' : 'not_sent:bad_number',
     claimedAt: 0,
   };
-  writeReminders_(props, map);
+  writeReminders_(props, map, before);
 }
 
 /** Drops a decided request's line (inside decideOnce_'s lock). */
 function reminderRemove_(id) {
   var props = PropertiesService.getScriptProperties();
-  var map = readReminders_(props);
-  if (!map[id]) return;
-  delete map[id];
-  writeReminders_(props, map);
+  if (!readReminders_(props)[id]) return;
+  props.deleteProperty(REMINDER_PREFIX + id);
 }
 
 function earliestEmailDue_(map) {
@@ -100,7 +118,8 @@ function armReminderTrigger_() {
       if (earliest === armed) return;
       deleteReminderTriggers_();
       if (earliest) {
-        ScriptApp.newTrigger(REMINDER_TRIGGER).timeBased().at(new Date(Math.max(earliest, Date.now() + 1000))).create();
+        // An email already overdue (the handler failed) is retried in a minute, not in a tight loop.
+        ScriptApp.newTrigger(REMINDER_TRIGGER).timeBased().at(new Date(Math.max(earliest, Date.now() + 60000))).create();
         props.setProperty(REMINDER_ARMED_KEY, String(earliest));
       } else {
         props.deleteProperty(REMINDER_ARMED_KEY);
@@ -166,12 +185,20 @@ function onHoldReminderDue() {
   }
   props.deleteProperty(REMINDER_ARMED_KEY);
   try {
+    // The calendar is read before taking the lock, so a guest's request never waits on it.
+    var now = Date.now();
+    var records = {};
+    var seen = readReminders_(props);
+    Object.keys(seen).forEach(function (id) {
+      if (seen[id].email === 'pending' && seen[id].remindAt <= now + 60000) records[id] = reminderRecord_(id);
+    });
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     var outbox = [];
     try {
       var map = readReminders_(props);
-      var now = Date.now();
+      var before = copyReminders_(map);
+      now = Date.now();
       Object.keys(map).forEach(function (id) {
         var entry = map[id];
         if (entry.email === 'sending' && now - (entry.emailAt || 0) > REMINDER_EMAIL_SENDING_MS) {
@@ -179,8 +206,8 @@ function onHoldReminderDue() {
           entry.email = 'sent';
           logEvent_('hold.reminder_email', { ref: entry.ref, id: id, result: 'maybe_sent' }, 'system');
         }
-        if (entry.email !== 'pending' || entry.remindAt > now + 60000) return;
-        var record = reminderRecord_(id);
+        if (entry.email !== 'pending' || entry.remindAt > now + 60000 || !(id in records)) return;
+        var record = records[id];
         if (!record || !record.live) {
           delete map[id];
           return;
@@ -203,7 +230,7 @@ function onHoldReminderDue() {
         entry.emailAt = now;
         outbox.push({ id: id, ref: entry.ref, to: record.req.email, message: reminderMessages_(record, times.holdEnd)[record.req.lang === 'en' ? 'en' : 'he'] });
       });
-      writeReminders_(props, map);
+      writeReminders_(props, map, before);
     } finally {
       lock.releaseLock();
     }
@@ -235,10 +262,11 @@ function reminderUpdate_(id, changes) {
     var props = PropertiesService.getScriptProperties();
     var map = readReminders_(props);
     if (!map[id]) return false;
+    var before = copyReminders_(map);
     Object.keys(changes).forEach(function (key) {
       map[id][key] = changes[key];
     });
-    writeReminders_(props, map);
+    writeReminders_(props, map, before);
     return true;
   } finally {
     lock.releaseLock();
@@ -269,17 +297,18 @@ function reminderTimerCheck_() {
   if (!lock.tryLock(5000)) return;
   try {
     map = readReminders_(props);
+    var before = copyReminders_(map);
     var meta = botStatusMeta_(props);
     var botOff = !meta || meta.mode === 'OFF' || now - Date.parse(meta.receivedAt) > 3600000;
     ended.forEach(function (id) {
       var entry = map[id];
       if (!entry) return;
-      if (['pending', 'claimed', 'failed'].indexOf(entry.whatsapp) >= 0) {
+      if (['pending', 'claimed'].indexOf(entry.whatsapp) >= 0) {
         logEvent_('hold.reminder_whatsapp', { ref: entry.ref, id: id, result: 'not_sent', why: botOff ? 'bot_off' : 'too_late' }, 'system');
       }
       delete map[id];
     });
-    writeReminders_(props, map);
+    writeReminders_(props, map, before);
   } finally {
     lock.releaseLock();
   }
@@ -304,7 +333,7 @@ function remindersForBot_() {
     .filter(function (id) {
       var e = map[id];
       if (!(e.remindAt < now + REMINDER_LIST_AHEAD_MS) || e.holdEnd <= now) return false;
-      return e.whatsapp === 'pending' || e.whatsapp === 'failed' || (e.whatsapp === 'claimed' && now - e.claimedAt > REMINDER_LEASE_MS);
+      return e.whatsapp === 'pending' || (e.whatsapp === 'claimed' && now - e.claimedAt > REMINDER_LEASE_MS);
     })
     .map(function (id) {
       var e = map[id];
@@ -372,34 +401,35 @@ function claimReminder_(id, dryRun) {
   try {
     var props = PropertiesService.getScriptProperties();
     var map = readReminders_(props);
+    var before = copyReminders_(map);
     var entry = map[id];
     if (!entry) return { ok: false, error: 'gone' };
-    if (entry.whatsapp === 'sent' || entry.whatsapp === 'unconfirmed' || String(entry.whatsapp).indexOf('not_sent') === 0) return { ok: false, error: 'done', state: entry.whatsapp };
+    if (entry.whatsapp !== 'pending' && entry.whatsapp !== 'claimed') return { ok: false, error: 'done', state: entry.whatsapp };
     var record = reminderRecord_(id);
     var now = Date.now();
     if (!record || !record.live) {
       delete map[id];
-      writeReminders_(props, map);
+      writeReminders_(props, map, before);
       return { ok: false, error: 'gone' };
     }
     var times = holdReminderTimes(record.createdAt);
     entry.remindAt = times.remindAt;
     entry.holdEnd = times.holdEnd;
     if (now < times.remindAt - REMINDER_EARLY_MS) {
-      writeReminders_(props, map);
+      writeReminders_(props, map, before);
       return { ok: false, error: 'early', remindAt: times.remindAt, holdEnd: times.holdEnd };
     }
     var phone = reminderNumber(record.req.phone);
     if (!phone) {
       entry.whatsapp = 'not_sent:bad_number';
-      writeReminders_(props, map);
+      writeReminders_(props, map, before);
       return { ok: false, error: 'done', state: entry.whatsapp };
     }
     if (!dryRun) {
       entry.whatsapp = 'claimed';
       entry.claimedAt = now;
     }
-    writeReminders_(props, map);
+    writeReminders_(props, map, before);
     var messages = reminderMessages_(record, times.holdEnd);
     return {
       ok: true, id: id, ref: entry.ref, phone: phone, lang: record.req.lang === 'en' ? 'en' : 'he',
@@ -423,9 +453,10 @@ function reminderResult_(id, outcome, reason) {
     var props = PropertiesService.getScriptProperties();
     var map = readReminders_(props);
     if (map[id]) {
+      var before = copyReminders_(map);
       ref = map[id].ref;
       map[id].whatsapp = state;
-      writeReminders_(props, map);
+      writeReminders_(props, map, before);
     }
   } finally {
     lock.releaseLock();
@@ -442,6 +473,7 @@ function testFireHoldReminder_(ref) {
   try {
     var props = PropertiesService.getScriptProperties();
     var map = readReminders_(props);
+    var before = copyReminders_(map);
     Object.keys(map).forEach(function (id) {
       if (map[id].ref === ref) {
         map[id].remindAt = Date.now() - 1000;
@@ -449,7 +481,7 @@ function testFireHoldReminder_(ref) {
         found = true;
       }
     });
-    writeReminders_(props, map);
+    writeReminders_(props, map, before);
   } finally {
     lock.releaseLock();
   }

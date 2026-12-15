@@ -640,11 +640,11 @@
 
   // The guest's hold reminder (apps-script/src/Reminders.js): when it goes out, then how it went.
   var REMINDER_WHY = { bad_number: 'מספר לא ודאי', shadow: 'הבוט במצב טיוטות', bot_off: 'הבוט כבוי', too_late: 'מאוחר מדי',
-    no_whatsapp: 'אין WhatsApp במספר', unconfirmed: 'לא אושרה שליחה' };
+    no_whatsapp: 'אין WhatsApp במספר', unconfirmed: 'לא אושרה שליחה', failed: 'WhatsApp לא מסר את ההודעה', bad_text: 'תקלה בנוסח' };
   function reminderText(rem) {
     if (!rem || typeof rem !== 'object') return '';
     var parts = [];
-    var pending = rem.email === 'pending' || rem.whatsapp === 'pending' || rem.whatsapp === 'claimed' || rem.whatsapp === 'failed';
+    var pending = rem.email === 'pending' || rem.whatsapp === 'pending' || rem.whatsapp === 'claimed';
     if (rem.email === 'sent') parts.push('נשלחה במייל');
     else if (rem.email === 'failed') parts.push('המייל נכשל');
     if (rem.whatsapp === 'sent') parts.push('נשלחה ב-WhatsApp');

@@ -44,6 +44,7 @@ function load({ now = T0 } = {}) {
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (key) => (props.has(key) ? props.get(key) : null),
+        getProperties: () => Object.fromEntries(props),
         setProperty: (key, value) => props.set(key, String(value)),
         deleteProperty: (key) => props.delete(key),
       }),
@@ -82,7 +83,7 @@ function load({ now = T0 } = {}) {
     ctx.reminderAdd_(id, req, createdAt);
     return req;
   }
-  const schedule = () => JSON.parse(props.get('holdReminders') || '{}');
+  const schedule = () => Object.fromEntries([...props].filter(([k]) => k.startsWith('hr:')).map(([k, v]) => [k.slice(3), JSON.parse(v)]));
   const sign = (op, t, args) => createHmac('sha256', BRIDGE_SECRET).update('bot:' + op + ':' + t + ':' + ctx.botCanonical_(args), 'utf8').digest('base64url');
   const bridge = (op, args) => {
     const t = clock.now + Math.floor(Math.random() * 1000);
@@ -256,6 +257,8 @@ test('the bridge refuses a bad signature, an old time and a replay', () => {
 test('a reminder never goes to a number that could be a stranger\'s', () => {
   const { ctx } = load();
   assert.equal(ctx.reminderNumber('054-123-4567'), '972541234567');
+  assert.equal(ctx.reminderNumber('+972 054-123-4567'), '972541234567', 'trunk 0 after the country code');
+  assert.equal(ctx.reminderNumber('02-6543210'), '', 'an Israeli landline has no WhatsApp');
   assert.equal(ctx.reminderNumber('+972 54 123 4567'), '972541234567');
   assert.equal(ctx.reminderNumber('+44 7700 900123'), '447700900123');
   assert.equal(ctx.reminderNumber('0044 7700 900123'), '447700900123');
@@ -266,6 +269,23 @@ test('a reminder never goes to a number that could be a stranger\'s', () => {
   const h = load();
   h.request('aaa@google.com', { phone: '541234567' });
   assert.equal(h.schedule()['aaa@google.com'].whatsapp, 'not_sent:bad_number');
+});
+
+test('each request has its own property, so many pending requests never outgrow a 9 KB value', () => {
+  const h = load();
+  for (let i = 0; i < 120; i++) h.request(`r${i}@google.com`);
+  assert.equal(Object.keys(h.schedule()).length, 120);
+  assert.ok([...h.props.values()].every((v) => v.length < 9000));
+});
+
+test('a handler that keeps failing re-arms a minute later, not in a tight loop', () => {
+  const h = load();
+  h.request('aaa@google.com');
+  h.clock.now = T0 + 23 * HOUR;
+  h.ctx.MailApp.sendEmail = () => { throw new Error('Service invoked too many times'); };
+  h.ctx.reminderUpdate_ = () => { throw new Error('boom'); };
+  h.ctx.onHoldReminderDue();
+  assert.ok(h.triggers.every((t) => t.at >= h.clock.now + 60000));
 });
 
 test('the reminder settings are valid and the call number has one source', () => {
