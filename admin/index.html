@@ -95,6 +95,9 @@
   .pill.ota { background: var(--ota); color: var(--ota-ink); border-color: #B9CBDD; }
   .pill.plain { background: var(--sand); color: #4A453E; border-color: var(--line); }
   .warnline { font-size: 14px; color: var(--bad); margin: 0 0 12px; }
+  .confirm label { display: block; font-size: 13px; margin: 10px 0 4px; }
+  .confirm input[type=number] { width: 100%; max-width: 220px; min-height: 44px; padding: 9px 10px; font: inherit; font-size: 16px; border: 1px solid #CFC4B4; border-radius: 2px; background: #fff; color: var(--ink); }
+  .blockform label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; letter-spacing: 0; color: var(--ink); min-height: 44px; }
   .actions { display: grid; grid-template-columns: 1fr 1fr 52px; gap: 8px; }
   .actions.two { grid-template-columns: 1fr 1fr; }
 
@@ -371,7 +374,7 @@
   import { WHATSAPP_NUMBER } from '../shared/contact.js';
   import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
-  var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null };
+  var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {} };
   // The owner email's button opens /admin/?request=<event id>&ref=<reference>: that request is shown
   // first, marked, once the data has loaded (after the login, if one is needed).
   var linked = (function () {
@@ -700,6 +703,9 @@
     if (confirming) {
       var approve = confirming === 'approve';
       html += '<div class="confirm" role="group" aria-label="אישור הפעולה"><p>' + (approve ? 'לאשר' : 'לדחות') + ' את הבקשה של ' + esc(r.name) + '?</p>' +
+        (approve ? '<label for="agreed-' + index + '">מחיר מוסכם ב-₪ (לא חובה)</label>' +
+          '<input id="agreed-' + index + '" data-agreed type="number" inputmode="numeric" min="0" step="1" value="' + esc(state.confirming.agreed || '') + '" aria-describedby="agreed-hint-' + index + '"' + (busy ? ' disabled' : '') + '>' +
+          '<p class="hint" id="agreed-hint-' + index + '">אם ימולא, יופיע לאורח כמחיר הכולל בסיכום ההזמנה. בלי מחיר, הסיכום מציג את הערכת האתר ומציין שהמחיר הסופי כפי שסוכם.</p>' : '') +
         '<div class="actions two"><button type="button" class="btn ' + (approve ? 'primary' : 'danger primary') + '" data-action="confirm" ' + (busy ? 'disabled' : '') + '>' +
         (busy ? 'שומרים…' : approve ? 'כן, לאשר' : 'כן, לדחות') + '</button>' +
         '<button type="button" class="btn quiet" data-action="cancel" ' + (busy ? 'disabled' : '') + '>ביטול</button></div></div>';
@@ -715,12 +721,23 @@
     return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"/></svg>';
   }
 
+  // Why a booking summary email did not go out (apps-script/src/Summary.js, GuestMail.js).
+  var SUMMARY_WHY = { no_email: 'אין מייל להזמנה', quota: 'הגענו למכסת המיילים היומית של Google', send: 'Google לא שלח את המייל', invalid: 'כתובת המייל לא תקינה', not_found: 'ההזמנה לא נמצאה ביומן', not_a_booking: 'זו לא הזמנה של אורח' };
+  function summaryLine(emailed, error) {
+    if (emailed) return '<p>נשלח לאורח/ת סיכום הזמנה במייל.</p>';
+    if (error) return '<p class="warnline">⚠ סיכום ההזמנה לא נשלח: ' + esc(SUMMARY_WHY[error] || error) + '. אפשר לשלוח שוב מלשונית ההזמנות.</p>';
+    return '';
+  }
+
   function resultPanel(res) {
     var ok = res.kind === 'approved' || res.kind === 'declined';
     var html = '<div class="result ' + (ok ? 'ok' : 'bad') + '" data-result-for="' + esc(res.id) + '">';
     if (res.kind === 'approved') {
       html += '<p class="title">✓ ההזמנה של ' + esc(res.name) + ' אושרה ונוספה ליומן ההזמנות.</p>' +
-        '<p>' + (res.invited ? 'נשלח זימון ליומן אל ' + esc(res.email) + '.' : 'לא נשלח זימון: האורח/ת לא השאיר/ה אימייל.') + '</p>';
+        '<p>' + (res.invited ? 'נשלח זימון ליומן אל ' + esc(res.email) + '.' : 'לא נשלח זימון: האורח/ת לא השאיר/ה אימייל.') + '</p>' +
+        (res.invited ? summaryLine(res.emailed, res.emailError) : '');
+    } else if (res.kind === 'already_approved') {
+      html += '<p class="title">הבקשה של ' + esc(res.name) + ' כבר אושרה, וההזמנה נמצאת ביומן. אי אפשר לדחות אותה מכאן; לביטול יש להשתמש בלשונית ההזמנות.</p>';
     } else if (res.kind === 'declined') {
       html += '<p class="title">הבקשה של ' + esc(res.name) + ' נדחתה והתאריכים נפתחו שוב.</p><p>האורח/ת לא מקבל/ת הודעה אוטומטית.</p>';
     } else if (res.kind === 'unavailable') {
@@ -799,13 +816,15 @@
     $('linked-note').innerHTML = '<div class="banner info" role="status">' + esc(text) + '</div>';
   }
 
-  function decide(id, decision) {
+  function decide(id, decision, agreed) {
     var r = state.data.requests.filter(function (x) { return x.id === id; })[0];
+    var price = Number(agreed);
+    var args = decision === 'approve' && price > 0 && Math.floor(price) === price ? { agreedPrice: price } : undefined;
     state.busy[id] = true;
     renderRequests();
     announce('שומרים…');
     var done = decision === 'approve' ? 'approved' : 'declined';
-    call('decide', { id: id, decision: decision })
+    call('decide', { id: id, decision: decision, args: args })
       .then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; })
       .then(function (res) {
         // Google sometimes loses the answer after the decision was made; a retry then finds the
@@ -820,7 +839,7 @@
         delete state.busy[id];
         state.confirming = null;
         var kind = res.ok ? res.result : res.error;
-        state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, whatsapp: res.whatsapp, nights: res.nights });
+        state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, emailed: res.emailed, emailError: res.emailError, whatsapp: res.whatsapp, nights: res.nights });
         renderRequests();
         var panel = document.querySelector('[data-result-for="' + CSS.escape(id) + '"] .title');
         announce(panel ? panel.textContent : '');
@@ -828,6 +847,10 @@
         load(true);
       });
   }
+
+  $('screen-requests').addEventListener('input', function (e) {
+    if (e.target.hasAttribute('data-agreed') && state.confirming) state.confirming.agreed = e.target.value;
+  });
 
   $('screen-requests').addEventListener('click', function (e) {
     var btn = e.target.closest('button');
@@ -844,7 +867,7 @@
     var action = btn.getAttribute('data-action');
     if (action === 'approve' || action === 'decline') state.confirming = { id: id, decision: action };
     else if (action === 'cancel') state.confirming = null;
-    else if (action === 'confirm') return decide(id, state.confirming.decision);
+    else if (action === 'confirm') return decide(id, state.confirming.decision, state.confirming.agreed);
     else return;
     renderRequests();
     var next = document.querySelector('[data-request-id="' + CSS.escape(id) + '"] [data-action="' + (action === 'cancel' ? 'approve' : 'confirm') + '"]');
@@ -1017,7 +1040,7 @@
   var STAY_CHOICES = [['couple', 'חופשה זוגית'], ['wedding_night', 'ליל כלולות'], ['bride_night_day', 'לילה לפני + יום כלה'], ['bride_day', 'יום כלה'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות'], ['bride_combined', 'המסלול המשולב']];
 
   function newForm(kind, extra) {
-    var f = { kind: kind, reason: (state.data.blockReasons || [])[0] || '', hours: 48, note: '', name: '', phone: '', email: '', stayType: 'couple', adults: 2, price: '', errors: {} };
+    var f = { kind: kind, reason: (state.data.blockReasons || [])[0] || '', hours: 48, note: '', name: '', phone: '', email: '', stayType: 'couple', adults: 2, price: '', sendSummary: true, errors: {} };
     Object.keys(extra || {}).forEach(function (k) { f[k] = extra[k]; });
     return f;
   }
@@ -1133,7 +1156,8 @@
         '<span class="label" id="bf-adults-l">מבוגרים</span><div class="choices" role="group" aria-labelledby="bf-adults-l">' +
         [1, 2, 3].map(function (a) { return choice('adults', a, f.adults, String(a)); }).join('') + '</div>' +
         input('price', 'מחיר מוסכם ב-₪' + (suggested ? ' (מחושב: ' + money(suggested) + ')' : ''), 'number', f.price === '' ? (suggested || '') : f.price, e.price, ' inputmode="numeric" min="0" step="1"') +
-        input('email', 'מייל (לא חובה): לשליחת הזמנה ליומן', 'email', f.email, e.email, ' dir="ltr" autocomplete="off"');
+        input('email', 'מייל (לא חובה): לזימון ליומן ולסיכום ההזמנה', 'email', f.email, e.email, ' dir="ltr" autocomplete="off"') +
+        '<label class="check"><input type="checkbox" id="bf-summary" data-check="sendSummary"' + (f.sendSummary ? ' checked' : '') + '> לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)</label>';
     }
     html += '<label for="bf-note">' + (f.kind === 'phone' ? 'הערה פנימית (האורח לא רואה)' : 'הערה פנימית (לא מוצגת לאף אחד)') + '</label>' +
       '<textarea id="bf-note" data-field="note" maxlength="450">' + esc(f.note) + '</textarea>' +
@@ -1166,7 +1190,7 @@
       '<ul class="prop"><li>יומן ההזמנות של Google<span class="pill ok">נשמר</span></li>' +
       '<li>האתר<span class="pill ' + (r.snapshot ? 'ok">מעודכן' : 'warn">יתעדכן תוך כמה דקות') + '</span></li></ul>';
     if (r.kind === 'hold') html += '<p>' + holdLeft(r.expiresAt) + ', אם לא תהפכי אותה להזמנה קודם.</p>';
-    if (r.kind === 'phone') html += '<p>' + (r.invited ? 'נשלחה הזמנה ליומן אל ' + esc(r.email) + '.' : 'לא נשלחה הזמנה ליומן: לא נמסר מייל.') + '</p>' +
+    if (r.kind === 'phone') html += '<p>' + (r.invited ? 'נשלחה הזמנה ליומן אל ' + esc(r.email) + '.' : 'לא נשלחה הזמנה ליומן: לא נמסר מייל.') + '</p>' + summaryLine(r.emailed, r.emailError) +
       (r.whatsapp ? '<a class="btn wa primary" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener">' + waIcon() + 'שליחת אישור ב-WhatsApp</a> ' : '');
     html += '<div class="actions two" style="margin-top:10px">' + (r.kind !== 'phone' ? '<button type="button" class="btn quiet" data-block="undo"' + (r.undoing ? ' disabled' : '') + '>' + (r.undoing ? 'פותחים…' : 'ביטול הסגירה') + '</button>' : '<span></span>') +
       '<button type="button" class="btn primary" data-block="done">סיום</button></div></div>';
@@ -1199,6 +1223,7 @@
     if (f.kind === 'phone') {
       var price = f.price === '' ? suggestPrice(f, b.start, b.end) : Number(f.price);
       args.name = f.name.trim(); args.phone = f.phone.trim(); args.email = f.email.trim(); args.stayType = f.stayType; args.adults = Number(f.adults); args.price = price || 0;
+      if (args.email && f.sendSummary) args.sendSummary = true;
     }
     if (b.replaceId) args.replaceId = b.replaceId;
     b.step = 'busy';
@@ -1209,7 +1234,7 @@
       .then(function (res) {
         if (res.ok) {
           b.step = 'result';
-          b.result = { kind: res.kind, id: res.id, start: res.start, end: res.end, stay: res.stay, nights: res.nights, snapshot: res.snapshot, expiresAt: res.expiresAt, invited: res.invited, whatsapp: res.whatsapp, name: f.name.trim(), email: f.email.trim(), reason: f.kind === 'block' ? f.reason : '' };
+          b.result = { kind: res.kind, id: res.id, start: res.start, end: res.end, stay: res.stay, nights: res.nights, snapshot: res.snapshot, expiresAt: res.expiresAt, invited: res.invited, emailed: res.emailed, emailError: res.emailError, whatsapp: res.whatsapp, name: f.name.trim(), email: f.email.trim(), reason: f.kind === 'block' ? f.reason : '' };
           renderCalendar();
           var t = document.querySelector('#block-result .title');
           if (t) { t.setAttribute('tabindex', '-1'); t.focus(); announce(t.textContent); }
@@ -1238,6 +1263,10 @@
   $('block-panel').addEventListener('input', function (e) {
     var field = e.target.getAttribute('data-field');
     if (field && state.block && state.block.form) state.block.form[field] = e.target.value;
+  });
+  $('block-panel').addEventListener('change', function (e) {
+    var check = e.target.getAttribute('data-check');
+    if (check && state.block && state.block.form) state.block.form[check] = e.target.checked;
   });
   $('block-panel').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -1342,9 +1371,12 @@
       '<div><p class="who">' + esc(guest ? b.name || b.title : b.title) + '</p><p class="what">' + esc(what) + '</p>' +
       (b.phone ? '<p class="what"><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a>' + (b.email ? ' · <span dir="ltr">' + esc(b.email) + '</span>' : '') + '</p>' : '') +
       (b.notes ? '<p class="what">' + esc(b.notes) + '</p>' : '') +
-      (b.ref ? '<p class="what ref">' + esc(b.ref) + '</p>' : '') + '</div>' +
+      (b.ref ? '<p class="what ref">' + esc(b.ref) + '</p>' : '') +
+      (b.summaryPending ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה. כדאי לשלוח שוב.</p>' : '') +
+      (state.summary[b.id] ? '<p class="what" role="status">' + esc(state.summary[b.id]) + '</p>' : '') + '</div>' +
       '<div class="side"><span class="pill ' + pill[0] + '">' + pill[1] + '</span>' +
       (b.whatsapp ? '<a class="btn wa icon" href="' + esc(b.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(b.name) + '">' + waIcon() + '</a>' : '') +
+      (guest && b.email && b.ref ? '<button type="button" class="btn quiet" data-summary="' + esc(b.id) + '" aria-label="שליחת סיכום הזמנה במייל ל' + esc(b.name) + '"' + (state.summary[b.id] === 'שולחים…' ? ' disabled' : '') + '>שליחת סיכום</button>' : '') +
       (b.cancellable ? '<button type="button" class="btn quiet" data-cancel="open" data-id="' + esc(b.id) + '" aria-label="ביטול ההזמנה של ' + esc(b.name) + '">ביטול</button>' : '') + '</div></li>';
   }
 
@@ -1498,8 +1530,26 @@
 
   $('screen-bookings').addEventListener('click', function (e) {
     var btn = e.target.closest('[data-cancel="open"]');
-    if (btn) openCancel(btn.getAttribute('data-id'));
+    if (btn) return openCancel(btn.getAttribute('data-id'));
+    var send = e.target.closest('[data-summary]');
+    if (send) sendSummary(send.getAttribute('data-summary'));
   });
+
+  // The booking summary on demand (backend: sendBookingSummary_ in apps-script/src/Summary.js). One
+  // requestId per click: a lost answer retried by post() is not a second email.
+  function sendSummary(id) {
+    state.summary[id] = 'שולחים…';
+    renderBookings();
+    announce('שולחים סיכום הזמנה…');
+    call('sendSummary', { id: id, args: { requestId: requestId() } })
+      .then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; })
+      .then(function (res) {
+        state.summary[id] = res.emailed ? 'סיכום ההזמנה נשלח במייל.' : '⚠ הסיכום לא נשלח: ' + (SUMMARY_WHY[res.error] || (res.error === 'network' ? 'אין חיבור. נסו שוב.' : res.error || 'שגיאה'));
+        renderBookings();
+        announce(state.summary[id]);
+        focusFirst('#screen-bookings [data-summary="' + CSS.escape(id) + '"]');
+      });
+  }
 
   /** A closed date in the bookings tab: what closed it, and a reopen button with a second tap. */
   function blockItem(b) {

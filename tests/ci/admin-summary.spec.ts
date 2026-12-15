@@ -1,0 +1,139 @@
+// The booking summary in the owner console (admin/index.html; backend apps-script/src/Summary.js,
+// ClickUp z8r3fec8mu) against a fake backend: the optional agreed price on approval and the summary's
+// outcome, the "שליחת סיכום" button on a booking (one email per click, a failure said plainly), a
+// summary that never finished, and the phone booking's summary checkbox. Accessibility checked with axe.
+// The staging suite (tests/e2e/booking.spec.ts, M) covers the real email.
+import { expect, test, type Page } from '@playwright/test';
+import { buildPriceList } from '../../shared/rules.js';
+
+const FAKE = 'https://script.google.com/macros/s/ci-fake/exec';
+const TODAY = '2026-11-17';
+const BASE = { perNight: 1050, weekendPerNight: 1200, thirdGuestPercent: 35, bride_day: 1850, bride_night_day: 2650, wedding_night: 1150, bride_day_wedding_night: 2750 };
+
+const REQUEST = {
+  id: 'req-1', ref: '1001', holding: true, holdUntil: new Date(Date.now() + 20 * 3600000).toISOString(), stayType: 'couple', stayLabel: 'חופשה זוגית',
+  checkIn: '2026-12-02', checkOut: '2026-12-04', start: '2026-12-02', end: '2026-12-04', nights: 2, held: ['2026-12-02', '2026-12-03'],
+  adults: 2, participants: 0, name: 'דנה בדיקה', phone: '0501234567', email: 'dana@example.com', notes: '', estimate: 2100, conflicts: [],
+};
+
+function booking(extra: Record<string, unknown> = {}) {
+  return {
+    id: 'book-1', title: 'שורשים · רון בדיקה', kind: 'website', source: 'website', start: '2026-12-10', end: '2026-12-12', nights: 2, held: ['2026-12-10', '2026-12-11'],
+    stay: { start: '2026-12-10T15:00', end: '2026-12-12T11:00' }, stayType: 'couple', stayLabel: 'חופשה זוגית', adults: 2, participants: 0,
+    name: 'רון בדיקה', phone: '0507654321', email: 'ron@example.com', notes: '', estimate: 2100, ref: '1002', cancellable: false,
+    whatsapp: 'https://wa.me/972507654321?text=x', summaryPending: false, ...extra,
+  };
+}
+
+async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: Array<Record<string, unknown>>; decide?: Record<string, unknown> } = {}) {
+  const calls: Array<{ op: string; id: string; decision: string; args: any }> = [];
+  const summaryAnswers = [...(opts.summary ?? [{ ok: true, emailed: true }])];
+  await page.addInitScript((url) => {
+    (window as any).CONSOLE_API = url;
+    localStorage.setItem('shorashim-console-token', 'ci-session');
+  }, FAKE);
+  await page.route(`${FAKE}**`, async (route) => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({ json: { ok: true, free: true, conflicts: [] } });
+    const body = JSON.parse(req.postData() ?? '{}');
+    if (body.op === 'overview') {
+      const priceList = buildPriceList(BASE, [], TODAY, false);
+      return route.fulfill({ json: {
+        ok: true, today: TODAY, generatedAt: new Date().toISOString(), holdHours: 24, blockReasons: ['אחר'], holdChoices: [24],
+        prices: BASE, priceList, requests: calls.some((c) => c.op === 'decide') ? [] : [REQUEST], decisions: [], bookings: opts.bookings ?? [], channels: [],
+        health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [] },
+      } });
+    }
+    calls.push({ op: body.op, id: body.id, decision: body.decision, args: body.args });
+    if (body.op === 'decide') return route.fulfill({ json: opts.decide ?? { ok: true, result: 'approved', invited: true, emailed: true, ref: '1001', whatsapp: 'https://wa.me/972501234567?text=x', nights: 2 } });
+    if (body.op === 'sendSummary') return route.fulfill({ json: summaryAnswers.shift() ?? { ok: true, emailed: true } });
+    if (body.op === 'block') return route.fulfill({ json: { ok: true, result: 'booked', kind: 'phone', id: 'ph-1', start: body.args.start, end: body.args.end, nights: 1, snapshot: true, invited: true, emailed: true, ref: '1003', whatsapp: 'https://wa.me/972501111111?text=x' } });
+    return route.fulfill({ json: { ok: false, error: 'bad_request' } });
+  });
+  return calls;
+}
+
+async function axe(page: Page) {
+  const { AxeBuilder } = await import('@axe-core/playwright');
+  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`)).toEqual([]);
+}
+
+test('approval takes an optional agreed price and says the summary was emailed', async ({ page }) => {
+  const calls = await fakeConsole(page);
+  await page.goto('/admin/');
+  const card = page.locator('[data-request-id="req-1"]');
+  await card.getByRole('button', { name: '✓ אישור' }).click();
+  const price = card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)');
+  await expect(price).toBeVisible();
+  await axe(page);
+  await price.fill('1990');
+  await card.getByRole('button', { name: 'כן, לאשר' }).click();
+  const result = page.locator('[data-result-for="req-1"]');
+  await expect(result).toContainText('אושרה');
+  await expect(result).toContainText('נשלח לאורח/ת סיכום הזמנה במייל.');
+  const decide = calls.find((c) => c.op === 'decide')!;
+  expect(decide).toMatchObject({ id: 'req-1', decision: 'approve', args: { agreedPrice: 1990 } });
+});
+
+test('approval without a price sends none, and a failed summary is said plainly', async ({ page }) => {
+  const calls = await fakeConsole(page, { decide: { ok: true, result: 'approved', invited: true, emailed: false, emailError: 'quota', ref: '1001', nights: 2 } });
+  await page.goto('/admin/');
+  const card = page.locator('[data-request-id="req-1"]');
+  await card.getByRole('button', { name: '✓ אישור' }).click();
+  await card.getByRole('button', { name: 'כן, לאשר' }).click();
+  const result = page.locator('[data-result-for="req-1"]');
+  await expect(result).toContainText('סיכום ההזמנה לא נשלח: הגענו למכסת המיילים היומית של Google');
+  expect(calls.find((c) => c.op === 'decide')!.args).toBeUndefined();
+});
+
+test('a booking with an email has "שליחת סיכום": one call per click, the outcome announced', async ({ page }) => {
+  const calls = await fakeConsole(page, { bookings: [booking(), booking({ id: 'book-2', ref: '1004', name: 'בלי מייל', email: '' })], summary: [{ ok: true, emailed: true }, { ok: false, emailed: false, error: 'send' }] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  const button = page.getByRole('button', { name: 'שליחת סיכום הזמנה במייל לרון בדיקה' });
+  await expect(button).toBeVisible();
+  await expect(page.getByRole('button', { name: /שליחת סיכום הזמנה במייל לבלי מייל/ }), 'no email, no button').toHaveCount(0);
+  await axe(page);
+  await button.click();
+  await expect(page.locator('#screen-bookings')).toContainText('סיכום ההזמנה נשלח במייל.');
+  await button.click();
+  await expect(page.locator('#screen-bookings')).toContainText('הסיכום לא נשלח: Google לא שלח את המייל');
+  const sends = calls.filter((c) => c.op === 'sendSummary');
+  expect(sends).toHaveLength(2);
+  expect(sends[0].id).toBe('book-1');
+  expect(sends[0].args.requestId).not.toBe(sends[1].args.requestId);
+});
+
+test('a summary that never finished is flagged on the booking', async ({ page }) => {
+  await fakeConsole(page, { bookings: [booking({ summaryPending: true })] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await expect(page.locator('#screen-bookings')).toContainText('שליחת סיכום ההזמנה לא הושלמה');
+});
+
+test('a phone booking sends the summary flag only while the box is ticked and there is an email', async ({ page }) => {
+  const calls = await fakeConsole(page);
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
+  await page.locator('#block-start').click();
+  const day = async (date: string) => {
+    const cell = page.locator(`[data-date="${date}"]`);
+    for (let i = 0; i < 14 && !(await cell.count()); i++) await page.getByRole('button', { name: 'החודש הבא' }).click();
+    return cell;
+  };
+  await (await day('2026-12-20')).click();
+  await (await day('2026-12-21')).click();
+  await page.locator('#block-panel').getByRole('button', { name: /המשך|הבא/ }).first().click().catch(() => {});
+  await page.locator('[data-choice="kind"][data-value="phone"]').click();
+  const box = page.getByLabel('לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)');
+  await expect(box).toBeChecked();
+  await page.locator('#bf-name').fill('טל בדיקה');
+  await page.locator('#bf-phone').fill('0501111111');
+  await page.locator('#bf-email').fill('tal@example.com');
+  await axe(page);
+  await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
+  await page.getByRole('button', { name: 'כן, לשמור' }).click();
+  await expect(page.locator('#block-result')).toContainText('נשלח לאורח/ת סיכום הזמנה במייל.');
+  expect(calls.find((c) => c.op === 'block')!.args.sendSummary).toBe(true);
+});
