@@ -252,7 +252,11 @@ function onHoldReminderDue() {
 /** Changes one line under the lock, if it still exists. */
 function reminderUpdate_(id, changes) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) return false;
+  // Waits rather than gives up: a lost update would leave a failed email to be read as sent.
+  if (!lock.tryLock(20000)) {
+    console.error('hold reminder update lost the lock', id);
+    return false;
+  }
   try {
     var props = PropertiesService.getScriptProperties();
     var map = readReminders_(props);
@@ -280,7 +284,9 @@ function reminderTimerCheck_() {
   if (!ids.length) return;
   var now = Date.now();
   var overdue = ids.some(function (id) {
-    return map[id].email === 'pending' && map[id].remindAt < now - REMINDER_OVERDUE_MS;
+    var e = map[id];
+    return (e.email === 'pending' && e.remindAt < now - REMINDER_OVERDUE_MS) ||
+      (e.email === 'sending' && now - (e.emailAt || 0) > REMINDER_EMAIL_SENDING_MS);
   });
   if (overdue) onHoldReminderDue();
   var ended = ids.filter(function (id) {
@@ -351,6 +357,15 @@ function botCanonical_(value) {
   return JSON.stringify(value === undefined ? null : value);
 }
 
+/** Compares two strings in time that does not depend on where they differ. */
+function botSameText_(a, b) {
+  a = String(a);
+  b = String(b);
+  var diff = a.length ^ b.length;
+  for (var i = 0; i < Math.max(a.length, b.length); i++) diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
 function botBridgeSign_(op, t, args) {
   var bytes = Utilities.computeHmacSha256Signature('bot:' + op + ':' + t + ':' + botCanonical_(args), String(CONFIG.botBridgeSecret), Utilities.Charset.UTF_8);
   return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, '');
@@ -370,7 +385,7 @@ function receiveBotBridge_(body) {
     countLogNoise_('bot.bad_request');
     return reply({ ok: false, error: 'bad_request' });
   }
-  if (botBridgeSign_(op, t, args) !== body.sig) {
+  if (!botSameText_(botBridgeSign_(op, t, args), body.sig)) {
     countLogNoise_('bot.bad_signature');
     return reply({ ok: false, error: 'bad_signature' });
   }
@@ -437,7 +452,8 @@ function claimReminder_(id, dryRun) {
   }
 }
 
-var REMINDER_OUTCOMES = ['sent', 'failed', 'unconfirmed', 'not_sent'];
+// The bot reports a WhatsApp-failed bubble as not_sent:failed (final); a bare 'failed' is refused.
+var REMINDER_OUTCOMES = ['sent', 'unconfirmed', 'not_sent'];
 
 /** The bot's result. An unknown line (decided, or closed at the hold's end) is logged and accepted. */
 function reminderResult_(id, outcome, reason) {

@@ -338,3 +338,20 @@ test('staging\'s test hook makes a reminder claimable now; without testHooks the
   p.props.set('hr:bbb@google.com', JSON.stringify(line));
   assert.equal(p.bridge('claimReminder', { id: 'bbb@google.com' }).error, 'early');
 });
+
+test('review round 1: a bare "failed" result is refused; a line stuck in sending is repaired by the timer', () => {
+  const h = load();
+  h.request('aaa@google.com');
+  h.clock.now = T0 + 23 * HOUR;
+  assert.equal(h.bridge('reminderResult', { id: 'aaa@google.com', outcome: 'failed' }).error, 'bad_request');
+  const line = JSON.parse(h.props.get('hr:aaa@google.com'));
+  line.email = 'sending'; line.emailAt = h.clock.now;
+  h.props.set('hr:aaa@google.com', JSON.stringify(line));
+  h.clock.now += 11 * 60000;
+  h.ctx.reminderTimerCheck_();
+  assert.equal(JSON.parse(h.props.get('hr:aaa@google.com')).email, 'sent', 'maybe sent: never resent');
+  assert.equal(h.mails.length, 0);
+  assert.equal(h.ctx.botSameText_('abc', 'abc'), true);
+  assert.equal(h.ctx.botSameText_('abc', 'abd'), false);
+  assert.equal(h.ctx.botSameText_('abc', 'abcd'), false);
+});
