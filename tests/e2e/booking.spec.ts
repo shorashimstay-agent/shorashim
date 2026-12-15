@@ -786,7 +786,7 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
     const mailbox = guestA;
     if (!mailbox) return [];
     return waitFor(`${count} summary email(s)`, async () => {
-      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"סיכום ההזמנה" newer_than:1d`, { spam: true });
+      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
       return found.length >= count ? found : null;
     }, 180_000);
   };
@@ -817,7 +817,7 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
     expect(made).toMatchObject({ ok: true, result: 'booked', invited: true, emailed: true });
     if (guestA) {
       const [mail] = await waitFor('phone booking summary', async () => {
-        const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"סיכום ההזמנה" newer_than:1d`, { spam: true });
+        const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
         return found.length ? found : null;
       }, 180_000);
       expect(mail.text).toContain('מחיר כולל: ₪900');
