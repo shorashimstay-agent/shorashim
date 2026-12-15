@@ -217,6 +217,46 @@ test('closing a form after an uncertain answer reloads the card, and replays the
   await expect(money(page)).toContainText('שולם₪1,200');
 });
 
+test('a replay still in progress keeps waiting: no new form, and "בדיקה שוב" checks again with the same requestId', async ({ page }) => {
+  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }, { ok: false, error: 'in_progress' }] });
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('700');
+  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
+  await page.locator('#pay-form').getByRole('button', { name: 'סגירה' }).click();
+  await expect(money(page)).toContainText('הרישום עוד מתבצע');
+  const open = page.getByRole('button', { name: 'רישום תשלום' });
+  await expect(open).toHaveAttribute('aria-disabled', 'true');
+  await open.click({ force: true });
+  await expect(page.locator('#pay-form'), 'no new form while it may still be recorded').toHaveCount(0);
+  await page.getByRole('button', { name: 'בדיקה שוב' }).click();
+  await expect(money(page)).toContainText('הרישום נשמר.');
+  await expect(money(page)).toContainText('שולם₪1,200');
+  const sent = calls.filter((c) => c.op === 'addPayment');
+  expect(sent).toHaveLength(3);
+  expect(new Set(sent.map((c) => c.args.requestId)).size).toBe(1);
+  await expect(page.getByRole('button', { name: 'רישום תשלום' })).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('"רישום שגוי – לבטל" while the payment form is uncertain parks it first: the card reloads and replays it once', async ({ page }) => {
+  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }] });
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('700');
+  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
+  await page.getByRole('button', { name: 'רישום שגוי – לבטל: תשלום ₪500 מ-10.11.2026' }).click();
+  await expect(money(page)).toContainText('הרישום נשמר.');
+  const sent = calls.filter((c) => c.op === 'addPayment');
+  expect(sent).toHaveLength(2);
+  expect(sent[1].args).toEqual(sent[0].args);
+  await expect(money(page)).toContainText('שולם₪1,200');
+  await expect(page.getByRole('button', { name: 'כן, לבטל את הרישום' }), 'the void confirm is open').toBeVisible();
+});
+
 test('undo is "רישום שגוי – לבטל" with a confirm step; the void takes the label back to the deposit', async ({ page }) => {
   const calls = await fakeConsole(page, { cards: [card({ payments: [pay('dep-1', 500), pay('rest-1', 1300)] })] });
   await openCard(page);

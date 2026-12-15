@@ -2101,6 +2101,7 @@
     html += lines(rows) + paymentsList(b);
     var pending = state.payPending && state.payPending.cardId === b.id;
     if (state.payNote && state.payNote.cardId === b.id) html += '<p class="' + (state.payNote.warn ? 'warnline' : 'what') + '" role="status">' + esc(state.payNote.text) + '</p>';
+    if (pending && state.payPending.waiting) html += '<div class="actions"><button type="button" class="btn" data-pay="recheck">בדיקה שוב</button></div>';
     if (state.pay && state.pay.cardId === b.id) html += payForm(b);
     else html += '<div class="actions"><button type="button" class="btn" data-pay="open"' + (pending ? ' aria-disabled="true"' : '') + '>רישום תשלום</button></div>';
     return html + '</div>';
@@ -2259,6 +2260,15 @@
     announce(state.payNote.text);
     call(pend.op, { id: b.id, args: pend.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
       if (state.payPending !== pend) return;
+      if (res.error === 'in_progress') {
+        // The first attempt is still running: keep waiting for it (no new form yet), and offer to check again.
+        pend.waiting = true;
+        if (state.card !== b) return;
+        state.payNote = { cardId: b.id, warn: true, text: 'הרישום עוד מתבצע. אפשר לבדוק שוב בעוד רגע.' };
+        renderCard();
+        announce(state.payNote.text);
+        return;
+      }
       state.payPending = null;
       if (state.card !== b) return;
       if (res.ok) return paymentSaved(b, res, 'הרישום נשמר.');
@@ -2315,6 +2325,14 @@
     var act = btn.getAttribute('data-pay');
     if (btn.getAttribute('aria-disabled') === 'true') return true;
     if (act === 'reload') { announce('טוענים מחדש'); reloadCard(b, '#booking-card [data-pay]'); return true; }
+    if (act === 'recheck') {
+      // Checking again: the card reloads, and the same request is sent once more if no row carries it.
+      var pend = state.payPending;
+      if (pend && pend.cardId === b.id) { pend.waiting = false; pend.replayed = false; }
+      announce('בודקים שוב');
+      reloadCard(b, '#booking-card [data-pay="open"]');
+      return true;
+    }
     if (act === 'open') { if (!(state.payPending && state.payPending.cardId === b.id)) openPayForm(b); return true; }
     if (act === 'save' || act === 'retry') { savePayment(); return true; }
     if (act === 'close') {
@@ -2325,12 +2343,15 @@
       return true;
     }
     if (act === 'void') {
-      if (state.pay && state.pay.busy) return true;
-      state.pay = null;
-      state.payNote = null;
+      if ((state.pay && state.pay.busy) || (state.payVoid && state.payVoid.busy)) return true;
+      // A payment (or another void) whose answer is uncertain is parked first, as closing it would, so the
+      // card's reload checks for its row and replays it once before anything new is allowed.
+      var parked = (state.pay && state.pay.uncertain) || (state.payVoid && state.payVoid.uncertain);
+      parkUncertainPayment();
       state.payVoid = { cardId: b.id, paymentId: btn.getAttribute('data-pid'), requestId: requestId(), busy: false, uncertain: false, error: '' };
       renderCard();
       focusFirst('#booking-card [data-pay="void-close"]');
+      if (parked) reloadCard(b, '#booking-card [data-pay="void-close"]');
       return true;
     }
     if (act === 'void-confirm' || act === 'void-retry') { sendVoid(); return true; }
