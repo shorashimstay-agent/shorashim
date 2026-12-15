@@ -822,5 +822,9 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
       }, 180_000);
       expect(mail.text).toContain('מחיר כולל: ₪900');
     }
+    // Without the flag (an unticked box, or an older console page): booked, no summary.
+    const quiet = await api.console('block', { args: { requestId: `e2e-phone-nosum-${runTag}`, kind: 'phone', start: addDays(slot(14), 3), end: addDays(slot(14), 4), stayType: 'couple', name: guestName('בלי סיכום'), phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '' } });
+    expect(quiet).toMatchObject({ ok: true, result: 'booked', invited: true });
+    expect(quiet.emailed).toBeUndefined();
   });
 });

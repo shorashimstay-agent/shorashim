@@ -47,6 +47,7 @@
             forbidden: 'הקישור אינו תקין.',
             not_found: 'הבקשה כבר טופלה.',
             unavailable: 'חלק מהלילות כבר תפוסים, אי אפשר לאשר.',
+            already_approved: 'הבקשה כבר אושרה וההזמנה ביומן; אי אפשר לדחות אותה מכאן. לביטול: לשונית ההזמנות במסוף.',
           };
           function setBusy(busy) {
             document.getElementById('approve').disabled = busy;
@@ -69,7 +70,7 @@
                 document.getElementById('actions').style.display = 'none';
                 var approved = res.result === 'approved';
                 var text = approved
-                  ? 'ההזמנה אושרה ונוספה ליומן ההזמנות.' + (res.invited ? ' האורח/ת קיבל/ה זימון ליומן במייל.' : '')
+                  ? 'ההזמנה אושרה ונוספה ליומן ההזמנות.' + (res.invited ? ' האורח/ת קיבל/ה זימון ליומן במייל.' + (res.emailed ? ' נשלח גם סיכום הזמנה במייל.' : ' סיכום ההזמנה לא נשלח; אפשר לשלוח שוב מהמסוף.') : '')
                   : 'הבקשה נדחתה והתאריכים נפתחו שוב.';
                 var wa = document.createElement('a');
                 wa.className = 'link whatsapp';

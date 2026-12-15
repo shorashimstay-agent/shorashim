@@ -70,7 +70,7 @@ function doPost(e) {
       return json_(testFireHoldReminder_(String(body.ref || '')));
     }
     if (body.action === 'testFailRequestDelete' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
-      PropertiesService.getScriptProperties().setProperty(TEST_FAIL_REQUEST_DELETE_KEY, '1');
+      PropertiesService.getScriptProperties().setProperty(TEST_FAIL_REQUEST_DELETE_KEY, String(Date.now()));
       return json_({ ok: true });
     }
     if (body.action === 'testResetConsoleLock' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
@@ -1474,13 +1474,15 @@ function onSheetEdit(e) {
   var result = decideAndRecord_(choice === ACTION_APPROVE ? 'approve' : 'decline', id, true, 'sheet');
   if (!result.ok) {
     e.range.setValue(false);
-    var messages = { not_found: 'הבקשה כבר טופלה.', unavailable: 'חלק מהלילות כבר תפוסים, אי אפשר לאשר.' };
+    var messages = { not_found: 'הבקשה כבר טופלה.', unavailable: 'חלק מהלילות כבר תפוסים, אי אפשר לאשר.', already_approved: 'הבקשה כבר אושרה וההזמנה ביומן; אי אפשר לדחות אותה מכאן. לביטול: לשונית ההזמנות במסוף.' };
     ss.toast(messages[result.error] || 'משהו השתבש, נסי שוב.', 'שורשים', 10);
     refreshMirrors_('sheet decision refused');
     return;
   }
   ss.toast(
-    result.result === 'approved' ? 'ההזמנה אושרה ועברה ללשונית הזמנות.' : 'הבקשה נדחתה והתאריכים נפתחו.',
+    result.result === 'approved'
+      ? 'ההזמנה אושרה ועברה ללשונית הזמנות.' + (result.invited ? (result.emailed ? ' נשלח לאורח/ת סיכום הזמנה במייל.' : ' סיכום ההזמנה לא נשלח; אפשר לשלוח שוב מהמסוף.') : '')
+      : 'הבקשה נדחתה והתאריכים נפתחו.',
     'שורשים',
     8
   );
@@ -1619,8 +1621,8 @@ function closeDates_(args) {
     result.whatsapp = waLink_(c.phone, 'שלום ' + c.name + ', ההזמנה שלך בשורשים נקבעה (' + stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end }) + '). מחכים לכם!');
     // The summary only when the owner ticked it; an older console page sends no flag and gets none.
     if (c.email && args.sendSummary === true) {
-      var made = findBooking_(created.iCalUID);
-      var sent = made ? sendBookingSummary_(made, 'console') : { ok: false, emailed: false, error: 'not_found' };
+      // From the event body just written: a re-read that fails must not turn a saved booking into an error.
+      var sent = sendBookingSummary_(event, 'console');
       result.emailed = !!sent.emailed;
       if (!sent.emailed) result.emailError = sent.error || 'send';
     }
@@ -2080,9 +2082,10 @@ function stayLines_(req) {
   } else if (req.stayType === 'bride_night_day') {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
     lines.push('הגעה: ' + heDate_(addDays(req.checkIn, -1)) + ' מ-' + NIGHT_BEFORE_CHECK_IN + ' (יום לפני החתונה)');
+    lines.push('עזיבה: ' + heDate_(req.checkIn) + ' עד ' + PREP_GUEST_END + ' (יום החתונה)');
   } else if (req.stayType === 'bride_day') {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
-    lines.push('התארגנות: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + (fridayNote_(req.checkIn) ? ' (' + fridayNote_(req.checkIn) + ')' : ''));
+    lines.push('התארגנות: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + ' עד ' + PREP_GUEST_END + (fridayNote_(req.checkIn) ? ' (' + fridayNote_(req.checkIn) + ')' : ''));
   } else if (STAY_TYPES[req.stayType].wedding) {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
   } else if (req.stayType === 'wedding_night') {
@@ -2276,15 +2279,15 @@ function decideAndRecord_(action, id, syncMirrors, actor, args) {
   }
   var agreed = args && Number(args.agreedPrice) > 0 ? Math.round(Number(args.agreedPrice)) : 0;
   var result = decideOnce_(action, id, agreed);
-  var booked = result.bookingId || '';
-  delete result.bookingId;
+  // The event body just written (or found), kept out of the cached and returned result.
+  var booked = result.booked || null;
+  delete result.booked;
   if (result.ok) logEvent_('request.' + result.result, { ref: result.ref, id: id, start: result.start, end: result.end, nights: result.nights, invited: result.invited }, actor);
   else logEvent_('request.decision_failed', { id: id, action: action, error: result.error }, actor);
   if (result.ok) {
     cache.put(key, JSON.stringify({ action: action, result: result }), 3600);
     if (result.result === 'approved' && result.invited && booked) {
-      var item = findBooking_(booked);
-      var sent = item ? sendBookingSummary_(item, actor) : { ok: false, emailed: false, error: 'not_found' };
+      var sent = sendBookingSummary_(booked, actor);
       result.emailed = !!sent.emailed;
       if (!sent.emailed) result.emailError = sent.error || 'send';
       cache.put(key, JSON.stringify({ action: action, result: result }), 3600);
@@ -2321,14 +2324,14 @@ function decideOnce_(action, id, agreedPrice) {
     // An earlier approval that created the booking and then failed to delete the request: the booking
     // exists, so finish that approval rather than refusing the retry as "unavailable". A decline in
     // this state can't undo the booking; it reports that and also releases the leftover request.
-    var existing = req.ref ? findBookingByRef_(req.ref) : null;
+    var existing = req.ref ? findBookingByRef_(req.ref, req.start, req.end) : null;
     if (existing) {
       ev.deleteEvent();
       forgetReminder_(id);
       invalidateAvailability_();
       recordDecision_('approved', req, approveLink, campaignSource);
       if (action === 'decline') return { ok: false, error: 'already_approved', ref: req.ref };
-      return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, bookingId: existing.iCalUID, retried: true };
+      return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: existing, retried: true };
     }
 
     if (action === 'decline') {
@@ -2356,13 +2359,13 @@ function decideOnce_(action, id, agreedPrice) {
     };
     assertEventFits_(booking);
     if (req.email) booking.attendees = [{ email: req.email }];
-    var created = calendarCall_(calendarRequest_('bookings', 'post', '', { sendUpdates: req.email ? 'all' : 'none', fields: 'id,iCalUID' }, booking));
+    calendarCall_(calendarRequest_('bookings', 'post', '', { sendUpdates: req.email ? 'all' : 'none', fields: 'id' }, booking));
     testFailRequestDeleteOnce_();
     ev.deleteEvent();
     forgetReminder_(id);
     invalidateAvailability_();
     recordDecision_('approved', req, approveLink, campaignSource);
-    return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, bookingId: created.iCalUID };
+    return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: booking };
   } finally {
     lock.releaseLock();
   }

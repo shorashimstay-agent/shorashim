@@ -124,7 +124,6 @@ test('a phone booking sends the summary flag only while the box is ticked and th
   };
   await (await day('2026-12-20')).click();
   await (await day('2026-12-21')).click();
-  await page.locator('#block-panel').getByRole('button', { name: /המשך|הבא/ }).first().click().catch(() => {});
   await page.locator('[data-choice="kind"][data-value="phone"]').click();
   const box = page.getByLabel('לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)');
   await expect(box).toBeChecked();
@@ -136,4 +135,61 @@ test('a phone booking sends the summary flag only while the box is ticked and th
   await page.getByRole('button', { name: 'כן, לשמור' }).click();
   await expect(page.locator('#block-result')).toContainText('נשלח לאורח/ת סיכום הזמנה במייל.');
   expect(calls.find((c) => c.op === 'block')!.args.sendSummary).toBe(true);
+});
+
+async function phoneForm(page: Page, from: string, to: string) {
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
+  await page.locator('#block-start').click();
+  for (const date of [from, to]) {
+    const cell = page.locator(`[data-date="${date}"]`);
+    for (let i = 0; i < 14 && !(await cell.count()); i++) await page.getByRole('button', { name: 'החודש הבא' }).click();
+    await cell.click();
+  }
+  await page.locator('[data-choice="kind"][data-value="phone"]').click();
+  await page.locator('#bf-name').fill('טל בדיקה');
+  await page.locator('#bf-phone').fill('0501111111');
+}
+
+test('unticked, or without an email, a phone booking asks for no summary and says nothing about one', async ({ page }) => {
+  const calls = await fakeConsole(page);
+  await phoneForm(page, '2026-12-20', '2026-12-21');
+  await page.locator('#bf-email').fill('tal@example.com');
+  await page.getByLabel('לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)').uncheck();
+  await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
+  await page.getByRole('button', { name: 'כן, לשמור' }).click();
+  await expect(page.locator('#block-result')).toContainText('נשמרה');
+  await expect(page.locator('#block-result')).not.toContainText('סיכום');
+  expect(calls.find((c) => c.op === 'block')!.args.sendSummary).toBeUndefined();
+});
+
+test('no email: no summary flag even with the box ticked', async ({ page }) => {
+  const calls = await fakeConsole(page);
+  await phoneForm(page, '2026-12-20', '2026-12-21');
+  await expect(page.getByLabel('לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)')).toBeChecked();
+  await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
+  await page.getByRole('button', { name: 'כן, לשמור' }).click();
+  await expect(page.locator('#block-result')).toContainText('נשמרה');
+  expect(calls.find((c) => c.op === 'block')!.args.sendSummary).toBeUndefined();
+});
+
+test('an agreed price that is not a whole positive number is refused before approving', async ({ page }) => {
+  const calls = await fakeConsole(page);
+  await page.goto('/admin/');
+  const card = page.locator('[data-request-id="req-1"]');
+  await card.getByRole('button', { name: '✓ אישור' }).click();
+  await card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)').fill('1500.5');
+  await card.getByRole('button', { name: 'כן, לאשר' }).click();
+  await expect(card).toContainText('מחיר בשקלים שלמים, גדול מאפס');
+  await expect(card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)')).toHaveAttribute('aria-invalid', 'true');
+  expect(calls.filter((c) => c.op === 'decide')).toHaveLength(0);
+});
+
+test('a lost answer: the console says it is not known whether the summary went out', async ({ page }) => {
+  await fakeConsole(page, { decide: { ok: true, result: 'approved', invited: true, ref: '1001', nights: 2 } });
+  await page.goto('/admin/');
+  const card = page.locator('[data-request-id="req-1"]');
+  await card.getByRole('button', { name: '✓ אישור' }).click();
+  await card.getByRole('button', { name: 'כן, לאשר' }).click();
+  await expect(page.locator('[data-result-for="req-1"]')).toContainText('לא ידוע אם סיכום ההזמנה נשלח');
 });
