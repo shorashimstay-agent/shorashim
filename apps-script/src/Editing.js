@@ -90,8 +90,8 @@ function normText_(v) {
 }
 
 /**
- * The address last invited (`invitedEmail`), or '' for none ('-': the booking had no email when its
- * email changed). Undefined while no email change was ever made.
+ * The address last invited (`invitedEmail`), or '' for none ('-': the current address is not invited
+ * yet). Undefined while no email change was ever made.
  */
 function invitedEmailOf_(props) {
   if (props.invitedEmail === undefined) return undefined;
@@ -128,10 +128,11 @@ function editPlan_(cur, args, list) {
     emailChanged: oldEmail.toLowerCase() !== newEmail.toLowerCase(),
     oldEmail: oldEmail,
     newEmail: newEmail,
-    // The invitation a changed address still waits for: `invitedEmail` (private) is written by an
-    // email change (the old address, invited when the booking was made) and moves to the new address
-    // once it is invited. A booking whose email never changed has none, so a retried save never
-    // re-adds a guest the owner removed in Google Calendar.
+    // The invitation a changed address still waits for: every email change writes `invitedEmail` '-'
+    // (the new address is not invited yet), and a successful invitation writes the address. So an
+    // address set back to one invited before still gets its invitation, while a booking whose
+    // email never changed (none) or whose new address was invited is never re-invited by a retried
+    // save, even when the owner removed the guest in Google Calendar.
     attendeesMatch: !newEmail || invitedEmailOf_(cur.props) === undefined || invitedEmailOf_(cur.props) === newEmail.toLowerCase(),
     oldSpan: storedSpan(cur.req, cur.range.start, cur.range.end),
     newSpan: storedSpan(req, v.range.start, v.range.end),
@@ -182,8 +183,8 @@ function editPatch_(cur, plan, args) {
   // invited by a second PATCH after this one.
   if (plan.emailChanged) {
     // Until the new address is invited, the last one invited (inviteGuest_ moves it on).
-    // '-' for no address: an empty property value is not kept reliably.
-    if (cur.props.invitedEmail === undefined) priv.invitedEmail = plan.oldEmail || '-';
+    // Not invited yet ('-': an empty property value is not kept reliably); inviteGuest_ moves it on.
+    priv.invitedEmail = '-';
     patch.attendees = (cur.item.attendees || [])
       .filter(function (a) {
         return String(a.email || '').toLowerCase() !== plan.oldEmail.toLowerCase();

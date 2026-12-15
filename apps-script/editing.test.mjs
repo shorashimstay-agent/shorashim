@@ -705,3 +705,16 @@ test('read-only shapes: a participants line added goes before the notes line, as
   edit(h, 's1', { participants: 3 });
   assert.equal(h.event('s1').description, 'סוג האירוח: x\nמספר אורחים: 2\nמשתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): 3\nהערות: מאוחר\n\nכתובת: משק');
 });
+
+test('an address set back to one invited before, whose invitation then fails, is still invited by the retry', () => {
+  const h = harness({ events: [booking('b1', couple({ email: 'a@example.com' }), ['2027-03-09', '2027-03-11'], { attendees: [{ email: 'a@example.com' }] })] });
+  assert.equal(edit(h, 'b1', { email: 'b@example.com' }).invited, true);
+  assert.equal(h.event('b1').extendedProperties.private.invitedEmail, 'b@example.com');
+  const back = harness({ events: [clone(h.event('b1'))], failInvite: true });
+  assert.equal(edit(back, 'b1', { email: 'a@example.com' }).invited, false);
+  assert.equal(back.event('b1').extendedProperties.private.invitedEmail, '-', 'the new address waits for its invitation');
+  assert.equal(back.ctx.getBooking_('', 'b1').booking.invitePending, true);
+  const retry = harness({ events: [clone(back.event('b1'))] });
+  assert.equal(edit(retry, 'b1', {}).invited, true, 'not taken for invited because it was once');
+  assert.deepEqual(retry.event('b1').attendees, [{ email: 'a@example.com' }]);
+});

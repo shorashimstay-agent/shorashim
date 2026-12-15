@@ -1678,8 +1678,11 @@ export function priceEdit(list, current, stay, extras, discountPct, manualPrice,
   };
   if (!errors.extras && JSON.stringify(pricing).length > PRICING_MAX_CHARS) errors.extras = 'too_long';
 
+  // What the price needs from the owner, only once the fields themselves are right: an invalid
+  // discount or service leaves the total uncomputed, which is not a missing list price.
   var needs = '';
-  if (seed.agreed && seed.final !== null && final === null) needs = 'price_needed';
+  if (Object.keys(errors).length) needs = '';
+  else if (seed.agreed && seed.final !== null && final === null) needs = 'price_needed';
   else if (manual !== null && seed.manualPrice !== null && (stayChanged || extrasChanged) && !opts.choice) needs = 'manual_choice';
   else if (final === null) needs = 'price_missing';
 

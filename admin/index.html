@@ -858,7 +858,7 @@
     else if (!parsed.empty && !(price >= 1 && price <= PHONE_PRICE_MAX && Math.floor(price) === price)) errors.agreedPrice = 'מחיר בשקלים שלמים, בין 1 ל-' + PHONE_PRICE_MAX.toLocaleString('en-US') + ' (או להשאיר ריק).';
     e.errors = errors;
     e.error = '';
-    if (Object.keys(errors).length) { renderRequests(); focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [aria-invalid="true"]'); return; }
+    if (Object.keys(errors).length) { renderRequests(); focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [aria-invalid="true"]:not([disabled])'); return; }
     e.busy = true;
     renderRequests();
     // A new requestId for every attempt: consoleOnce_ keeps an answer for an hour.
@@ -1414,9 +1414,9 @@
         '<span class="label" id="bf-adults-l">מבוגרים</span><div class="choices" role="group" aria-labelledby="bf-adults-l">' +
         [1, 2, 3].map(function (a) { return choice('adults', a, f.adults, String(a)); }).join('') + '</div>' +
         (WEDDING[f.stayType] ? input('participants', 'משתתפי יום, כולל הכלה (לא חובה, עד ' + MAX_DAY_PARTICIPANTS + ')', 'text', f.participants, e.participants, NUMERIC) : '') +
-        input('price', 'מחיר מוסכם ב-₪' + (suggested ? ' (מחושב: ' + money(suggested) + ')' : ''), 'text', f.price === '' ? (suggested || '') : f.price, e.price, NUMERIC) +
+        input('price', 'מחיר מוסכם ב-₪' + (suggested ? ' (מחושב: ' + money(suggested) + ')' : ''), 'text', parseWhole(f.price).empty ? (suggested || '') : f.price, e.price, NUMERIC) +
         input('discountPct', 'הנחה ב-% (לא חובה)', 'text', f.discountPct, e.discountPct, NUMERIC) +
-        '<p class="hint" id="bf-total">' + manualTotalText(total, f.price === '' && suggested) + '</p>' +
+        '<p class="hint" id="bf-total">' + manualTotalText(total, parseWhole(f.price).empty && suggested) + '</p>' +
         input('email', 'מייל (לא חובה): לזימון ליומן ולסיכום ההזמנה', 'email', f.email, e.email, ' dir="ltr" autocomplete="off"') +
         '<label class="check"><input type="checkbox" id="bf-summary" data-check="sendSummary"' + (f.sendSummary ? ' checked' : '') + '> לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)</label>';
     }
@@ -1484,9 +1484,10 @@
       if (f.name.trim().length < 2) e.name = 'צריך שם (לפחות 2 אותיות).';
       if (f.phone.replace(/\D/g, '').length < 9) e.phone = 'צריך מספר טלפון.';
       if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'המייל לא נראה תקין.';
-      if (f.price !== '' && !(Number(f.price) >= 0 && Math.floor(Number(f.price)) === Number(f.price))) e.price = 'מחיר בשקלים שלמים.';
-      if (f.discountPct !== '' && !(Number(f.discountPct) >= 0 && Number(f.discountPct) <= 100 && Math.floor(Number(f.discountPct)) === Number(f.discountPct))) e.discountPct = 'הנחה באחוזים שלמים, 0 עד 100.';
-      if (WEDDING[f.stayType] && f.participants !== '' && !(Number(f.participants) >= 1 && Number(f.participants) <= MAX_DAY_PARTICIPANTS && Math.floor(Number(f.participants)) === Number(f.participants))) e.participants = 'בין 1 ל-' + MAX_DAY_PARTICIPANTS + '.';
+      // Amounts read by parseWhole: spaces alone are empty (the list's price, no discount, none given).
+      var pct = parseWhole(f.discountPct), people = parseWhole(f.participants);
+      if (pct.ok && !pct.empty && pct.value > 100) e.discountPct = 'הנחה באחוזים שלמים, 0 עד 100.';
+      if (WEDDING[f.stayType] && people.ok && !people.empty && !(people.value >= 1 && people.value <= MAX_DAY_PARTICIPANTS)) e.participants = 'בין 1 ל-' + MAX_DAY_PARTICIPANTS + '.';
       // Text that is not a whole number says so, rather than "invalid".
       ['price', 'discountPct'].concat(WEDDING[f.stayType] ? ['participants'] : []).forEach(function (k) { if (!parseWhole(f[k]).ok) e[k] = BAD_NUMBER; });
     }
@@ -1499,17 +1500,18 @@
     if (f.kind === 'block') args.reason = f.reason;
     if (f.kind === 'hold') { args.hours = Number(f.hours); args.name = f.name.trim(); }
     if (f.kind === 'phone') {
-      var price = f.price === '' ? suggestPrice(f, b.start, b.end) : Number(f.price);
+      var typed = parseWhole(f.price), pct = parseWhole(f.discountPct), people = parseWhole(f.participants);
+      var price = typed.empty ? suggestPrice(f, b.start, b.end) : typed.value;
       args.name = f.name.trim(); args.phone = f.phone.trim(); args.email = f.email.trim(); args.stayType = f.stayType; args.adults = Number(f.adults); args.price = price || 0;
       if (args.email && f.sendSummary) args.sendSummary = true;
       // The list's quote, untouched, is sent as such: the web app quotes it itself (no price_changed).
-      if (f.price === '' && price > 0) args.useListPrice = true;
+      if (typed.empty && price > 0) args.useListPrice = true;
       args.origin = f.origin;
       if (f.origin !== 'phone' && f.originNote.trim()) args.originNote = f.originNote.trim();
-      if (f.discountPct !== '' && Number(f.discountPct) > 0) args.discountPct = Number(f.discountPct);
+      if (pct.value > 0) args.discountPct = pct.value;
       if (WEDDING[f.stayType]) {
         args.weddingDate = addDays(b.end, -1);
-        if (f.participants !== '') args.participants = Number(f.participants);
+        if (!people.empty) args.participants = people.value;
       }
     }
     if (b.replaceId) args.replaceId = b.replaceId;
@@ -1557,7 +1559,7 @@
     // re-render while typing).
     if ((field === 'price' || field === 'discountPct') && $('bf-total')) {
       var b = state.block, f = b.form, suggested = suggestPrice(f, b.start, b.end);
-      $('bf-total').textContent = manualTotalText(manualTotal(f, suggested), f.price === '' && suggested);
+      $('bf-total').textContent = manualTotalText(manualTotal(f, suggested), parseWhole(f.price).empty && suggested);
     }
   });
   $('block-panel').addEventListener('change', function (e) {
@@ -2017,7 +2019,8 @@
     if (p.base !== null && p.base !== undefined) rows.push(['מחיר בסיס', money0(p.base)]);
     if (p.addedNights) rows.push(['תוספת לילות', money0(p.addedNights)]);
     (p.extras || []).forEach(function (x) { rows.push([x.label, money0(x.price)]); });
-    if (p.discountPct) rows.push(['הנחה', p.discountPct + '%']);
+    // A manual total replaces the calculation, the discount included.
+    if (p.discountPct) rows.push(['הנחה', p.discountPct + '%' + (p.manualPrice !== null && p.manualPrice !== undefined ? ' (לא חל: מחיר ידני)' : '')]);
     if (p.manualPrice !== null && p.manualPrice !== undefined) rows.push(['מחיר ידני', money0(p.manualPrice)]);
     if (rows.length < 2 && !(p.extras || []).length) return '';
     return '<dl class="lines" aria-label="פירוט המחיר">' + rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') +
@@ -2047,13 +2050,18 @@
   function editSnapshot(f) {
     var copy = JSON.parse(JSON.stringify(f));
     delete copy.manualChoice;
-    ['extraNights', 'adults', 'participants', 'discountPct', 'manualPrice'].forEach(function (k) { copy[k] = String(copy[k] === null || copy[k] === undefined ? '' : copy[k]).trim(); });
+    // Numbers by their value ("0300" is 300; text that is not a number as typed).
+    var number = function (v) {
+      var p = parseWhole(v);
+      return p.ok && !p.empty ? String(p.value) : String(v === null || v === undefined ? '' : v).trim();
+    };
+    ['extraNights', 'adults', 'participants', 'discountPct', 'manualPrice'].forEach(function (k) { copy[k] = number(copy[k]); });
     // A cleared discount is no discount: not a change.
     ['discountPct', 'extraNights', 'participants'].forEach(function (k) { if (copy[k] === '') copy[k] = '0'; });
     // Text as the rules read it: trimmed, line breaks as \n.
     var text = function (v) { return String(v === null || v === undefined ? '' : v).replace(/\r\n?/g, '\n').trim(); };
     ['name', 'phone', 'email', 'notes'].forEach(function (k) { copy[k] = text(copy[k]); });
-    copy.extras = copy.extras.map(function (x) { return { label: text(x.label), price: text(x.price) }; });
+    copy.extras = copy.extras.map(function (x) { return { label: text(x.label), price: number(x.price) }; });
     return JSON.stringify(copy);
   }
 
@@ -2128,7 +2136,10 @@
     else if (perr.final) out.manualPrice = EDIT_FIELD_ERRORS.too_high;
     // Amounts and counts typed as something other than a whole number say so in their own words.
     ['discountPct', 'manualPrice', 'extraNights', 'participants'].forEach(function (k) { if (!parseWhole(ed.f[k]).ok) out[k] = BAD_NUMBER; });
-    if (ed.f.extras.some(function (x) { return !parseWhole(x.price).ok; })) out.extras = 'מחיר של שירות: ' + BAD_NUMBER;
+    if (ed.f.extras.some(function (x) { return !parseWhole(x.price).ok; })) {
+      out.extras = 'מחיר של שירות: ' + BAD_NUMBER;
+      out.extrasNumber = true; // only the price cells that are not whole numbers are marked
+    }
     else if (perr.extras && (ed.extrasTouched || ed.saveTried)) out.extras = perr.extras === 'invalid' ? 'לכל שירות צריך תיאור ומחיר בשקלים שלמים (0 ומעלה).' : perr.extras === 'too_long' ? 'פירוט המחיר ארוך מדי לשמירה. לקצר את התיאורים.' : say(perr.extras);
     return out;
   }
@@ -2150,7 +2161,7 @@
     // The services' error points at the rows that cause it; the adults' at its buttons.
     var ed = state.edit;
     if (ed) ed.f.extras.forEach(function (x, i) {
-      var bad = map.extras ? extraBad(x) : { label: false, price: false };
+      var bad = !map.extras ? { label: false, price: false } : map.extrasNumber ? { label: false, price: !parseWhole(x.price).ok } : extraBad(x);
       markEditInvalid($('ef-xl-' + i), bad.label, 'ef-extras-err');
       markEditInvalid($('ef-xp-' + i), bad.price, 'ef-extras-err');
     });
@@ -2206,7 +2217,7 @@
     if (l.base !== null) rows.push(['מחיר בסיס', money0(l.base)]);
     if (l.addedTotal) rows.push(['תוספת לילות', money0(l.addedTotal)]);
     if (l.extrasTotal) rows.push(['שירותים נוספים', money0(l.extrasTotal)]);
-    if (l.discountPct) rows.push(['הנחה ' + l.discountPct + '%', l.discount ? '−' + money0(l.discount) : '—']);
+    if (l.discountPct) rows.push(['הנחה ' + l.discountPct + '%', l.manualPrice !== null ? 'לא חל: מחיר ידני' : l.discount ? '−' + money0(l.discount) : '—']);
     if (l.manualPrice !== null) rows.push(['מחיר ידני', money0(l.manualPrice)]);
     var html = '<h4>תצוגה מקדימה</h4><dl class="lines">' + rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') +
       '<dt class="total">סה"כ</dt><dd class="total">' + (l.final === null ? 'צריך מחיר' : money0(l.final)) + '</dd></dl>';
@@ -2239,7 +2250,7 @@
       (WEDDING[f.stayType] ? editField('participants', 'משתתפי יום, כולל הכלה (0 עד ' + MAX_DAY_PARTICIPANTS + ')', 'text', f.participants, m.participants, NUMERIC + (b.started ? ' disabled' : '')) : '') +
       '<h4>שירותים נוספים ומחיר</h4>' +
       f.extras.map(function (x, i) {
-        var bad = m.extras ? extraBad(x) : { label: false, price: false };
+        var bad = !m.extras ? { label: false, price: false } : m.extrasNumber ? { label: false, price: !parseWhole(x.price).ok } : extraBad(x);
         var inv = function (on) { return on ? ' aria-invalid="true" aria-describedby="ef-extras-err"' : ''; };
         return '<div class="extra-row"><div><label for="ef-xl-' + i + '">שירות ' + (i + 1) + '</label><input id="ef-xl-' + i + '" type="text" data-ef-extra="label" data-i="' + i + '" maxlength="' + EXTRA_LABEL_MAX + '" value="' + esc(x.label) + '"' + inv(bad.label) + '></div>' +
           '<div><label for="ef-xp-' + i + '">מחיר ₪</label><input id="ef-xp-' + i + '" type="text"' + NUMERIC + ' data-ef-extra="price" data-i="' + i + '" value="' + esc(x.price) + '"' + inv(bad.price) + '></div>' +
@@ -2267,9 +2278,14 @@
    */
   function editChoicesBlock(b, ed, pv) {
     var f = ed.f, html = '';
+    // Nothing to choose while a field is wrong (its error says what to fix first), except a wrong
+    // manual total itself, which the add/keep choice replaces.
+    var onlyManualWrong = !pv.p.ok && Object.keys(pv.p.errors).every(function (k) { return k === 'manualPrice'; });
+    if (!pv.p.ok && !onlyManualWrong) return '<div id="edit-choices"></div>';
     var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+    var changed = pv.p.stayChanged || pv.p.extrasChanged;
     // The add/keep pair is about a manual total the booking already has.
-    if (seed.manualPrice !== null && (pv.p.needs === 'manual_choice' || f.manualChoice === 'add' || f.manualChoice === 'keep')) {
+    if (seed.manualPrice !== null && (pv.p.needs === 'manual_choice' || (onlyManualWrong && changed) || f.manualChoice === 'add' || f.manualChoice === 'keep')) {
       var adds = manualAdditions(b, pv);
       html += '<span class="label" id="ef-mc-l">המחיר הידני אחרי השינוי</span><div class="choices" role="group" aria-labelledby="ef-mc-l">' +
         // A shorter stay or fewer services take off what they added: "update by the change". Either way
@@ -2401,7 +2417,7 @@
     if ($('edit-preview')) $('edit-preview').innerHTML = editPreviewInner(b, ed, editPreview(b, ed));
     var pv = editPreview(b, ed);
     ed.saveTried = true;
-    if (!pv.v.ok || !pv.p.ok) { ed.error = 'יש שדות לתקן.'; renderCard(); focusFirst('#booking-card [aria-invalid="true"], #ef-error'); return; }
+    if (!pv.v.ok || !pv.p.ok) { ed.error = 'יש שדות לתקן.'; renderCard(); focusFirst('#booking-card [aria-invalid="true"]:not([disabled]), #ef-error'); return; }
     if (pv.p.needs === 'price_needed' || pv.p.needs === 'manual_choice') { ed.error = EDIT_ERRORS[pv.p.needs]; renderCard(); focusFirst('#ef-error'); return; }
     var email = !!ed.f.email.trim();
     var args = { hash: b.hash, changes: pv.ch, final: pv.p.pricing.final, notifyGuest: email && ed.notifyGuest, sendSummary: email && ed.sendSummary, requestId: requestId() };
@@ -2542,10 +2558,13 @@
       return;
     }
     if (act === 'remove-extra') {
-      ed.f.extras.splice(Number(btn.getAttribute('data-i')), 1);
+      var gone = Number(btn.getAttribute('data-i'));
+      ed.f.extras.splice(gone, 1);
       priceInputsChanged(b, ed);
       renderCard();
-      focusFirst(ed.f.extras.length ? '#ef-xl-0' : '#booking-card [data-edit="add-extra"]');
+      // The row that moved into its place, else the one before it, else "add a service".
+      var at = gone < ed.f.extras.length ? gone : gone - 1;
+      focusFirst(at >= 0 ? '#ef-xl-' + at : '#booking-card [data-edit="add-extra"]');
       return;
     }
     var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
