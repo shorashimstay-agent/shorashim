@@ -25,7 +25,7 @@ function booking(extra: Record<string, unknown> = {}) {
   };
 }
 
-async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: Array<Record<string, unknown>>; decide?: Record<string, unknown> } = {}) {
+async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: Array<Record<string, unknown>>; decide?: Record<string, unknown>; found?: unknown[] } = {}) {
   const calls: Array<{ op: string; id: string; decision: string; args: any }> = [];
   const summaryAnswers = [...(opts.summary ?? [{ ok: true, emailed: true }])];
   await page.addInitScript((url) => {
@@ -47,6 +47,9 @@ async function fakeConsole(page: Page, opts: { bookings?: unknown[]; summary?: A
     calls.push({ op: body.op, id: body.id, decision: body.decision, args: body.args });
     if (body.op === 'decide') return route.fulfill({ json: opts.decide ?? { ok: true, result: 'approved', invited: true, emailed: true, ref: '1001', whatsapp: 'https://wa.me/972501234567?text=x', nights: 2 } });
     if (body.op === 'sendSummary') return route.fulfill({ json: summaryAnswers.shift() ?? { ok: true, emailed: true } });
+    if (body.op === 'searchBookings') return route.fulfill({ json: { ok: true, results: (opts.found ?? []).filter((x: any) => x.ref === body.args.q || x.name.includes(body.args.q)), more: false } });
+    if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: (opts.found ?? []).find((x: any) => x.ref === body.args.ref) } });
+    if (body.op === 'assignNumber') return route.fulfill({ json: { ok: true, ref: '1050', refAlias: 'SH-OLD12' } });
     if (body.op === 'block') return route.fulfill({ json: { ok: true, result: 'booked', kind: 'phone', id: 'ph-1', start: body.args.start, end: body.args.end, nights: 1, snapshot: true, invited: true, emailed: true, ref: '1003', whatsapp: 'https://wa.me/972501111111?text=x' } });
     return route.fulfill({ json: { ok: false, error: 'bad_request' } });
   });
@@ -224,4 +227,62 @@ test('a booking with the summary button still fits a 320px phone', async ({ page
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no horizontal scroll').toBe(true);
   const who = await page.locator('#screen-bookings .item .who').first().boundingBox();
   expect(who!.width, 'the name keeps a readable width').toBeGreaterThan(90);
+});
+
+// ---- P3: search, the booking card, numbering, names on the calendar.
+const FOUND = [
+  { kind: 'booking', id: 'b-1', ref: '1001', refAlias: '', name: 'מרים כהן', stayLabel: 'חופשה זוגית', start: '2026-12-10', end: '2026-12-12', status: 'מאושרת', phone: '0501234567', email: 'm@example.com', estimate: 2100, agreedPrice: 1990, numbered: true, adults: 2, participants: 0, nights: 2, source: 'website' },
+  { kind: 'booking', id: 'b-2', ref: 'SH-OLD12', refAlias: '', name: 'מרים לוי', stayLabel: 'חופשה זוגית', start: '2027-01-10', end: '2027-01-11', status: 'מאושרת', phone: '0507654321', email: '', estimate: 900, numbered: false, adults: 2, participants: 0, nights: 1, source: 'website' },
+];
+
+test('search by name lists the matches; a result opens its card; an old booking gets a number', async ({ page }) => {
+  const calls = await fakeConsole(page, { found: FOUND });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByLabel('חיפוש הזמנה לפי מספר או שם').fill('מרים');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  const results = page.locator('#search-results');
+  await expect(results).toContainText('2 תוצאות');
+  await expect(results.getByRole('button')).toHaveCount(2);
+  await axe(page);
+  await results.getByRole('button', { name: /מרים כהן/ }).click();
+  const card = page.locator('#booking-card');
+  await expect(card.getByRole('heading', { name: 'מרים כהן' })).toBeFocused();
+  await expect(card).toContainText('1001');
+  await expect(card).toContainText('מחיר מוסכם');
+  await expect(card).toContainText('₪1,990');
+  await expect(card.getByRole('button', { name: 'הקצאת מספר' }), 'a numbered booking has nothing to assign').toHaveCount(0);
+  await axe(page);
+  await page.getByLabel('חיפוש הזמנה לפי מספר או שם').fill('SH-OLD12');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  await results.getByRole('button', { name: /מרים לוי/ }).click();
+  await card.getByRole('button', { name: 'הקצאת מספר' }).click();
+  await expect(card).toContainText('הוקצה מספר 1050.');
+  await expect(card).toContainText('1050 (קודם: SH-OLD12)');
+  expect(calls.filter((c) => c.op === 'assignNumber')).toHaveLength(1);
+});
+
+test('search: too short, and nothing found, are said plainly', async ({ page }) => {
+  await fakeConsole(page, { found: FOUND });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByLabel('חיפוש הזמנה לפי מספר או שם').fill('מ');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  await expect(page.locator('#search-results')).toContainText('כתבו לפחות שני תווים');
+  await page.getByLabel('חיפוש הזמנה לפי מספר או שם').fill('אין כזה');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  await expect(page.locator('#search-results')).toContainText('לא נמצאו הזמנות');
+});
+
+test('the calendar shows the guest\'s first name on booked nights, and a booking in the list opens its card', async ({ page }) => {
+  await fakeConsole(page, { bookings: [booking()], found: [{ ...FOUND[0], id: 'book-1', ref: '1002', name: 'רון בדיקה' }] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
+  const day = page.locator('[data-date="2026-12-10"]');
+  for (let i = 0; i < 3 && !(await day.count()); i++) await page.getByRole('button', { name: 'החודש הבא' }).click();
+  await expect(day.locator('.who')).toHaveText('רון');
+  await expect(day).toHaveAttribute('aria-label', /רון בדיקה/);
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(page.locator('#booking-card')).toContainText('1002');
 });

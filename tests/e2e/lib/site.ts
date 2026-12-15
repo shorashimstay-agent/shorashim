@@ -82,7 +82,8 @@ export async function submitBooking(page: Page, g: GuestForm): Promise<string> {
   await page.locator('#submit-booking-request').click();
   const success = booking.getByText('מספר הבקשה:');
   await expect(success).toBeVisible({ timeout: 150_000 });
-  const ref = (await success.textContent())?.match(/SH-[A-Z0-9]{5}/)?.[0];
+  // Numbers are digits since P3 ("SH-XXXXX" before it); the dates on the same line hold digits too.
+  const ref = (await success.textContent())?.match(/מספר הבקשה:\s*(SH-[A-Z0-9]{5}|\d+)/)?.[1];
   if (!ref) throw new Error('no request reference on the success screen');
   return ref;
 }

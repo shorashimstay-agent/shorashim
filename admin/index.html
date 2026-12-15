@@ -96,6 +96,13 @@
   .pill.plain { background: var(--sand); color: #4A453E; border-color: var(--line); }
   .warnline { font-size: 14px; color: var(--bad); margin: 0 0 12px; }
   .confirm label { display: block; font-size: 13px; margin: 10px 0 4px; }
+  .search { margin: 0 0 14px; }
+  .search label { display: block; font-size: 13px; margin: 0 0 6px; }
+  .search .row { display: flex; gap: 8px; }
+  .search input { flex: 1; min-width: 0; min-height: 44px; padding: 9px 10px; font: inherit; font-size: 16px; border: 1px solid #CFC4B4; border-radius: 2px; background: #fff; color: var(--ink); }
+  .linkish { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; min-height: 24px; }
+  .result-btn { display: block; width: 100%; text-align: start; background: var(--paper); border: 1px solid var(--line); padding: 10px 12px; min-height: 44px; font: inherit; color: var(--ink); cursor: pointer; margin: 0 0 6px; }
+  .day .who { top: 18px; bottom: auto; font-size: 9px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 2px; }
   .confirm input[type=number] { width: 100%; max-width: 220px; min-height: 44px; padding: 9px 10px; font: inherit; font-size: 16px; border: 1px solid #CFC4B4; border-radius: 2px; background: #fff; color: var(--ink); }
   .blockform label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; letter-spacing: 0; color: var(--ink); min-height: 44px; }
   .actions { display: grid; grid-template-columns: 1fr 1fr 52px; gap: 8px; }
@@ -311,6 +318,14 @@
         <h2 id="h-bookings">הזמנות</h2>
         <p class="sub">הזמנות מהאתר ומהטלפון, ותאריכים סגורים. לסגירת תאריכים: לשונית יומן.</p>
       </div>
+      <form class="search" id="search-form" role="search" novalidate>
+        <label for="search-q">חיפוש הזמנה לפי מספר או שם</label>
+        <div class="row"><input id="search-q" type="search" autocomplete="off" maxlength="80" aria-describedby="search-hint">
+        <button type="submit" class="btn primary">חיפוש</button></div>
+        <p class="hint" id="search-hint">מספר הזמנה (כמו 1024 או SH-AB12C), או שם מלא או חלקי.</p>
+      </form>
+      <div id="search-results" aria-live="polite"></div>
+      <div id="booking-card"></div>
       <div id="cancel-panel"></div>
       <h3 class="tag">קרובות</h3>
       <ul class="list" id="bookings-upcoming"></ul>
@@ -986,6 +1001,9 @@
         else if (b.end && date === b.end) { cls += ' co'; mark = '<span class="mark" aria-hidden="true">יציאה</span>'; label += ' · יום היציאה'; }
       }
       if (cls.indexOf('block') === 0 || cls.indexOf('tent') === 0) mark = mark || '<span class="mark" aria-hidden="true">🔒</span>';
+      // The guest's first name on a booked or held night (dashboard only; the label above has the full name).
+      var guest = k.length && (k[0].booking ? k[0].booking.name : k[0].request ? k[0].request.name : '');
+      if (guest) mark += '<span class="mark who" aria-hidden="true">' + esc(String(guest).split(' ')[0].slice(0, 10)) + '</span>';
       html += '<button type="button" class="day ' + cls + (date === d.today ? ' today' : '') + (date < d.today ? ' past' : '') + '" data-date="' + date + '" aria-label="' + esc(label) + '" aria-pressed="' + pressed + '">' + day + mark + '</button>';
     }
     $('cal').innerHTML = html;
@@ -1426,7 +1444,7 @@
     var what = [stayText(b), nightsText(b.nights), b.stayLabel, adultsText(b.adults), participantsText(b.participants), b.kind === 'phone' && b.estimate ? money(b.estimate) : b.agreedPrice ? 'מחיר מוסכם ' + money(b.agreedPrice) : ''].filter(Boolean).join(' · ');
     var pill = KIND_PILL[b.kind] || KIND_PILL.manual;
     return '<li class="item" data-booking-ref="' + esc(b.ref) + '">' + dateTile(b.stay ? b.stay.start.slice(0, 10) : b.start) +
-      '<div><p class="who">' + esc(guest ? b.name || b.title : b.title) + '</p><p class="what">' + esc(what) + '</p>' +
+      '<div><p class="who">' + (guest && b.ref ? '<button type="button" class="linkish" data-open-ref="' + esc(b.ref) + '" data-open-id="' + esc(b.id) + '">' + esc(b.name || b.title) + '</button>' : esc(guest ? b.name || b.title : b.title)) + '</p><p class="what">' + esc(what) + '</p>' +
       (b.phone ? '<p class="what"><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a>' + (b.email ? ' · <span dir="ltr">' + esc(b.email) + '</span>' : '') + '</p>' : '') +
       (b.notes ? '<p class="what">' + esc(b.notes) + '</p>' : '') +
       (b.ref ? '<p class="what ref">' + esc(b.ref) + '</p>' : '') +
@@ -1619,6 +1637,88 @@
         focusFirst('#screen-bookings [data-summary="' + CSS.escape(id) + '"]');
       });
   }
+
+  // ---- Search and the booking card (backend: apps-script/src/Bookings.js). Read-only, except
+  // giving an older booking a number.
+  var STATUS_PILL = { 'ממתינה לאישור': 'warn', 'פג תוקף': 'plain', 'מאושרת': 'ok', 'הסתיימה': 'plain', 'בוטלה': 'plain' };
+  function statusPill(status) {
+    return '<span class="pill ' + (STATUS_PILL[status] || 'plain') + '">' + esc(status) + '</span>';
+  }
+  function datesOf(x) {
+    return /^\d{4}-/.test(x.start || '') ? range(x.start, x.end) : esc((x.start || '') + (x.end ? ' – ' + x.end : ''));
+  }
+  $('search-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var q = $('search-q').value.trim();
+    if (q.length < 2) { $('search-results').innerHTML = '<p class="warnline">כתבו לפחות שני תווים.</p>'; return; }
+    $('search-results').innerHTML = '<p class="what">מחפשים…</p>';
+    call('searchBookings', { args: { q: q } }).then(function (res) {
+      if (!res.ok) { $('search-results').innerHTML = '<p class="warnline">החיפוש לא הצליח. נסו שוב.</p>'; return; }
+      if (!res.results.length) { $('search-results').innerHTML = '<p class="what">לא נמצאו הזמנות.</p>'; return; }
+      $('search-results').innerHTML = '<p class="what">' + res.results.length + (res.more ? '+' : '') + ' תוצאות</p>' +
+        res.results.map(function (x) {
+          return '<button type="button" class="result-btn" data-open-ref="' + esc(x.ref) + '" data-open-id="' + esc(x.id) + '">' +
+            '<b>' + esc(x.name || '—') + '</b> · ' + esc(x.ref || 'ללא מספר') + (x.refAlias ? ' (' + esc(x.refAlias) + ')' : '') + '<br>' +
+            esc(x.stayLabel) + ' · ' + datesOf(x) + ' ' + statusPill(x.status) + '</button>';
+        }).join('');
+    }, function () { $('search-results').innerHTML = '<p class="warnline">אין חיבור. נסו שוב.</p>'; });
+  });
+  function openBooking(ref, id) {
+    $('booking-card').innerHTML = '<div class="panel"><p class="what">טוענים…</p></div>';
+    call('getBooking', { id: id, args: { ref: ref } }).then(function (res) {
+      if (!res.ok) { $('booking-card').innerHTML = '<div class="panel"><p class="warnline">ההזמנה לא נמצאה.</p></div>'; return; }
+      state.card = res.booking;
+      renderCard();
+      var h = document.querySelector('#booking-card h3');
+      if (h) { h.setAttribute('tabindex', '-1'); h.focus(); }
+    }, function () { $('booking-card').innerHTML = '<div class="panel"><p class="warnline">אין חיבור. נסו שוב.</p></div>'; });
+  }
+  function renderCard() {
+    var b = state.card;
+    if (!b) { $('booking-card').innerHTML = ''; return; }
+    var number = (b.ref || 'ללא מספר') + (b.refAlias ? ' (קודם: ' + b.refAlias + ')' : '');
+    var html = '<div class="panel" role="region" aria-labelledby="card-h"><h3 id="card-h">' + esc(b.name || 'הזמנה') + '</h3><dl class="meta">' +
+      '<div><dt>מספר הזמנה</dt><dd dir="ltr">' + esc(number) + '</dd></div>' +
+      '<div><dt>מצב</dt><dd>' + statusPill(b.status) + '</dd></div>' +
+      (b.stayLabel ? '<div><dt>מסלול</dt><dd>' + esc(b.stayLabel) + '</dd></div>' : '') +
+      '<div><dt>תאריכים</dt><dd>' + datesOf(b) + (b.nights ? ' · ' + nightsText(Number(b.nights)) : '') + '</dd></div>' +
+      (b.adults ? '<div><dt>אורחים</dt><dd>' + [adultsText(b.adults), participantsText(b.participants)].filter(Boolean).join(' · ') + '</dd></div>' : '') +
+      (b.agreedPrice ? '<div><dt>מחיר מוסכם</dt><dd>' + money(b.agreedPrice) + '</dd></div>' : b.estimate ? '<div><dt>' + (b.source === 'console' ? 'מחיר' : 'הערכת מחיר') + '</dt><dd>' + money(b.estimate) + '</dd></div>' : '') +
+      (b.price ? '<div><dt>מחיר</dt><dd>' + esc(b.price) + '</dd></div>' : '') +
+      (b.phone ? '<div><dt>טלפון</dt><dd><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a></dd></div>' : '') +
+      (b.email ? '<div><dt>אימייל</dt><dd dir="ltr">' + esc(b.email) + '</dd></div>' : '') +
+      (b.cancelledAt ? '<div><dt>בוטלה</dt><dd>' + esc(b.cancelledAt) + (b.cancelledBy ? ' · ביוזמת ' + esc(b.cancelledBy) : '') + '</dd></div>' : '') +
+      '</dl>' +
+      (b.notes ? '<div class="note">' + esc(b.notes) + '</div>' : '') +
+      (b.internalNote ? '<div class="note">הערה פנימית: ' + esc(b.internalNote) + '</div>' : '') +
+      (b.summaryPending ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה.</p>' : '') +
+      (state.cardNote ? '<p class="what">' + esc(state.cardNote) + '</p>' : '') +
+      '<div class="actions">' +
+      (b.kind === 'booking' && !b.numbered ? '<button type="button" class="btn quiet" data-card="number"' + (state.cardBusy ? ' aria-disabled="true"' : '') + '>הקצאת מספר</button>' : '') +
+      (b.whatsapp ? '<a class="btn wa icon" href="' + esc(b.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(b.name) + '">' + waIcon() + '</a>' : '') +
+      '<button type="button" class="btn quiet" data-card="close">סגירה</button></div></div>';
+    $('booking-card').innerHTML = html;
+  }
+  $('screen-bookings').addEventListener('click', function (e) {
+    var open = e.target.closest('[data-open-ref]');
+    if (open) { state.cardNote = ''; return openBooking(open.getAttribute('data-open-ref'), open.getAttribute('data-open-id')); }
+    var act = e.target.closest('[data-card]');
+    if (!act) return;
+    if (act.getAttribute('data-card') === 'close') { state.card = null; state.cardNote = ''; renderCard(); focusFirst('#search-q'); return; }
+    if (act.getAttribute('data-card') === 'number' && !state.cardBusy) {
+      var b = state.card;
+      state.cardBusy = true;
+      call('assignNumber', { id: b.id, args: { requestId: requestId() } }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+        state.cardBusy = false;
+        if (res.ok) { b.refAlias = res.refAlias || b.ref; b.ref = res.ref; b.numbered = true; state.cardNote = 'הוקצה מספר ' + res.ref + '.'; }
+        else state.cardNote = 'לא הצלחנו להקצות מספר. נסו שוב.';
+        renderCard();
+        announce(state.cardNote);
+        focusFirst('#booking-card [data-card="close"]');
+        if (res.ok) load(true);
+      });
+    }
+  });
 
   /** A closed date in the bookings tab: what closed it, and a reopen button with a second tap. */
   function blockItem(b) {
@@ -1943,8 +2043,11 @@
       if ($('pc-avail')) $('pc-avail').textContent = text;
       if (state.pavail.spoken) { clearTimeout(state.pquoteTimer); var said = state.pavail.spoken; state.pquoteTimer = setTimeout(function () { announce(said + '. ' + text); }, 300); }
     }, function () {
+      // Said aloud too (it was only on screen): the network or the backend failed.
+      var failed = state.pavail && state.pavail.key === key ? state.pavail.spoken : '';
       if (state.pavail && state.pavail.key === key) state.pavail = null;
       if ($('pc-avail')) $('pc-avail').textContent = 'לא ניתן לבדוק זמינות כרגע';
+      if (failed) { clearTimeout(state.pquoteTimer); state.pquoteTimer = setTimeout(function () { announce(failed + '. לא ניתן לבדוק זמינות כרגע'); }, 300); }
     });
   }
 
@@ -1989,8 +2092,11 @@
       if ($('pc-avail')) $('pc-avail').textContent = text;
       if (state.pavail.spoken) { clearTimeout(state.pquoteTimer); var said = state.pavail.spoken; state.pquoteTimer = setTimeout(function () { announce(said + '. ' + text); }, 300); }
     }, function () {
+      // Said aloud too (it was only on screen): the network or the backend failed.
+      var failed = state.pavail && state.pavail.key === key ? state.pavail.spoken : '';
       if (state.pavail && state.pavail.key === key) state.pavail = null;
       if ($('pc-avail')) $('pc-avail').textContent = 'לא ניתן לבדוק זמינות כרגע';
+      if (failed) { clearTimeout(state.pquoteTimer); state.pquoteTimer = setTimeout(function () { announce(failed + '. לא ניתן לבדוק זמינות כרגע'); }, 300); }
     });
   }
 
