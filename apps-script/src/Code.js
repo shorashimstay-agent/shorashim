@@ -1618,7 +1618,7 @@ function closeDates_(args) {
   if (c.kind === 'phone') {
     result.ref = ref;
     result.invited = !!c.email;
-    result.whatsapp = waLink_(c.phone, 'שלום ' + c.name + ', ההזמנה שלך בשורשים נקבעה (' + stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end }) + '). מחכים לכם!');
+    result.whatsapp = waLink_(c.phone, 'שלום ' + c.name + ', ההזמנה שלך בשורשים נקבעה (' + stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end }) + '). מחכים לכם! פרטים על השמירה והשימוש במידע שלכם: https://shorashimstay.com/privacy/');
     // The summary only when the owner ticked it; an older console page sends no flag and gets none.
     if (c.email && args.sendSummary === true) {
       // From the event body just written: a re-read that fails must not turn a saved booking into an error.

@@ -74,7 +74,7 @@ test('the summary price line: agreed total, a console price, a labelled estimate
   const agreed = JSON.stringify({ final: 3800, agreed: true });
   assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 3400 }, { pricing: agreed })], ['מחיר כולל', '₪3,800']);
   assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'console' })], ['מחיר כולל', '₪1,200']);
-  assert.match(ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'website' })[1], /^הערכת מחיר לפי האתר: ₪1,200\. המחיר הסופי כפי שסוכם איתך\.$/);
+  assert.match(ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'website' })[1], /^הערכת מחיר לפי האתר: ₪1,200\. המחיר הסופי ייקבע איתך\.$/);
   assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 0 }, { source: 'console' })], ['מחיר', 'המחיר ייקבע איתך']);
   assert.deepEqual([...ctx.summaryPriceRow_({}, { pricing: JSON.stringify({ final: 0, agreed: true }) })], ['מחיר', 'המחיר ייקבע איתך']);
 });
