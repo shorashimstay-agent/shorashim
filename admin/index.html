@@ -99,6 +99,12 @@
   .pill.ota { background: var(--ota); color: var(--ota-ink); border-color: #B9CBDD; }
   .pill.plain { background: var(--sand); color: #4A453E; border-color: var(--line); }
   .warnline { font-size: 14px; color: var(--bad); margin: 0 0 12px; }
+  /* The booking and payment labels (P6): text with a prefix, never colour alone. */
+  .labels { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; }
+  ul.pays { list-style: none; padding: 0; margin: 6px 0 10px; font-size: 14px; }
+  ul.pays li { padding: 8px 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+  ul.pays .voided { text-decoration: line-through; color: var(--muted); }
+  ul.pays .voidbox { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex-basis: 100%; }
   .confirm label { display: block; font-size: 13px; margin: 10px 0 4px; }
   .search { margin: 0 0 14px; }
   .search label { display: block; font-size: 13px; margin: 0 0 6px; }
@@ -182,7 +188,7 @@
   .blockform input[type=date] { width: 100%; max-width: 260px; min-height: 44px; padding: 9px 10px; font: inherit; font-size: 16px; border: 1px solid #CFC4B4; border-radius: 2px; background: #fff; color: var(--ink); }
   .blockform input:disabled { background: var(--bg); color: #6B6459; }
   /* Editing a booking (P5): the sections, the extra services' rows and the price preview. */
-  .panel.editform { background: var(--paper); }
+  .panel.editform, .panel.payform { background: var(--paper); }
   .editform h4 { font-family: var(--serif); font-weight: 400; font-size: 17px; margin: 20px 0 2px; }
   .extra-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px auto; gap: 6px; align-items: end; }
   .extra-row label { margin-top: 8px; }
@@ -356,6 +362,7 @@
       <div id="search-results" aria-live="polite"></div>
       <div id="booking-card"></div>
       <div id="cancel-panel"></div>
+      <p class="warnline" id="payments-warn" role="status" hidden>⚠ התשלומים לא נטענו, ולכן אין ברשימות תוויות תשלום. נסו לרענן.</p>
       <h3 class="tag">קרובות</h3>
       <ul class="list" id="bookings-upcoming"></ul>
       <h3 class="tag">תאריכים סגורים</h3>
@@ -417,7 +424,8 @@
   // and the web app: one place for the price logic.
   import { WHATSAPP_NUMBER } from '../shared/contact.js';
   import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT,
-    priceEdit, validateEdit, seedPricing, cleanLabel, EXTRA_PRICE_MAX, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX } from '../shared/rules.js';
+    priceEdit, validateEdit, seedPricing, cleanLabel, EXTRA_PRICE_MAX, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX,
+    money as moneyOf, validatePayment, PAYMENT_METHODS, PAYMENT_KINDS, PAYMENT_AMOUNT_MAX } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
   var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {} };
   // The owner email's button opens /admin/?request=<event id>&ref=<reference>: that request is shown
@@ -474,7 +482,7 @@
     attempt = attempt || 1;
     var controller = new AbortController();
     // A decision, closing or cancellation can take a while (the lock, the calendar, the sheets); other calls answer faster.
-    var timer = setTimeout(function () { controller.abort(); }, body.op === 'decide' || body.op === 'block' || body.op === 'cancelBooking' || body.op === 'sendSummary' || body.op === 'updateBooking' || body.op === 'updateRequest' ? 60000 : 30000);
+    var timer = setTimeout(function () { controller.abort(); }, body.op === 'decide' || body.op === 'block' || body.op === 'cancelBooking' || body.op === 'sendSummary' || body.op === 'updateBooking' || body.op === 'updateRequest' || body.op === 'addPayment' || body.op === 'voidPayment' ? 60000 : 30000);
     return fetch(API, { method: 'POST', body: JSON.stringify(body), signal: controller.signal })
       .then(function (res) { return res.json(); })
       .then(function (data) {
@@ -1669,6 +1677,7 @@
     if (b.kind === 'phone' && b.origin && ORIGINS[b.origin]) pill = ['plain', ORIGINS[b.origin]];
     return '<li class="item" data-booking-ref="' + esc(b.ref) + '">' + dateTile(b.stay ? b.stay.start.slice(0, 10) : b.start) +
       '<div><p class="who">' + (guest && b.ref ? '<button type="button" class="linkish" data-open-ref="' + esc(b.ref) + '" data-open-id="' + esc(b.id) + '">' + esc(b.name || b.title) + '</button>' : esc(guest ? b.name || b.title : b.title)) + '</p><p class="what">' + esc(what) + '</p>' +
+      (guest ? '<p class="labels">' + statusPill(b.status || (b.end < state.data.today ? 'הסתיימה' : 'מאושרת')) + paymentPill(b.payment) + '</p>' : '') +
       (b.phone ? '<p class="what"><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a>' + (b.email ? ' · <span dir="ltr">' + esc(b.email) + '</span>' : '') + '</p>' : '') +
       (b.notes ? '<p class="what">' + esc(b.notes) + '</p>' : '') +
       (b.internalNote ? '<p class="what">הערה פנימית: ' + esc(b.internalNote) + '</p>' : '') +
@@ -1738,6 +1747,7 @@
       '<span class="label" id="cf-by-l">מי ביקש לבטל</span><div class="choices" role="group" aria-labelledby="cf-by-l">' +
       choice('by', 'guest', c.by, 'האורח') + choice('by', 'us', c.by, 'אנחנו') + '</div>';
     if (c.by && b.cancelFees) html += '<p class="where" id="cf-fee"><b>דמי ביטול לפי התנאים:</b> ' + esc(feeLine(b.cancelFees[c.by], priceEstimated(b))) + ' לידיעה בלבד: המערכת לא גובה תשלום. מחושב לשעת טעינת הרשימה; הביטול מחשב שוב לפי שעת הביצוע.</p>';
+    if (b.payable) html += '<p class="where" id="cf-paid">' + esc(cancelPaidLine(b, c.by && b.cancelFees ? b.cancelFees[c.by] : null)) + '</p>';
     if (b.email) {
       html += '<span class="label" id="cf-notify-l">לשלוח לאורח מייל ביטול מיומן Google אל <span dir="ltr">' + esc(b.email) + '</span>?</span><div class="choices" role="group" aria-labelledby="cf-notify-l">' +
         choice('notify', 'yes', c.notify === true ? 'yes' : c.notify === false ? 'no' : '', 'כן, לשלוח') + choice('notify', 'no', c.notify === true ? 'yes' : c.notify === false ? 'no' : '', 'לא לשלוח') + '</div>';
@@ -1750,6 +1760,17 @@
     el.innerHTML = html;
   }
 
+  /** Beside the fee: what was paid (the ledger), and the credit to return or the fee still owed. */
+  function cancelPaidLine(b, fee) {
+    if (b.paid === null || b.paid === undefined) return 'התשלומים לא נטענו, ולכן לא ידוע כמה שולם.';
+    var text = 'שולם עד כה: ' + money0(b.paid) + '.';
+    var due = fee ? (fee.fee === null ? (fee.band === 'ours' || fee.band === 'free' ? 0 : null) : fee.fee) : null;
+    if (due === null) return text;
+    if (b.paid > due) return text + ' זיכוי להחזרה לאורח: ' + money0(b.paid - due) + '.';
+    if (due > b.paid) return text + ' יתרה לגבייה: ' + money0(due - b.paid) + '.';
+    return text;
+  }
+
   function cancelResult(r) {
     var html = '<div class="result ok" id="cancel-result"><p class="title">✓ ההזמנה של ' + esc(r.name) + ' בוטלה</p><p>' + stayText(r) + ' · ' + nightsText(r.nights) + (r.ref ? ' · ' + esc(r.ref) : '') + '</p>' +
       '<ul class="prop"><li>יומן ההזמנות של Google<span class="pill ok">נמחקה</span></li>' +
@@ -1757,6 +1778,7 @@
       '<li>האתר<span class="pill ' + (r.snapshot ? 'ok">התאריכים פנויים' : 'warn">יתעדכן תוך כמה דקות') + '</span></li>' +
       '<li>מייל לאורח<span class="pill ' + (r.emailed ? 'ok">נשלח' : 'plain">לא נשלח') + '</span></li></ul>' +
       '<p>דמי ביטול לפי התנאים: ' + esc(feeLine(r.fee, r.estimated)) + '</p>' +
+      (r.paid !== undefined && r.paid !== null ? '<p>שולם עד הביטול: ' + money0(r.paid) + '. החזר לאורח נרשם בכרטיס ההזמנה שבוטלה (חיפוש לפי המספר).</p>' : '') +
       (r.whatsapp ? '<a class="btn wa primary" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener">' + waIcon() + 'שליחת הודעת ביטול ב-WhatsApp</a> ' : '') +
       '<div class="actions" style="margin-top:10px"><button type="button" class="btn primary" data-cancel="done">סיום</button></div></div>';
     return html;
@@ -1880,8 +1902,14 @@
   // ---- Search and the booking card (backend: apps-script/src/Bookings.js). Read-only, except
   // giving an older booking a number.
   var STATUS_PILL = { 'ממתינה לאישור': 'warn', 'פג תוקף': 'plain', 'מאושרת': 'ok', 'הסתיימה': 'plain', 'בוטלה': 'plain' };
+  var PILL_TONES = { ok: 1, warn: 1, bad: 1, ota: 1, plain: 1 };
+  /** The booking status label, "הזמנה: …" (its colours as before). */
   function statusPill(status) {
-    return '<span class="pill ' + (STATUS_PILL[status] || 'plain') + '">' + esc(status) + '</span>';
+    return '<span class="pill ' + (STATUS_PILL[status] || 'plain') + '">הזמנה: ' + esc(status) + '</span>';
+  }
+  /** The payment label, "תשלום: …", or nothing (no label from the backend, or one that could not be read). */
+  function paymentPill(p) {
+    return p && p.label ? ' <span class="pill ' + (PILL_TONES[p.tone] ? p.tone : 'plain') + '">תשלום: ' + esc(p.label) + '</span>' : '';
   }
   function datesOf(x) {
     return /^\d{4}-/.test(x.start || '') ? range(x.start, x.end) : esc((x.start || '') + (x.end ? ' – ' + x.end : ''));
@@ -1898,11 +1926,12 @@
         res.results.map(function (x) {
           return '<button type="button" class="result-btn" data-open-ref="' + esc(x.ref) + '" data-open-id="' + esc(x.id) + '">' +
             '<b>' + esc(x.name || '—') + '</b> · ' + (x.ref ? '<span dir="ltr">' + esc(x.ref) + '</span>' : 'ללא מספר') + (x.refAlias ? ' (<span dir="ltr">' + esc(x.refAlias) + '</span>)' : '') + '<br>' +
-            esc(x.stayLabel) + ' · ' + datesOf(x) + ' ' + statusPill(x.status) + '</button>';
-        }).join('');
+            esc(x.stayLabel) + ' · ' + datesOf(x) + ' ' + statusPill(x.status) + paymentPill(x.payment) + '</button>';
+        }).join('') + (res.paymentsError ? '<p class="warnline">⚠ התשלומים לא נטענו, ולכן אין כאן תוויות תשלום.</p>' : '');
     }, function () { $('search-results').innerHTML = '<p class="warnline">אין חיבור. נסו שוב.</p>'; });
   });
   function openBooking(ref, id, opener) {
+    parkUncertainPayment();
     var seq = state.cardSeq = (state.cardSeq || 0) + 1;
     state.cardOpener = opener || null;
     state.card = null; // answers for the previous card no longer apply
@@ -1919,6 +1948,7 @@
       loadHistory(res.booking);
       var h = document.querySelector('#booking-card h3');
       if (h) { h.setAttribute('tabindex', '-1'); h.focus(); }
+      checkPayPending(res.booking);
     }, function () { if (seq === state.cardSeq) $('booking-card').innerHTML = '<div class="panel"><p class="warnline">אין חיבור. נסו שוב.</p></div>'; });
   }
   function renderCard() {
@@ -1927,17 +1957,17 @@
     var number = (b.ref ? '<span dir="ltr">' + esc(b.ref) + '</span>' : 'ללא מספר') + (b.refAlias ? ' (קודם: <span dir="ltr">' + esc(b.refAlias) + '</span>)' : '');
     var html = '<div class="panel" role="region" aria-labelledby="card-h"><h3 id="card-h" tabindex="-1">' + esc(b.name || 'הזמנה') + '</h3><dl class="meta">' +
       '<div><dt>מספר הזמנה</dt><dd>' + number + '</dd></div>' +
-      '<div><dt>מצב</dt><dd>' + statusPill(b.status) + '</dd></div>' +
+      '<div><dt>מצב</dt><dd class="labels">' + statusPill(b.status) + paymentPill(cardPaymentLabel(b)) + '</dd></div>' +
       (b.stayLabel ? '<div><dt>מסלול</dt><dd>' + esc(b.stayLabel) + '</dd></div>' : '') +
       '<div><dt>תאריכים</dt><dd>' + datesOf(b) + (b.nights ? ' · ' + nightsText(Number(b.nights)) : '') + '</dd></div>' +
       (b.adults ? '<div><dt>אורחים</dt><dd>' + [adultsText(b.adults), participantsText(b.participants)].filter(Boolean).join(' · ') + '</dd></div>' : '') +
-      cardPrice(b) +
+      (b.payable ? '' : cardPrice(b)) +
       (b.price ? '<div><dt>מחיר</dt><dd>' + esc(b.price) + '</dd></div>' : '') +
       (b.phone ? '<div><dt>טלפון</dt><dd><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a></dd></div>' : '') +
       (b.email ? '<div><dt>אימייל</dt><dd dir="ltr">' + esc(b.email) + '</dd></div>' : '') +
       (b.cancelledAt ? '<div><dt>בוטלה</dt><dd>' + esc(b.cancelledAt) + (b.cancelledBy ? ' · ביוזמת ' + esc(b.cancelledBy) : '') + '</dd></div>' : '') +
       (b.origin && ORIGINS[b.origin] ? '<div><dt>מקור</dt><dd>' + esc(ORIGINS[b.origin]) + '</dd></div>' : '') +
-      '</dl>' + priceBreakdown(b) +
+      '</dl>' + (b.payable ? moneyBlock(b) : priceBreakdown(b)) +
       (b.notes ? '<div class="note">' + esc(b.notes) + '</div>' : '') +
       (state.editResult && state.editResult.id === b.id ? editResultBlock(b) : '') +
       (b.invitePending ? '<p class="warnline">⚠ הזימון ליומן לכתובת המעודכנת עוד לא נשלח.</p><button type="button" class="btn" data-edit="invite">לשלוח את הזימון שוב</button>' : '') +
@@ -1997,6 +2027,323 @@
     var box = $('card-history');
     if (box) box.innerHTML = historyBlock();
   }
+
+  // ---- Payments (backend: addPayment_ and voidPayment_ in apps-script/src/Payments.js; the balance and
+  // the payment status: money in shared/rules.js, the same function the backend runs). Every form (and
+  // every void confirm) gets a new requestId when it opens; the same one is kept through an uncertain
+  // answer (no answer, in_progress, a server error), and a new one after any definite answer.
+
+  var PAY_DEFINITE = ['bad_request', 'invalid', 'not_a_booking', 'too_much', 'id_reused', 'already_voided'];
+  var PAY_FIELD_ERRORS = {
+    amount: { required: 'הזינו סכום.', invalid: 'סכום: מספר שלם בין 1 ל-' + PAYMENT_AMOUNT_MAX.toLocaleString('en-US') + '.' },
+    date: { required: 'בחרו תאריך.', invalid: 'התאריך לא תקין.', future: 'התאריך עוד לא הגיע.', too_early: 'התאריך מוקדם ביותר משנה מיום ההזמנה. בדקו את השנה.' },
+    method: { required: 'בחרו אמצעי תשלום.', invalid: 'בחרו אמצעי תשלום מהרשימה.' },
+    kind: { invalid: 'בחרו תשלום או החזר.' },
+  };
+  var PAY_REFUSALS = {
+    not_a_booking: 'אפשר לרשום תשלום רק על הזמנה מהאתר או הזמנה טלפונית/ידנית (או על הזמנה שבוטלה). לא נרשם דבר.',
+    id_reused: 'הרישום הזה כבר שמור עם פרטים אחרים. סגרו את הטופס ובדקו ברשימת התשלומים.',
+    already_voided: 'הרישום כבר בוטל.',
+    bad_request: 'הבקשה לא תקינה. סגרו ונסו שוב.',
+    invalid: 'יש שדות לתקן.',
+  };
+  var PAY_UNCERTAIN = 'לא ידוע אם נרשם (אין תשובה מהשרת). אפשר לנסות שוב (זה לא יירשם פעמיים), או לסגור ולבדוק ברשימה.';
+
+  function dayText(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? heFull(d) : esc(d || ''); }
+
+  /** The card's payment label: a booking's payment status, a cancelled booking's credit or fee owed; none when not read. */
+  function cardPaymentLabel(b) {
+    if (!b.payable || b.paymentsError) return null;
+    if (b.kind === 'cancelled') return b.cancelMoney && b.cancelMoney.label ? { label: b.cancelMoney.label, tone: b.cancelMoney.tone } : null;
+    var m = cardMoneyOf(b);
+    return { label: m.status, tone: m.tone };
+  }
+  function cardMoneyOf(b) {
+    return moneyOf({ amount: b.priceNow === undefined ? null : b.priceNow, agreed: !!b.priceAgreed }, b.payments || []);
+  }
+
+  /**
+   * The card's money: the price lines (original, discount, manual price, final, from the backend's
+   * priceLines), what was paid and the balance or credit; a cancelled booking's fee fixed at
+   * cancellation instead. Then the payments, each with its undo, and the payment form.
+   */
+  function moneyBlock(b) {
+    var rows = [];
+    if (b.kind === 'cancelled') {
+      var cm = b.cancelMoney;
+      if (cm) rows.push(cm.fee === null ? ['דמי ביטול', 'לא ידועים'] : ['דמי ביטול (נקבעו בביטול)', money0(cm.fee), true]);
+    } else {
+      var pl = b.priceLines && Array.isArray(b.priceLines.rows) ? b.priceLines : { rows: [] };
+      if (!pl.rows.length) rows.push(['מחיר', 'טרם נקבע מחיר', true]);
+      pl.rows.forEach(function (r) {
+        var last = r.key === 'final';
+        rows.push([r.label + (last && !pl.agreed && r.label !== 'מחיר משוער' ? ' (מחיר משוער)' : ''), (r.key === 'discount' ? '−' : '') + money0(r.amount), last]);
+      });
+    }
+    var html = '<div id="card-money"><h4 class="tag">מחיר ותשלומים</h4>';
+    var lines = function (list) {
+      return '<dl class="lines">' + list.map(function (r) { return '<dt' + (r[2] ? ' class="total"' : '') + '>' + esc(r[0]) + '</dt><dd' + (r[2] ? ' class="total"' : '') + '>' + esc(r[1]) + '</dd>'; }).join('') + '</dl>';
+    };
+    if (b.paymentsError) {
+      return html + lines(rows) + '<p class="warnline" role="status">⚠ התשלומים לא נטענו, ולכן לא מוצגים כאן תשלום, יתרה או זיכוי.</p>' +
+        '<button type="button" class="btn quiet" data-pay="reload">טעינה מחדש</button></div>';
+    }
+    if (b.kind === 'cancelled') {
+      var c = b.cancelMoney || { paid: 0, credit: 0, owed: 0 };
+      rows.push(['שולם', money0(c.paid)]);
+      if (c.credit) rows.push(['זיכוי להחזרה', money0(c.credit), true]);
+      else if (c.owed && c.label) rows.push(['יתרה לגבייה', money0(c.owed), true]);
+    } else {
+      var m = cardMoneyOf(b);
+      rows.push(['שולם', money0(m.paid)]);
+      if (m.price !== null) rows.push(m.credit ? ['זיכוי להחזרה', money0(m.credit), true] : ['יתרה', money0(m.balance), true]);
+    }
+    html += lines(rows) + paymentsList(b);
+    var pending = state.payPending && state.payPending.cardId === b.id;
+    if (state.payNote && state.payNote.cardId === b.id) html += '<p class="' + (state.payNote.warn ? 'warnline' : 'what') + '" role="status">' + esc(state.payNote.text) + '</p>';
+    if (state.pay && state.pay.cardId === b.id) html += payForm(b);
+    else html += '<div class="actions"><button type="button" class="btn" data-pay="open"' + (pending ? ' aria-disabled="true"' : '') + '>רישום תשלום</button></div>';
+    return html + '</div>';
+  }
+
+  function paymentsList(b) {
+    var list = b.payments || [];
+    if (!list.length) return '<p class="what">אין עדיין תשלומים רשומים.</p>';
+    var byId = {};
+    list.forEach(function (p) { byId[p.id] = p; });
+    var v = state.payVoid && state.payVoid.cardId === b.id ? state.payVoid : null;
+    return '<ul class="pays" aria-label="תשלומים">' + list.map(function (p) {
+      var method = PAYMENT_METHODS[p.method] || p.method;
+      if (p.kind === 'void') {
+        var t = byId[p.voids];
+        return '<li><span>' + dayText(p.date) + ' · ביטול רישום' + (t ? ' של ' + (PAYMENT_KINDS[t.kind] || esc(t.kind)) + ' ' + money0(t.amount) + ' מ-' + dayText(t.date) : '') + (p.by ? ' · ' + esc(p.by) : '') + '</span></li>';
+      }
+      var text = dayText(p.date) + ' · ' + (PAYMENT_KINDS[p.kind] || esc(p.kind)) + ' ' + money0(p.amount) + ' · ' + esc(method) + (p.by ? ' · ' + esc(p.by) : '');
+      var what = (PAYMENT_KINDS[p.kind] || p.kind) + ' ' + money0(p.amount) + ' מ-' + (/^\d{4}-\d{2}-\d{2}$/.test(p.date) ? heFull(p.date) : p.date);
+      var side = '';
+      if (p.voided) side = '<span class="what">(בוטל)</span>';
+      else if (v && v.paymentId === p.id) {
+        side = '<span class="voidbox" role="group" aria-label="ביטול רישום"><span class="what">לבטל את רישום ה' + esc(what) + '? הרישום נשאר ביומן התשלומים, עם רישום ביטול. ההזמנה עצמה לא מתבטלת.</span>' +
+          (v.error ? '<span class="warnline" role="alert">' + esc(v.error) + '</span>' : '') +
+          (v.uncertain
+            ? '<button type="button" class="btn danger primary" data-pay="void-retry"' + (v.busy ? ' aria-disabled="true"' : '') + '>' + (v.busy ? 'מבטלים…' : 'לנסות שוב') + '</button><button type="button" class="btn quiet" data-pay="void-close"' + (v.busy ? ' aria-disabled="true"' : '') + '>סגירה</button>'
+            : '<button type="button" class="btn danger primary" data-pay="void-confirm"' + (v.busy ? ' aria-disabled="true"' : '') + '>' + (v.busy ? 'מבטלים…' : 'כן, לבטל את הרישום') + '</button><button type="button" class="btn quiet" data-pay="void-close"' + (v.busy ? ' aria-disabled="true"' : '') + '>לא</button>') + '</span>';
+      } else side = '<button type="button" class="btn quiet" data-pay="void" data-pid="' + esc(p.id) + '" aria-label="רישום שגוי – לבטל: ' + esc(what) + '">רישום שגוי – לבטל</button>';
+      return '<li><span' + (p.voided ? ' class="voided"' : '') + '>' + text + '</span>' + side + '</li>';
+    }).join('') + '</ul>';
+  }
+
+  function payForm(b) {
+    var p = state.pay, f = p.f, e = p.errors || {};
+    var locked = p.busy || p.uncertain;
+    var said = function (k) { return e[k] ? (PAY_FIELD_ERRORS[k] && PAY_FIELD_ERRORS[k][e[k]]) || 'הערך לא תקין.' : ''; };
+    var fieldErr = function (k) { return e[k] ? '<p class="fielderr" id="pay-' + k + '-err">' + esc(said(k)) + '</p>' : ''; };
+    var inv = function (k) { return e[k] ? ' aria-invalid="true" aria-describedby="pay-' + k + '-err"' : ''; };
+    var pick = function (group, value, label) {
+      return '<button type="button" data-pay-choice="' + group + '" data-value="' + value + '" aria-pressed="' + (f[group] === value) + '"' + (locked ? ' disabled' : '') + '>' + esc(label) + '</button>';
+    };
+    var html = '<div class="panel blockform payform" id="pay-form" role="group" aria-labelledby="pay-title"><h4 id="pay-title" tabindex="-1">רישום תשלום</h4>' +
+      '<span class="label" id="pay-kind-l">סוג</span><div class="choices" role="group" aria-labelledby="pay-kind-l">' + pick('kind', 'payment', 'תשלום') + pick('kind', 'refund', 'החזר לאורח') + '</div>' +
+      '<label for="pay-amount">סכום ב-₪</label><input id="pay-amount" data-pay-f="amount" type="text" inputmode="numeric" autocomplete="off" maxlength="6" value="' + esc(f.amount) + '"' + (locked ? ' disabled' : '') + inv('amount') + '>' + fieldErr('amount') +
+      '<label for="pay-date">תאריך התשלום</label><input id="pay-date" data-pay-f="date" type="date" max="' + esc(state.data ? state.data.today : '') + '" value="' + esc(f.date) + '"' + (locked ? ' disabled' : '') + inv('date') + '>' + fieldErr('date') +
+      '<span class="label" id="pay-method-l">אמצעי תשלום</span><div class="choices" role="group" aria-labelledby="pay-method-l"' + (e.method ? ' aria-describedby="pay-method-err"' : '') + '>' +
+      Object.keys(PAYMENT_METHODS).map(function (k) { return pick('method', k, PAYMENT_METHODS[k]); }).join('') + '</div>' + fieldErr('method') +
+      '<p class="hint">הרישום לא נמחק: רישום שגוי מבוטל ברישום ביטול. האורח לא מקבל על כך הודעה.</p>';
+    if (p.error) html += '<div class="warnbox" id="pay-error" role="alert" tabindex="-1">' + esc(p.error) + '</div>';
+    html += p.uncertain
+      ? '<div class="actions two"><button type="button" class="btn primary" data-pay="retry"' + (p.busy ? ' aria-disabled="true"' : '') + '>' + (p.busy ? 'שומרים…' : 'לנסות שוב') + '</button><button type="button" class="btn quiet" data-pay="close"' + (p.busy ? ' aria-disabled="true"' : '') + '>סגירה</button></div>'
+      : '<div class="actions two"><button type="button" class="btn primary" data-pay="save"' + (p.busy ? ' aria-disabled="true"' : '') + '>' + (p.busy ? 'שומרים…' : 'שמירת הרישום') + '</button><button type="button" class="btn quiet" data-pay="close"' + (p.busy ? ' aria-disabled="true"' : '') + '>ביטול</button></div>';
+    return html + '</div>';
+  }
+
+  function openPayForm(b) {
+    state.payNote = null;
+    state.payVoid = null;
+    state.pay = { cardId: b.id, requestId: requestId(), f: { kind: 'payment', amount: '', date: state.data ? state.data.today : '', method: '' }, errors: {}, busy: false, uncertain: false, error: '' };
+    renderCard();
+    var t = $('pay-title');
+    if (t) t.focus();
+  }
+
+  /** The answer of a payment op that went through: the card takes its rows and money, the lists and the history refresh. */
+  function paymentSaved(b, res, text) {
+    if (res.payments) {
+      b.payments = res.payments;
+      if (res.cancelMoney) b.cancelMoney = res.cancelMoney;
+      if (res.money) b.money = res.money;
+    }
+    state.payNote = { cardId: b.id, text: text };
+    renderCard();
+    announce(text);
+    loadHistory(b);
+    load(true);
+    if (!res.payments) reloadCard(b);
+  }
+
+  function savePayment() {
+    var b = state.card, p = state.pay;
+    if (!b || !p || p.busy) return;
+    if (!p.uncertain) {
+      var v = validatePayment(p.f, state.data.today);
+      p.errors = v.errors;
+      if (!v.ok) {
+        p.error = 'יש שדות לתקן.';
+        renderCard();
+        announce('יש שדות לתקן: ' + Object.keys(v.errors).map(function (k) { return PAY_FIELD_ERRORS[k][v.errors[k]]; }).join(' '));
+        var first = ['kind', 'amount', 'date', 'method'].filter(function (k) { return v.errors[k]; })[0];
+        focusFirst(first === 'amount' ? '#pay-amount' : first === 'date' ? '#pay-date' : '#pay-form [data-pay-choice="' + first + '"]');
+        return;
+      }
+      p.args = { requestId: p.requestId, kind: v.payment.kind, amount: v.payment.amount, date: v.payment.date, method: v.payment.method };
+    }
+    p.busy = true;
+    p.error = '';
+    renderCard();
+    focusFirst('#pay-form [data-pay="' + (p.uncertain ? 'retry' : 'save') + '"]');
+    announce('שומרים…');
+    call('addPayment', { id: b.id, args: p.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+      if (state.pay !== p || state.card !== b) return;
+      p.busy = false;
+      if (res.ok) {
+        state.pay = null;
+        paymentSaved(b, res, (p.args.kind === 'refund' ? 'ההחזר נרשם' : 'התשלום נרשם') + (res.duplicate ? ' (כבר היה רשום).' : '.'));
+        focusFirst('#booking-card [data-pay="open"]');
+        return;
+      }
+      if (PAY_DEFINITE.indexOf(res.error) >= 0) {
+        // A definite answer: nothing was written; the next attempt is a new one.
+        p.uncertain = false;
+        p.requestId = requestId();
+        p.errors = res.error === 'invalid' ? res.fields || {} : {};
+        p.error = res.error === 'too_much' ? 'ההחזר גדול ממה ששולם (' + money0(res.paid) + '). לא נרשם דבר.' : PAY_REFUSALS[res.error];
+      } else {
+        p.uncertain = true;
+        p.error = PAY_UNCERTAIN;
+      }
+      renderCard();
+      focusFirst('#pay-error');
+    });
+  }
+
+  /**
+   * Closing a form after an uncertain answer: the card reloads, and if no row carries its requestId
+   * yet, the same request is sent once more (it cannot be recorded twice) before a new form is allowed.
+   */
+  function closeUncertain(b, op, rid, args) {
+    state.payPending = { cardId: b.id, op: op, requestId: rid, args: args };
+    reloadCard(b, '#booking-card [data-pay="open"]');
+  }
+  /** A card left while its payment's answer is uncertain: the request is kept, to be checked when the card opens again. */
+  function parkUncertainPayment() {
+    var p = state.pay, v = state.payVoid;
+    if (p && p.uncertain) state.payPending = { cardId: p.cardId, op: 'addPayment', requestId: p.requestId, args: p.args };
+    else if (v && v.uncertain) state.payPending = { cardId: v.cardId, op: 'voidPayment', requestId: v.requestId, args: { requestId: v.requestId, paymentId: v.paymentId } };
+    state.pay = null;
+    state.payVoid = null;
+    state.payNote = null;
+  }
+  function checkPayPending(b) {
+    var pend = state.payPending;
+    if (!pend || !b || pend.cardId !== b.id || b.paymentsError || !b.payments) return;
+    if (b.payments.some(function (x) { return x.id === pend.requestId; })) {
+      state.payPending = null;
+      state.payNote = { cardId: b.id, text: 'הרישום נשמר.' };
+      renderCard();
+      announce('הרישום נשמר.');
+      return;
+    }
+    if (pend.replayed) return;
+    pend.replayed = true;
+    state.payNote = { cardId: b.id, text: 'ייתכן שהרישום עוד מתבצע. בודקים שוב…', warn: true };
+    renderCard();
+    announce(state.payNote.text);
+    call(pend.op, { id: b.id, args: pend.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+      if (state.payPending !== pend) return;
+      state.payPending = null;
+      if (state.card !== b) return;
+      if (res.ok) return paymentSaved(b, res, 'הרישום נשמר.');
+      state.payNote = { cardId: b.id, warn: true, text: PAY_DEFINITE.indexOf(res.error) >= 0 ? 'הרישום לא נשמר: ' + (res.error === 'too_much' ? 'הסכום גדול ממה ששולם.' : PAY_REFUSALS[res.error]) : 'לא ברור אם הרישום נשמר. בדקו ברשימת התשלומים לפני שרושמים שוב.' };
+      renderCard();
+      announce(state.payNote.text);
+    });
+  }
+
+  function sendVoid() {
+    var b = state.card, v = state.payVoid;
+    if (!b || !v || v.busy) return;
+    v.busy = true;
+    v.error = '';
+    renderCard();
+    focusFirst('#booking-card [data-pay="' + (v.uncertain ? 'void-retry' : 'void-confirm') + '"]');
+    announce('מבטלים את הרישום…');
+    var args = { requestId: v.requestId, paymentId: v.paymentId };
+    call('voidPayment', { id: b.id, args: args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+      if (state.payVoid !== v || state.card !== b) return;
+      v.busy = false;
+      if (res.ok) {
+        state.payVoid = null;
+        paymentSaved(b, res, 'הרישום בוטל.');
+        focusFirst('#booking-card [data-pay="open"]');
+        return;
+      }
+      if (PAY_DEFINITE.indexOf(res.error) >= 0) {
+        v.uncertain = false;
+        v.requestId = requestId();
+        v.error = res.error === 'too_much' ? 'אי אפשר: אחרי הביטול הסכום ששולם יהיה שלילי (הוחזר יותר ממה שנשאר). אפשר לבטל קודם את ההחזר.' : res.error === 'invalid' ? 'אי אפשר לבטל את הרישום הזה.' : PAY_REFUSALS[res.error];
+      } else {
+        v.uncertain = true;
+        v.error = PAY_UNCERTAIN;
+      }
+      renderCard();
+      focusFirst('#booking-card .voidbox [role="alert"], #booking-card [data-pay="void-retry"]');
+    });
+  }
+
+  /** The payment parts of the card's clicks; true when the click was theirs. */
+  function onPayClick(e, b) {
+    var choice = e.target.closest('[data-pay-choice]');
+    if (choice && state.pay && !state.pay.busy && !state.pay.uncertain) {
+      var group = choice.getAttribute('data-pay-choice'), value = choice.getAttribute('data-value');
+      state.pay.f[group] = value;
+      if (state.pay.errors) delete state.pay.errors[group];
+      renderCard();
+      focusFirst('#pay-form [data-pay-choice="' + group + '"][data-value="' + value + '"]');
+      return true;
+    }
+    var btn = e.target.closest('[data-pay]');
+    if (!btn) return false;
+    var act = btn.getAttribute('data-pay');
+    if (btn.getAttribute('aria-disabled') === 'true') return true;
+    if (act === 'reload') { announce('טוענים מחדש'); reloadCard(b, '#booking-card [data-pay]'); return true; }
+    if (act === 'open') { if (!(state.payPending && state.payPending.cardId === b.id)) openPayForm(b); return true; }
+    if (act === 'save' || act === 'retry') { savePayment(); return true; }
+    if (act === 'close') {
+      var p = state.pay;
+      state.pay = null;
+      if (p && p.uncertain) closeUncertain(b, 'addPayment', p.requestId, p.args);
+      else { renderCard(); focusFirst('#booking-card [data-pay="open"]'); }
+      return true;
+    }
+    if (act === 'void') {
+      if (state.pay && state.pay.busy) return true;
+      state.pay = null;
+      state.payNote = null;
+      state.payVoid = { cardId: b.id, paymentId: btn.getAttribute('data-pid'), requestId: requestId(), busy: false, uncertain: false, error: '' };
+      renderCard();
+      focusFirst('#booking-card [data-pay="void-close"]');
+      return true;
+    }
+    if (act === 'void-confirm' || act === 'void-retry') { sendVoid(); return true; }
+    if (act === 'void-close') {
+      var v = state.payVoid;
+      state.payVoid = null;
+      if (v && v.uncertain) closeUncertain(b, 'voidPayment', v.requestId, { requestId: v.requestId, paymentId: v.paymentId });
+      else { renderCard(); focusFirst(v ? '#booking-card [data-pid="' + CSS.escape(v.paymentId) + '"]' : '#booking-card [data-pay="open"]'); }
+      return true;
+    }
+    return true;
+  }
+
   // ---- Editing a booking (backend: updateBooking_ and checkEdit_ in apps-script/src/Editing.js; the
   // price and the rules: priceEdit and validateEdit in shared/rules.js, the same functions the backend
   // runs). `changes` is the target state; every save attempt has its own requestId.
@@ -2407,6 +2754,7 @@
       renderCard();
       loadHistory(state.card);
       if (focusSel) focusFirst(focusSel);
+      checkPayPending(state.card);
     }, function () {});
   }
 
@@ -2489,6 +2837,8 @@
   }
 
   $('booking-card').addEventListener('input', function (e) {
+    var pf = e.target.getAttribute('data-pay-f');
+    if (pf && state.pay) { state.pay.f[pf] = e.target.value; return; }
     var ed = state.edit;
     if (!ed) return;
     var t = e.target, k = t.getAttribute('data-ef'), x = t.getAttribute('data-ef-extra');
@@ -2523,6 +2873,7 @@
   $('booking-card').addEventListener('click', function (e) {
     var b = state.card;
     if (!b) return;
+    if (onPayClick(e, b)) return;
     var cardBtn = e.target.closest('[data-card]');
     if (cardBtn && cardBtn.getAttribute('data-card') === 'edit') { if (!state.edit) openEdit(b); return; }
     if (cardBtn && cardBtn.getAttribute('data-card') === 'summary') { if (!state.cardSummaryBusy) cardSummary(b); return; }
@@ -2622,6 +2973,7 @@
     if (!act) return;
     if (act.getAttribute('data-card') === 'close') {
       var opener = state.cardOpener;
+      parkUncertainPayment();
       state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; renderCard();
       if (opener && document.body.contains(opener)) opener.focus(); else focusFirst('#search-q');
       return;
@@ -2680,8 +3032,10 @@
     var sorted = all.filter(function (b) { return b.kind !== 'block' && b.kind !== 'hold'; });
     var closed = all.filter(function (b) { return (b.kind === 'block' || b.kind === 'hold') && b.end > d.today; });
     $('blocks').innerHTML = closed.length ? closed.map(blockItem).join('') : '<li class="empty">אין תאריכים סגורים.</li>';
-    var upcoming = sorted.filter(function (b) { return b.end > d.today; });
-    var past = sorted.filter(function (b) { return b.end <= d.today; }).reverse();
+    // A stay ends the day after checkout (its status says הסתיימה from then): checkout day is still upcoming.
+    var upcoming = sorted.filter(function (b) { return b.end >= d.today; });
+    var past = sorted.filter(function (b) { return b.end < d.today; }).reverse();
+    $('payments-warn').hidden = !d.paymentsError;
     $('bookings-upcoming').innerHTML = upcoming.length ? upcoming.map(bookingItem).join('') : '<li class="empty">אין הזמנות קרובות.</li>';
     $('bookings-past').innerHTML = past.length ? past.map(bookingItem).join('') : '<li class="empty">אין שהיות מ-30 הימים האחרונים.</li>';
     // A refresh must not wipe a cancellation being filled in or its result; the reason box keeps its text.

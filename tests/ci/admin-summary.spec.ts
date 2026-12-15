@@ -590,7 +590,7 @@ test('the bookings list shows the price now (agreed or an estimate) and a manual
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
   const items = page.locator('#bookings-upcoming li');
   await expect(items.first()).toContainText('מחיר מוסכם ₪1,890');
-  await expect(items.first().locator('.pill')).toHaveText('WhatsApp');
+  await expect(items.first().locator('.side .pill'), 'the origin pill (the labels are apart, P6)').toHaveText('WhatsApp');
   await expect(items.nth(1)).toContainText('הערכה ₪2,100');
   const card = await openCard(page, 'כלה', /כלה בדיקה/);
   await card.getByRole('button', { name: 'שליחת סיכום' }).click();
