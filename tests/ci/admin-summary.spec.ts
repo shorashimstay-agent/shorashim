@@ -207,8 +207,20 @@ test('the agreed price is echoed as the guest will see it, a price far from the 
   await expect(card).toContainText('המחיר רחוק מהערכת האתר');
   await price.fill('2000');
   await expect(card).not.toContainText('המחיר רחוק');
-  // Typing then tapping confirm at once: the tap is not lost to a re-render.
+  // Typing then tapping confirm at once: the page doesn't re-render on leaving the field (Playwright's
+  // click waits for a stable button, so this checks the flow, not a layout shift).
   await card.getByRole('button', { name: 'כן, לאשר' }).click();
   await expect(page.locator('[data-result-for="req-1"]')).toContainText('המחיר המוסכם לא תקין');
   expect(calls.filter((c) => c.op === 'decide')).toHaveLength(1);
+});
+
+test('a booking with the summary button still fits a 320px phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await fakeConsole(page, { bookings: [booking({ cancellable: true })] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await expect(page.getByRole('button', { name: 'שליחת סיכום הזמנה במייל לרון בדיקה' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no horizontal scroll').toBe(true);
+  const who = await page.locator('#screen-bookings .item .who').first().boundingBox();
+  expect(who!.width, 'the name keeps a readable width').toBeGreaterThan(90);
 });

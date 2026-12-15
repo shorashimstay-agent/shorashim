@@ -2305,7 +2305,11 @@ function decideAndRecord_(action, id, syncMirrors, actor, args) {
       var sent = sendBookingSummary_(booked, actor);
       result.emailed = !!sent.emailed;
       if (!sent.emailed) result.emailError = sent.error || 'send';
-      cache.put(key, JSON.stringify({ action: action, result: result }), 3600);
+      try {
+        cache.put(key, JSON.stringify({ action: action, result: result }), 3600);
+      } catch (cacheErr) {
+        console.error('decision cache not updated with the summary outcome', cacheErr);
+      }
     }
     if (syncMirrors) refreshMirrors_('sheet decision');
     else scheduleMirrorRefresh_();
@@ -2360,7 +2364,18 @@ function decideOnce_(action, id, agreedPrice) {
       if (action === 'decline') return { ok: false, error: 'already_approved', ref: req.ref };
       // The booking was written by the first attempt; a price given only on this retry is not added.
       var done = { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: existing, retried: true };
-      if (agreedPrice && !eventProps_(existing).pricing) done.agreedIgnored = true;
+      if (agreedPrice) {
+        var kept = null;
+        try {
+          kept = JSON.parse(eventProps_(existing).pricing || 'null');
+        } catch (e) {
+          kept = null;
+        }
+        if (!kept || Number(kept.final) !== Number(agreedPrice)) {
+          done.agreedIgnored = true;
+          done.agreedKept = kept && Number(kept.final) > 0 ? Number(kept.final) : 0;
+        }
+      }
       return done;
     }
 

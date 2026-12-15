@@ -751,7 +751,7 @@
       html += '<p class="title">✓ ההזמנה של ' + esc(res.name) + ' אושרה ונוספה ליומן ההזמנות.</p>' +
         '<p>' + (res.invited ? 'נשלח זימון ליומן אל ' + esc(res.email) + '.' : 'לא נשלח זימון: האורח/ת לא השאיר/ה אימייל.') + '</p>' +
         (res.invited ? summaryLine(res.emailed, res.emailError) : '') +
-        (res.agreedIgnored ? '<p class="warnline">המחיר המוסכם לא נשמר: ההזמנה נוצרה כבר בניסיון הקודם, בלי מחיר.</p>' : '');
+        (res.agreedIgnored ? '<p class="warnline">⚠ המחיר שהוזן עכשיו לא נשמר: ההזמנה נוצרה כבר בניסיון הקודם, ' + (res.agreedKept ? 'עם המחיר ' + money(res.agreedKept) + ', והוא שמופיע בסיכום לאורח.' : 'בלי מחיר מוסכם.') + '</p>' : '');
     } else if (res.kind === 'invalid') {
       html += '<p class="title">המחיר המוסכם לא תקין, והבקשה לא אושרה. מחיר בשקלים שלמים, בין 1 ל-100,000.</p>';
     } else if (res.kind === 'already_approved') {
@@ -761,7 +761,7 @@
     } else if (res.kind === 'unavailable') {
       html += '<p class="title">אי אפשר לאשר: הלילות ' + esc((res.nights || []).join(', ')) + ' כבר תפוסים.</p>';
     } else if (res.kind === 'not_found') {
-      html += '<p class="title">הבקשה של ' + esc(res.name) + ' כבר טופלה (מהגיליון, מהמייל או כאן).</p>';
+      html += '<p class="title">הבקשה של ' + esc(res.name) + ' כבר טופלה (מהגיליון, מהמייל או כאן).</p><p>אם הבקשה אושרה, אפשר לשלוח את סיכום ההזמנה מלשונית ההזמנות.</p>';
     } else {
       html += '<p class="title">לא הצלחנו לוודא שהפעולה נשמרה. רעננו ובדקו לפני שמנסים שוב.</p>';
     }
@@ -857,7 +857,7 @@
         delete state.busy[id];
         state.confirming = null;
         var kind = res.ok ? res.result : res.error;
-        state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, emailed: res.emailed, emailError: res.emailError, agreedIgnored: res.agreedIgnored, whatsapp: res.whatsapp, nights: res.nights });
+        state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, emailed: res.emailed, emailError: res.emailError, agreedIgnored: res.agreedIgnored, agreedKept: res.agreedKept, whatsapp: res.whatsapp, nights: res.nights });
         renderRequests();
         var panel = document.querySelector('[data-result-for="' + CSS.escape(id) + '"] .title');
         announce(panel ? panel.textContent : '');
@@ -1411,11 +1411,11 @@
       (b.phone ? '<p class="what"><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a>' + (b.email ? ' · <span dir="ltr">' + esc(b.email) + '</span>' : '') + '</p>' : '') +
       (b.notes ? '<p class="what">' + esc(b.notes) + '</p>' : '') +
       (b.ref ? '<p class="what ref">' + esc(b.ref) + '</p>' : '') +
-      (b.summaryPending && state.summary[b.id] !== 'סיכום ההזמנה נשלח במייל.' ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה. כדאי לשלוח שוב.</p>' : '') +
-      (state.summary[b.id] ? '<p class="what" role="status">' + esc(state.summary[b.id]) + '</p>' : '') + '</div>' +
+      (b.summaryPending && !(state.summary[b.id] && state.summary[b.id].sent) ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה. כדאי לשלוח שוב.</p>' : '') +
+      (state.summary[b.id] ? '<p class="what">' + esc(state.summary[b.id].text) + '</p>' : '') + '</div>' +
       '<div class="side"><span class="pill ' + pill[0] + '">' + pill[1] + '</span>' +
       (b.whatsapp ? '<a class="btn wa icon" href="' + esc(b.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(b.name) + '">' + waIcon() + '</a>' : '') +
-      (guest && b.email && b.ref ? '<button type="button" class="btn quiet" data-summary="' + esc(b.id) + '" aria-label="שליחת סיכום הזמנה במייל ל' + esc(b.name) + '"' + (state.summary[b.id] === 'שולחים…' ? ' disabled' : '') + '>שליחת סיכום</button>' : '') +
+      (guest && b.email && b.ref ? '<button type="button" class="btn quiet" data-summary="' + esc(b.id) + '" aria-label="שליחת סיכום הזמנה במייל ל' + esc(b.name) + '"' + (state.summary[b.id] && state.summary[b.id].busy ? ' aria-disabled="true"' : '') + '>שליחת סיכום</button>' : '') +
       (b.cancellable ? '<button type="button" class="btn quiet" data-cancel="open" data-id="' + esc(b.id) + '" aria-label="ביטול ההזמנה של ' + esc(b.name) + '">ביטול</button>' : '') + '</div></li>';
   }
 
@@ -1577,8 +1577,11 @@
   // The booking summary on demand (backend: sendBookingSummary_ in apps-script/src/Summary.js). One
   // requestId per click: a lost answer retried by post() is not a second email.
   function sendSummary(id) {
-    state.summary[id] = 'שולחים…';
+    if (state.summary[id] && state.summary[id].busy) return;
+    state.summary[id] = { busy: true, text: 'שולחים…' };
     renderBookings();
+    // The list is rebuilt: keep focus on this booking's button (aria-disabled, so it stays focusable).
+    focusFirst('#screen-bookings [data-summary="' + CSS.escape(id) + '"]');
     announce('שולחים סיכום הזמנה…');
     var rid = requestId(), polls = 0;
     var ask = function () {
@@ -1591,9 +1594,9 @@
     ask()
       .then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; })
       .then(function (res) {
-        state.summary[id] = res.emailed ? 'סיכום ההזמנה נשלח במייל.' : '⚠ הסיכום לא נשלח: ' + (SUMMARY_WHY[res.error] || 'שגיאה') + '.';
+        state.summary[id] = res.emailed ? { sent: true, text: 'סיכום ההזמנה נשלח במייל.' } : { text: '⚠ הסיכום לא נשלח: ' + (SUMMARY_WHY[res.error] || 'שגיאה') + '.' };
         renderBookings();
-        announce(state.summary[id]);
+        announce(state.summary[id].text);
         focusFirst('#screen-bookings [data-summary="' + CSS.escape(id) + '"]');
       });
   }
