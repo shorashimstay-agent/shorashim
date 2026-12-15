@@ -445,10 +445,10 @@ test('a decline that finished a half-done approval is logged as the approval, an
 test('the phone booking\'s WhatsApp text: with a price it states it and links the terms; without one the dates are held', () => {
   const priced = phoneHarness({ ok: true, emailed: true });
   const a = decodeURIComponent(priced.ctx.closeDates_(priced.args({})).whatsapp.split('?text=')[1]);
-  assert.match(a, /נקבעה .*במחיר כולל של ₪900\. תנאי ההזמנה והביטול: https:\/\/shorashimstay\.com\/terms\/ · .*https:\/\/shorashimstay\.com\/privacy\//);
+  assert.match(a, /כפי שסיכמנו, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, .*במחיר כולל של ₪900\. תנאי ביטול: ביטול לפחות 14 ימים .*50% .*100%.* התנאים המלאים: https:\/\/shorashimstay\.com\/terms\/ · .*https:\/\/shorashimstay\.com\/privacy\//);
   const free = phoneHarness({ ok: true, emailed: true });
   const b = decodeURIComponent(free.ctx.closeDates_(free.args({ price: 0 })).whatsapp.split('?text=')[1]);
-  assert.match(b, /^שלום טל בדיקה, שמרנו עבורכם את התאריכים .*ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול/);
+  assert.match(b, /^שלום טל בדיקה, שמרנו עבורכם את התאריכים .*ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול; עד אז אפשר לוותר ללא חיוב/);
   assert.doesNotMatch(b, /נקבעה/);
 });
 
@@ -480,9 +480,17 @@ test('a retry with a different agreed price keeps the first one and says so', ()
 test('the approval\'s WhatsApp text: the package, and the agreed total with the terms, or the estimate and what is still open', () => {
   const ctx = load();
   const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-04', name: 'דנה', estimate: 2100, ref: '1050' };
-  assert.match(ctx.approvalText_(req, 1990), /^שלום דנה, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, 02\.09\.2027–04\.09\.2027\), במחיר כולל של ₪1,990\. תנאי ההזמנה והביטול: https:\/\/shorashimstay\.com\/terms\//);
+  assert.match(ctx.approvalText_(req, 1990), /^שלום דנה, כפי שסיכמנו, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, 02\.09\.2027–04\.09\.2027\), במחיר כולל של ₪1,990\. תנאי ביטול: .* התנאים המלאים: https:\/\/shorashimstay\.com\/terms\//);
   const open = ctx.approvalText_(req, 0);
-  assert.match(open, /^שלום דנה, אישרנו את בקשת ההזמנה שלכם בשורשים \(אירוח זוגי בוטיק, .*\)\. הערכת המחיר לפי האתר: ₪2,100\. ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול/);
+  assert.match(open, /^שלום דנה, אישרנו את בקשת ההזמנה שלכם בשורשים \(אירוח זוגי בוטיק, .*\)\. הערכת המחיר לפי האתר: ₪2,100\. ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול; עד אז אפשר לוותר ללא חיוב/);
   assert.doesNotMatch(open, /נקבעה/);
   assert.match(ctx.approvalText_({ ...req, estimate: 0 }, 0), /המחיר ייקבע איתכם\./);
+});
+
+test('the summary carries the cancellation terms; a phone hold without a price is called a hold', () => {
+  const ctx = load();
+  const base = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', ref: '1060', estimate: 0 };
+  const hold = ctx.summaryContent_(base, { source: 'console' });
+  assert.match(hold.lines[1], /^שמרנו עבורכם את התאריכים בשורשים\..*עד אז אפשר לוותר ללא חיוב/);
+  assert.ok(hold.rows.some((r) => r[0] === 'תנאי ביטול' && /^ביטול לפחות 14 ימים .*זכויות ביטול לפי הדין גוברות\.$/.test(r[1])));
 });

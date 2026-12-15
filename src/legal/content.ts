@@ -43,7 +43,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'בקשת הזמנה',
           body: [
             `טופס ההזמנה באתר שולח בקשה, ואינו הזמנה מחייבת. לאחר השליחה התאריכים שביקשתם מוחזקים עבורכם באופן זמני למשך ${HOLD_HOURS} שעות, עד שנבדוק את הבקשה.`,
-            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל בדרך כלל, כשאנחנו מאשרים את הבקשה, גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם ואינו מחליף את האישור המפורש של שני הצדדים; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם, ונתקן את הסיכום. גם בהזמנה בטלפון או ב-WhatsApp התאריך נשמר לאחר אישור מפורש של שני הצדדים הכולל את המסלול, התאריך, המחיר ותנאי הביטול, ומי שמסר כתובת דוא"ל עשוי לקבל סיכום הזמנה כמתואר למעלה. אם בשיחה טרם סוכמו המחיר ותנאי הביטול, אנחנו שומרים את התאריכים עבורכם עד שנסכם עליהם או עד שאחד הצדדים יודיע שאינו מעוניין. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
+            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל בדרך כלל, כשאנחנו מאשרים את הבקשה, גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם ואינו מחליף את האישור המפורש של שני הצדדים; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם, ונתקן את הסיכום. גם בהזמנה בטלפון או ב-WhatsApp התאריך נשמר לאחר אישור מפורש של שני הצדדים הכולל את המסלול, התאריך, המחיר ותנאי הביטול, ומי שמסר כתובת דוא"ל עשוי לקבל סיכום הזמנה כמתואר למעלה. אם אישרנו בקשה שנשלחה באתר, או קיבלנו הזמנה בטלפון או ב-WhatsApp, לפני שסוכמו המחיר ותנאי הביטול, אנחנו שומרים את התאריכים עבורכם עד שנסכם עליהם או עד שאחד הצדדים יודיע שאינו מעוניין. עד שסוכמו המחיר ותנאי הביטול, כל צד רשאי לוותר ללא חיוב, ודמי ביטול אינם חלים. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
             'אנחנו רשאים לדחות בקשה, למשל כשהתאריכים אינם פנויים. הודעה על דחייה תימסר לכם בטלפון או ב-WhatsApp.',
           ],
         },
@@ -126,7 +126,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'Booking requests',
           body: [
             `The booking form sends a request, not a binding reservation. After you send it, the dates you asked for are held for you temporarily, for ${HOLD_HOURS} hours, while we check the request.`,
-            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, when we approve the request you will usually also receive a booking summary by email (in Hebrew) and a calendar invitation. The summary is sent for your convenience and does not replace the explicit confirmation by both sides; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails, and we will correct the summary. Bookings made by phone or WhatsApp are also reserved after explicit confirmation by both sides stating the package, date, price and cancellation terms, and if you gave an email address you may receive a booking summary as described above. If the price and cancellation terms were not yet agreed on the call, we hold the dates for you until they are agreed or either side says it does not wish to go ahead. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
+            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, when we approve the request you will usually also receive a booking summary by email (in Hebrew) and a calendar invitation. The summary is sent for your convenience and does not replace the explicit confirmation by both sides; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails, and we will correct the summary. Bookings made by phone or WhatsApp are also reserved after explicit confirmation by both sides stating the package, date, price and cancellation terms, and if you gave an email address you may receive a booking summary as described above. If we approve a request sent through the site, or take a booking by phone or WhatsApp, before the price and cancellation terms are agreed, we hold the dates for you until they are agreed or either side says it does not wish to go ahead. Until the price and cancellation terms are agreed, either side may withdraw at no charge, and no cancellation fee applies. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
             'We may decline a request, for example when the dates are not available. We will tell you by phone or WhatsApp.',
           ],
         },
@@ -225,7 +225,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             [
               'כדי לטפל בבקשת ההזמנה, לחזור אליכם ולנהל את השהות שלכם',
-              'כדי לשלוח לכם, כשאנחנו מאשרים את הבקשה, סיכום הזמנה בדוא"ל וזימון ליומן, אם מסרתם כתובת דוא"ל',
+              'כדי לשלוח לכם סיכום הזמנה בדוא"ל וזימון ליומן, כשאנחנו מאשרים בקשה או רושמים הזמנה שנעשתה בטלפון או ב-WhatsApp, אם מסרתם כתובת דוא"ל',
               'כדי להזכיר לכם ב-WhatsApp ובדוא"ל, לפני שמירת התאריכים שביקשתם מסתיימת, שאפשר להתקשר אלינו ולסגור את ההזמנה',
               'כדי למנוע ספאם ושימוש לרעה בטופס',
               'כדי לעמוד בחובות שלנו לפי דין',
@@ -338,7 +338,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             [
               'To handle your booking request, get back to you and manage your stay',
-              'To send you a booking summary by email (in Hebrew) and a calendar invitation when we approve your request, if you gave an email address',
+              'To send you a booking summary by email (in Hebrew) and a calendar invitation when we approve your request or record a booking made by phone or WhatsApp, if you gave an email address',
               'To remind you, by WhatsApp and email, before the hold on the dates you asked for ends, that you can call us to complete the booking',
               'To prevent spam and abuse of the form',
               'To meet our legal obligations',
