@@ -298,10 +298,12 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
     if (!mailbox) return;
     const mails = await waitFor('reminder email', async () => {
       // Gmail does not match a phone number as a phrase: the number is checked in the body.
-      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"שמורים עבורך" newer_than:1d`);
+      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"שמורים עבורך" newer_than:1d`, { spam: true });
       return found.length ? found : null;
     }, 180_000);
     expect(mails).toHaveLength(1);
+    // A reminder in the spam folder would not reach a real guest either.
+    expect(await mailbox.messages(`in:spam "${ref}"`, { spam: true }), 'the reminder must not land in spam').toHaveLength(0);
     expect(mails[0].subject).toContain('התאריכים שמורים עבורך עד');
     expect(mails[0].text).toContain('051-500-6613');
     expect(mails[0].text).toContain('שמירת התאריכים תבוטל');
