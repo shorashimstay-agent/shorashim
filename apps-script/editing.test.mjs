@@ -68,7 +68,15 @@ function harness({ events = [], others = [], requests = [], list = LIST, now = '
     const store = r.key === 'requests' ? reqCal : cal;
     if (r.method === 'get') {
       const e = store.get(r.query.iCalUID);
-      return { items: e ? [clone(e)] : [] };
+      if (!e) return { items: [] };
+      // The `fields` mask, as Google applies it to attendee entries: only the keys asked for.
+      const item = clone(e);
+      const mask = /attendees\(([^)]*)\)/.exec(String(r.query.fields || ''));
+      if (item.attendees && mask) {
+        const keys = mask[1].split(',');
+        item.attendees = item.attendees.map((a) => Object.fromEntries(Object.entries(a).filter(([k]) => keys.includes(k))));
+      }
+      return { items: [item] };
     }
     if (r.method === 'patch') {
       seen.patches.push(clone(r));
@@ -407,8 +415,10 @@ test('a pending request\'s limited edit: name, contact, notes and an agreed pric
   assert.equal(h.ctx.updateRequest_('q1', { hash: r.hash, changes: { agreedPrice: 1.5 } }).fields.agreedPrice, 'invalid');
   assert.equal(h.ctx.updateRequest_('q1', { hash: r.hash, changes: { email: 'x' } }).fields.email, 'invalid');
   h.reqCal.get('q1').extendedProperties.shared.status = 'expired';
+  h.reqCal.get('q1').summary = '⌛ פג תוקף · דנה לוי · אירוח זוגי בוטיק';
   const expired = h.ctx.updateRequest_('q1', { hash: r.hash, changes: { name: 'שוב' } });
   assert.equal(expired.ok, true, 'a request whose hold ran out may still be approved, and edited');
+  assert.equal(h.reqCal.get('q1').summary, '⌛ פג תוקף · שוב · אירוח זוגי בוטיק', 'its expired mark kept as read');
   h.reqCal.get('q1').extendedProperties.shared.status = 'declined';
   assert.equal(h.ctx.updateRequest_('q1', { hash: expired.hash, changes: { name: 'שוב ושוב' } }).error, 'not_pending', 'anything else is decided');
   assert.equal(h.ctx.updateRequest_('nope', { changes: {} }).error, 'not_found');
@@ -630,4 +640,33 @@ test('the notes line is found in an escaped HTML description; one that can\'t be
   assert.equal(ctx.notesInDescription_("א<br>הערות: it&#39;s<br>כתובת", "it's", ''), 'א<br>כתובת');
   assert.equal(ctx.notesInDescription_('א\nשונה ביד\n\nכתובת: ב', 'ישן', '', () => 'נבנה מחדש'), 'נבנה מחדש', 'cleared, the old line not there: rebuilt');
   assert.equal(ctx.notesInDescription_('א\nשונה ביד', 'ישן', 'חדש', () => 'נבנה מחדש'), 'נבנה מחדש', 'never two notes lines');
+});
+
+test('an email change writes back the other attendees\' whole entries (read in full, not masked to emails)', () => {
+  const attendees = [{ email: 'dana@example.com', responseStatus: 'accepted' }, { email: 'friend@example.com', responseStatus: 'accepted', displayName: 'חברה', optional: true, additionalGuests: 1, comment: 'מגיעה' }];
+  const h = harness({ events: [booking('b1', couple(), ['2027-03-09', '2027-03-11'], { attendees })] });
+  assert.equal(edit(h, 'b1', { email: 'new@example.com' }).invited, true);
+  const [main, invite] = h.seen.patches;
+  assert.deepEqual(main.body.attendees, [attendees[1]], 'the old address out, the friend\'s entry whole');
+  assert.deepEqual(invite.body.attendees, [attendees[1], { email: 'new@example.com' }]);
+});
+
+test('a booking without an email that gets one: the last address invited is "none" (stored as -), and its invitation is pending until sent', () => {
+  const h = harness({ events: [booking('b1', couple({ email: '' }), ['2027-03-09', '2027-03-11'])], failInvite: true });
+  assert.equal(edit(h, 'b1', { email: 'new@example.com' }).invited, false);
+  assert.equal(h.event('b1').extendedProperties.private.invitedEmail, '-');
+  assert.equal(h.ctx.getBooking_('', 'b1').booking.invitePending, true);
+  const fixed = harness({ events: [clone(h.event('b1'))] });
+  assert.equal(edit(fixed, 'b1', {}).invited, true, 'the retry invites it');
+  assert.equal(fixed.ctx.getBooking_('', 'b1').booking.invitePending, false);
+  const cleared = harness({ events: [booking('b2', couple({ ref: '1007' }), ['2027-03-09', '2027-03-11'], { priv: { invitedEmail: '-' } })] });
+  assert.equal(cleared.ctx.getBooking_('', 'b2').booking.invitePending, true);
+});
+
+test('stored text with spaces or CRLF is not a change: no title, notes or history rows from it', () => {
+  const h = harness({ events: [booking('b1', couple({ name: ' דנה כהן ', notes: 'שורה\r\nשנייה' }), ['2027-03-09', '2027-03-11'])] });
+  edit(h, 'b1', { adults: 3 });
+  const p = h.seen.patches.at(-1);
+  assert.equal(p.body.summary, undefined);
+  assert.deepEqual(h.seen.history.map((x) => x.field), ['אורחים', 'מחיר סופי']);
 });

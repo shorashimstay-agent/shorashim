@@ -81,6 +81,24 @@ function editCurrent_(item) {
   };
 }
 
+/**
+ * Text as an edit compares it: trimmed, line breaks as \n (validateEdit writes it so), so a stored
+ * value with spaces or CRLF is not a change.
+ */
+function normText_(v) {
+  return String(v === undefined || v === null ? '' : v).replace(/\r\n?/g, '\n').trim();
+}
+
+/**
+ * The address last invited (`invitedEmail`), or '' for none ('-': the booking had no email when its
+ * email changed). Undefined while no email change was ever made.
+ */
+function invitedEmailOf_(props) {
+  if (props.invitedEmail === undefined) return undefined;
+  var v = String(props.invitedEmail);
+  return v === '-' ? '' : v.toLowerCase();
+}
+
 /** The attendee emails of an event, lower case. */
 function attendeeEmails_(item) {
   return (item.attendees || []).map(function (a) {
@@ -105,8 +123,8 @@ function editPlan_(cur, args, list) {
   v.range = { start: v.range.start, end: v.range.end, nights: daysBetween(v.range.start, v.range.end) };
   // A console booking's estimate is its agreed price, rewritten on every price change.
   if (price.changed && cur.consoleBooking) req.estimate = price.pricing.final === null ? 0 : price.pricing.final;
-  var oldEmail = String(cur.req.email || '');
-  var newEmail = String(req.email || '');
+  var oldEmail = normText_(cur.req.email);
+  var newEmail = normText_(req.email);
   var plan = {
     v: v,
     price: price,
@@ -121,7 +139,7 @@ function editPlan_(cur, args, list) {
     // email change (the old address, invited when the booking was made) and moves to the new address
     // once it is invited. A booking whose email never changed has none, so a retried save never
     // re-adds a guest the owner removed in Google Calendar.
-    attendeesMatch: !newEmail || cur.props.invitedEmail === undefined || String(cur.props.invitedEmail).toLowerCase() === newEmail.toLowerCase(),
+    attendeesMatch: !newEmail || invitedEmailOf_(cur.props) === undefined || invitedEmailOf_(cur.props) === newEmail.toLowerCase(),
     oldSpan: storedSpan(cur.req, cur.range.start, cur.range.end),
     newSpan: storedSpan(req, v.range.start, v.range.end),
   };
@@ -152,9 +170,9 @@ function editPatch_(cur, plan, args) {
     patch.end = { date: plan.range.end };
   }
   // A title the owner edited in Google Calendar is kept unless the name changes.
-  if (String(plan.req.name) !== String(cur.req.name || '')) patch.summary = 'שורשים · ' + plan.req.name;
+  if (normText_(plan.req.name) !== normText_(cur.req.name)) patch.summary = 'שורשים · ' + plan.req.name;
   if (KEEP_DESCRIPTION_SHAPES.indexOf(cur.shape) === -1) patch.description = guestDescription_(plan.req, plan.range);
-  else if (String(plan.req.notes || '') !== String(cur.req.notes || '')) {
+  else if (normText_(plan.req.notes) !== normText_(cur.req.notes)) {
     patch.description = notesInDescription_(cur.item.description, cur.req.notes, plan.req.notes, function () {
       return guestDescription_(plan.req, plan.range);
     });
@@ -163,7 +181,8 @@ function editPatch_(cur, plan, args) {
   // invited by a second PATCH after this one.
   if (plan.emailChanged) {
     // Until the new address is invited, the last one invited (inviteGuest_ moves it on).
-    if (cur.props.invitedEmail === undefined) priv.invitedEmail = plan.oldEmail;
+    // '-' for no address: an empty property value is not kept reliably.
+    if (cur.props.invitedEmail === undefined) priv.invitedEmail = plan.oldEmail || '-';
     patch.attendees = (cur.item.attendees || [])
       .filter(function (a) {
         return String(a.email || '').toLowerCase() !== plan.oldEmail.toLowerCase();
@@ -309,7 +328,7 @@ function editHistory_(ref, id, cur, plan) {
   var before = priceOf_(oldReq, cur.props).amount;
   if (plan.price.changed && before !== p.final) add('מחיר סופי', historyMoney_(before), historyMoney_(p.final));
   ['name', 'phone', 'email', 'notes'].forEach(function (k) {
-    if (String(oldReq[k] || '') !== String(newReq[k] || '')) add(EDIT_FIELD_LABELS[k]);
+    if (normText_(oldReq[k]) !== normText_(newReq[k])) add(EDIT_FIELD_LABELS[k]);
   });
 }
 
@@ -405,7 +424,11 @@ function editDone_(cur, plan, args, item, o) {
   if (o.retried) out.retried = true;
   if (o.invited !== undefined) {
     out.invited = o.invited;
-    historyAdd_(ref, cur.item.iCalUID, o.invited ? 'זימון ליומן נשלח' : 'זימון ליומן לא נשלח');
+    try {
+      historyAdd_(ref, cur.item.iCalUID, o.invited ? 'זימון ליומן נשלח' : 'זימון ליומן לא נשלח');
+    } catch (histErr) {
+      console.error('invitation history not recorded', histErr);
+    }
   }
   if (args.sendSummary === true && plan.req.email) {
     if (o.retried) {
@@ -473,7 +496,7 @@ function editInfo_(item) {
     stayShape: cur.shape,
     edit: cur.editable ? editForm(cur.req, cur.range) : null,
     // An email change whose invitation has not gone out yet: the card offers to send it again.
-    invitePending: !!cur.req.email && cur.props.invitedEmail !== undefined && String(cur.props.invitedEmail).toLowerCase() !== String(cur.req.email).toLowerCase(),
+    invitePending: !!normText_(cur.req.email) && invitedEmailOf_(cur.props) !== undefined && invitedEmailOf_(cur.props) !== normText_(cur.req.email).toLowerCase(),
     request: cur.editable ? cur.req : null,
     range: { start: cur.range.start, end: cur.range.end },
     stay: span.allDay ? null : { start: span.start, end: span.end },
@@ -539,7 +562,9 @@ function updateRequest_(id, args) {
     });
     var parts = splitRequest_(next);
     var shared = { request: parts.request, notes: parts.notes || null, agreedPrice: agreedNext ? String(agreedNext) : null };
-    var prefix = /^⏳\s*/.test(String(item.summary || '')) ? '⏳ ' : '';
+    // The leading marker as read: pending, or expired (still approvable, so still editable).
+    var marked = /^(⏳\s*|⌛ פג תוקף · )/.exec(String(item.summary || ''));
+    var prefix = marked ? marked[1] : '';
     var patch = {
       summary: prefix + next.name + ' · ' + STAY_TYPES[next.stayType].label,
       description: ownerLines_(next, campaignOf_(props.campaign)).join('\n'),
