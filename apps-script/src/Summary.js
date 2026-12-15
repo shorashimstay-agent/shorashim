@@ -186,7 +186,7 @@ function pendingSummaries_() {
   Object.keys(all).forEach(function (k) {
     if (k.indexOf(SUMMARY_PENDING_PREFIX) !== 0) return;
     // An old marker (a booking long past, or cancelled) is dropped rather than kept forever.
-    if (Date.parse(all[k]) < stale) {
+    if (!(Date.parse(all[k]) >= stale)) {
       try {
         store.deleteProperty(k);
       } catch (e) {

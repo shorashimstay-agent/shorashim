@@ -684,6 +684,15 @@
     return '<div><dt>הגעה</dt><dd>' + he(r.start) + ' · 15:00</dd></div><div><dt>עזיבה</dt><dd>' + he(r.end) + ' · 11:00</dd></div>';
   }
 
+  // Under the agreed price: what the guest will see as the total, and a warning when it is far from the
+  // site's estimate (a typo like 38000 for 3800).
+  function agreedEcho(price, estimate) {
+    if (!(price > 0)) return '';
+    var far = estimate > 0 && (price > estimate * 2 || price < estimate / 2);
+    return '<p class="hint">בסיכום לאורח: מחיר כולל ' + money(price) + '.</p>' +
+      (far ? '<p class="warnline">⚠ המחיר רחוק מהערכת האתר (' + money(estimate) + '). כדאי לבדוק שאין טעות הקלדה.</p>' : '');
+  }
+
   function requestCard(r, index) {
     var busy = state.busy[r.id];
     var conflict = r.conflicts && r.conflicts.length;
@@ -706,6 +715,7 @@
         (approve ? '<label for="agreed-' + index + '">מחיר מוסכם ב-₪ (לא חובה)</label>' +
           '<input id="agreed-' + index + '" data-agreed type="number" inputmode="numeric" min="1" step="1" value="' + esc(state.confirming.agreed || '') + '" aria-describedby="agreed-hint-' + index + (state.confirming.agreedError ? ' agreed-err-' + index + '" aria-invalid="true"' : '"') + (busy ? ' disabled' : '') + '>' +
           (state.confirming.agreedError ? '<p class="fielderr" id="agreed-err-' + index + '">' + esc(state.confirming.agreedError) + '</p>' : '') +
+          '<div data-agreed-echo role="status">' + agreedEcho(Number(state.confirming.agreed), r.estimate) + '</div>' +
           '<p class="hint" id="agreed-hint-' + index + '">אם ימולא, יופיע לאורח כמחיר הכולל בסיכום ההזמנה. בלי מחיר, הסיכום מציג את הערכת האתר ומציין שהמחיר הסופי כפי שסוכם.</p>' : '') +
         '<div class="actions two"><button type="button" class="btn ' + (approve ? 'primary' : 'danger primary') + '" data-action="confirm" ' + (busy ? 'disabled' : '') + '>' +
         (busy ? 'שומרים…' : approve ? 'כן, לאשר' : 'כן, לדחות') + '</button>' +
@@ -738,7 +748,10 @@
     if (res.kind === 'approved') {
       html += '<p class="title">✓ ההזמנה של ' + esc(res.name) + ' אושרה ונוספה ליומן ההזמנות.</p>' +
         '<p>' + (res.invited ? 'נשלח זימון ליומן אל ' + esc(res.email) + '.' : 'לא נשלח זימון: האורח/ת לא השאיר/ה אימייל.') + '</p>' +
-        (res.invited ? summaryLine(res.emailed, res.emailError) : '');
+        (res.invited ? summaryLine(res.emailed, res.emailError) : '') +
+        (res.agreedIgnored ? '<p class="warnline">המחיר המוסכם לא נשמר: ההזמנה נוצרה כבר בניסיון הקודם, בלי מחיר.</p>' : '');
+    } else if (res.kind === 'invalid') {
+      html += '<p class="title">המחיר המוסכם לא תקין, והבקשה לא אושרה. מחיר בשקלים שלמים, בין 1 ל-100,000.</p>';
     } else if (res.kind === 'already_approved') {
       html += '<p class="title">הבקשה של ' + esc(res.name) + ' כבר אושרה, וההזמנה נמצאת ביומן. אי אפשר לדחות אותה מכאן; לביטול יש להשתמש בלשונית ההזמנות.</p>';
     } else if (res.kind === 'declined') {
@@ -842,7 +855,7 @@
         delete state.busy[id];
         state.confirming = null;
         var kind = res.ok ? res.result : res.error;
-        state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, emailed: res.emailed, emailError: res.emailError, whatsapp: res.whatsapp, nights: res.nights });
+        state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, emailed: res.emailed, emailError: res.emailError, agreedIgnored: res.agreedIgnored, whatsapp: res.whatsapp, nights: res.nights });
         renderRequests();
         var panel = document.querySelector('[data-result-for="' + CSS.escape(id) + '"] .title');
         announce(panel ? panel.textContent : '');
@@ -852,7 +865,14 @@
   }
 
   $('screen-requests').addEventListener('input', function (e) {
-    if (e.target.hasAttribute('data-agreed') && state.confirming) { state.confirming.agreed = e.target.value; state.confirming.agreedError = ''; }
+    if (e.target.hasAttribute('data-agreed') && state.confirming) {
+      state.confirming.agreed = e.target.value;
+      state.confirming.agreedError = '';
+      // Updated in place (no re-render, so the next tap on "כן, לאשר" is never lost).
+      var echo = e.target.parentNode.querySelector('[data-agreed-echo]');
+      var r = state.data.requests.filter(function (x) { return x.id === state.confirming.id; })[0];
+      if (echo && r) echo.innerHTML = agreedEcho(Number(e.target.value), r.estimate);
+    }
   });
 
   $('screen-requests').addEventListener('click', function (e) {
@@ -872,8 +892,8 @@
     else if (action === 'cancel') state.confirming = null;
     else if (action === 'confirm') {
       var agreed = state.confirming.agreed;
-      if (state.confirming.decision === 'approve' && agreed !== undefined && agreed !== '' && !(Number(agreed) > 0 && Math.floor(Number(agreed)) === Number(agreed))) {
-        state.confirming.agreedError = 'מחיר בשקלים שלמים, גדול מאפס (או להשאיר ריק).';
+      if (state.confirming.decision === 'approve' && agreed !== undefined && agreed !== '' && !(Number(agreed) >= 1 && Number(agreed) <= 100000 && Math.floor(Number(agreed)) === Number(agreed))) {
+        state.confirming.agreedError = 'מחיר בשקלים שלמים, בין 1 ל-100,000 (או להשאיר ריק).';
         renderRequests();
         var field = document.querySelector('[data-request-id="' + CSS.escape(id) + '"] [data-agreed]');
         if (field) field.focus();
@@ -1386,7 +1406,7 @@
       (b.phone ? '<p class="what"><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a>' + (b.email ? ' · <span dir="ltr">' + esc(b.email) + '</span>' : '') + '</p>' : '') +
       (b.notes ? '<p class="what">' + esc(b.notes) + '</p>' : '') +
       (b.ref ? '<p class="what ref">' + esc(b.ref) + '</p>' : '') +
-      (b.summaryPending ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה. כדאי לשלוח שוב.</p>' : '') +
+      (b.summaryPending && state.summary[b.id] !== 'סיכום ההזמנה נשלח במייל.' ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה. כדאי לשלוח שוב.</p>' : '') +
       (state.summary[b.id] ? '<p class="what" role="status">' + esc(state.summary[b.id]) + '</p>' : '') + '</div>' +
       '<div class="side"><span class="pill ' + pill[0] + '">' + pill[1] + '</span>' +
       (b.whatsapp ? '<a class="btn wa icon" href="' + esc(b.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(b.name) + '">' + waIcon() + '</a>' : '') +

@@ -769,7 +769,10 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
   await test.step('M2: an approval that fails after creating the booking is finished by the retry, with the agreed price', async () => {
     await api.failRequestDelete();
     const first = await api.console('decide', { id: ev.iCalUID, decision: 'approve', args: { agreedPrice: 777 } });
-    expect(first.ok).toBe(false);
+    // The helper retries an answer it can't read (Google's redirect); such a retry would itself finish the
+    // approval, so a successful first answer must come from the retry path.
+    if (first.ok) expect(first.retried).toBe(true);
+    else expect(first.error).toBe('server_error');
     const again = await api.console('decide', { id: ev.iCalUID, decision: 'approve', args: { agreedPrice: 777 } });
     expect(again).toMatchObject({ ok: true, result: 'approved', invited: true, emailed: true });
     expect(await requestEvents(cfg, name)).toHaveLength(0);
@@ -808,7 +811,12 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
     }
     // A retried click (same requestId) is not another email.
     expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-2-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
-    if (guestA) expect(await summaries(3)).toHaveLength(3);
+    if (guestA) {
+      await summaries(3);
+      // Settle, then count again: a fourth email from a broken retry would arrive a little later.
+      await new Promise((r) => setTimeout(r, 60_000));
+      expect(await guestA.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true })).toHaveLength(3);
+    }
   });
   await test.step('M5: a phone booking sends a summary only when the owner ticks it', async () => {
     const phoneName = guestName('סיכום טלפוני');
