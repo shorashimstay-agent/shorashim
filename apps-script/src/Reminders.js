@@ -204,6 +204,7 @@ function onHoldReminderDue() {
           // Interrupted between marking and recording: maybe sent, never resent.
           entry.email = 'sent';
           logEvent_('hold.reminder_email', { ref: entry.ref, id: id, result: 'maybe_sent' }, 'system');
+          historyAdd_(entry.ref, id, 'תזכורת לפני סוף השמירה', 'מייל', '', 'לא ודאי', 'מערכת');
         }
         if (entry.email !== 'pending' || entry.remindAt > now + 60000 || !(id in records)) return;
         var record = records[id];
@@ -239,6 +240,7 @@ function onHoldReminderDue() {
       var sent = guestEmail_(mail.to, mail.lang, mail.message.subject, mail.message.text.split('\n'));   // GuestMail.js
       var result = sent.ok ? 'sent' : 'failed';
       logEvent_('hold.reminder_email', sent.ok ? { ref: mail.ref, id: mail.id, result: 'sent' } : { ref: mail.ref, id: mail.id, result: 'failed', error: sent.error }, 'system');
+      historyAdd_(mail.ref, mail.id, 'תזכורת לפני סוף השמירה', 'מייל', '', sent.ok ? 'נשלחה' : 'לא נשלחה (' + (sent.error || 'send') + ')', 'מערכת');
       reminderUpdate_(mail.id, { email: result });
     });
   } catch (err) {
@@ -305,6 +307,7 @@ function reminderTimerCheck_() {
       if (!entry) return;
       if (['pending', 'claimed'].indexOf(entry.whatsapp) >= 0) {
         logEvent_('hold.reminder_whatsapp', { ref: entry.ref, id: id, result: 'not_sent', why: botOff ? 'bot_off' : 'too_late' }, 'system');
+        historyAdd_(entry.ref, id, 'תזכורת לפני סוף השמירה', 'WhatsApp', '', 'לא נשלחה (' + (botOff ? 'הבוט כבוי' : 'מאוחר מדי') + ')', 'מערכת');
       }
       delete map[id];
     });
@@ -474,6 +477,7 @@ function reminderResult_(id, outcome, reason) {
     lock.releaseLock();
   }
   logEvent_('hold.reminder_whatsapp', { ref: ref, id: id, result: outcome, why: reason.slice(0, 30) }, 'system');
+  historyAdd_(ref, id, 'תזכורת לפני סוף השמירה', 'WhatsApp', '', outcome === 'sent' ? 'נשלחה' : 'לא נשלחה (' + outcome + ')', 'מערכת');
   return { ok: true };
 }
 

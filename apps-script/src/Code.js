@@ -85,6 +85,12 @@ function doPost(e) {
       CacheService.getScriptCache().remove(CONSOLE_FAILS_KEY);
       return json_({ ok: true, reset: true });
     }
+    if (body.action === 'testHistory' && validTestSig_(body)) {
+      return json_(testHistory_(String(body.op || '')));
+    }
+    if (body.action === 'testPruneHistory' && validTestSig_(body)) {
+      return json_(testPruneHistory_(body.keys || []));
+    }
     if (body.action === 'testPruneCancellations' && validTestSig_(body)) {
       return json_(testPruneCancellations_(body.tag));
     }
@@ -401,13 +407,15 @@ function deleteExpiredHold_(item) {
 
 function markExpired_(item) {
   var props = eventProps_(item);
-  props.status = 'expired';
+  // Only the status (a PATCH merges the map): writing the whole listed map back could undo a note
+  // saved meanwhile, since this runs from the unlocked availability read too.
   calendarCall_(
     calendarRequest_('requests', 'patch', '/' + encodeURIComponent(item.id), { fields: 'id' }, {
       summary: String(item.summary || '').replace(/^⏳\s*/, '⌛ פג תוקף · '),
-      extendedProperties: { shared: props },
+      extendedProperties: { shared: { status: 'expired' } },
     })
   );
+  historyAdd_(String(props.ref || requestOf_(props).ref || ''), item.iCalUID, 'פג תוקף הבקשה', 'מצב', 'ממתינה לאישור', 'פג תוקף', 'מערכת');
   // This can run under the script lock (conflictsFor_). Logging adds tens of milliseconds, once per
   // expired request, so it stays here rather than being carried out of the lock.
   try {
@@ -763,7 +771,9 @@ function onSnapshotTimer() {
     console.log('rebuilding: ' + reason);
     if (refreshMirrors_(reason)) markMirrorsChecked_();
   } finally {
-    // Last, so a slow Firestore can never delay the rebuild; it never throws.
+    // The change history first (it never throws), then the event log, last so a slow Firestore can
+    // never delay the rebuild; neither stops the other.
+    flushHistory_();
     flushEventLog_(false);
   }
 }
@@ -833,6 +843,8 @@ function setup() {
 // the פעולה column and then ticking ביצוע (the tick is the confirmation, and works on phones).
 
 var ADMIN_TABS = { requests: 'בקשות', bookings: 'הזמנות', channels: 'ערוצים', cancellations: 'ביטולים' };
+// The only tabs setup deletes: the new spreadsheet's default sheet.
+var OBSOLETE_ADMIN_TABS = ['Sheet1', 'גיליון1'];
 // 'מקור' (the ad campaign) comes after the hidden ID column, so ID_COL and ACTION_COL stay put. A
 // pending request shows the full label (source / campaign / ad); once decided, only the source,
 // which is all the size-limited decisions list keeps.
@@ -864,9 +876,12 @@ function prepareAdminSheet_() {
     ss.setActiveSheet(sheet);
     ss.moveActiveSheet(index + 1);
   });
-  var keep = [ADMIN_TABS.requests, ADMIN_TABS.bookings, ADMIN_TABS.channels, ADMIN_TABS.cancellations];
+  // The change history (History.js), created here too so it is protected with the rest.
+  historyTab_(ss);
+  // Only known leftovers are deleted (a deny-list): a tab this code doesn't know, such as a log a newer
+  // version keeps, is never deleted by setup.
   ss.getSheets().forEach(function (sheet) {
-    if (keep.indexOf(sheet.getName()) === -1) ss.deleteSheet(sheet);
+    if (OBSOLETE_ADMIN_TABS.indexOf(sheet.getName()) !== -1 && ss.getSheets().length > 1) ss.deleteSheet(sheet);
   });
   var requests = ss.getSheetByName(ADMIN_TABS.requests);
   requests.hideColumns(ID_COL);
@@ -883,6 +898,7 @@ function prepareAdminSheet_() {
 function protectAdminTabs_(ss) {
   [ADMIN_TABS.requests, ADMIN_TABS.bookings, ADMIN_TABS.channels, ADMIN_TABS.cancellations].forEach(function (name) {
     var sheet = ss.getSheetByName(name);
+    if (!sheet) return; // not created yet (a log is created lazily)
     sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (protection) {
       protection.remove();
     });
@@ -964,9 +980,11 @@ function recordDecision_(result, req, campaignSource) {
  * index (`ref`, which the Calendar API can filter on), the campaign tag when there is one, and the
  * pricing when the owner set an agreed price on approval.
  */
-function bookingPrivate_(req, campaignRaw, agreedPrice) {
+function bookingPrivate_(req, campaignRaw, agreedPrice, internalNote, fromRequestId) {
   var parts = splitRequest_(req);
   var priv = { request: parts.request, ref: String(req.ref || '') };
+  if (internalNote) priv.internalNote = String(internalNote);
+  if (fromRequestId) priv.fromRequestId = String(fromRequestId);
   if (parts.notes) priv.notes = parts.notes;
   if (campaignOf_(campaignRaw)) priv.campaign = campaignRaw;
   if (Number(agreedPrice) > 0) {
@@ -1073,6 +1091,8 @@ function adminData_() {
       phone: req.phone || '',
       email: req.email || '',
       notes: req.notes || '',
+      // The host's internal note (P4), apart from the guest's notes.
+      internalNote: internalNoteOf_(props),
       estimate: req.estimate || 0,
       createdAt: createdAt,
       whatsapp: req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', קיבלנו את בקשת ההזמנה שלך בשורשים') : '',
@@ -1147,7 +1167,9 @@ function adminData_() {
       phone: req.phone || '',
       email: req.email || '',
       // A phone booking's internal note is a private property (the guest's copy never has it).
-      notes: req.notes || (props.kind === 'phone' ? props.note || '' : ''),
+      // The guest's own notes, and the host's internal note apart (P4; a phone booking's older `note`).
+      notes: req.notes || '',
+      internalNote: internalNoteOf_(props),
       estimate: req.estimate || 0,
       // The price agreed on approval (website bookings), shown like a phone booking's price.
       agreedPrice: agreedOf_(props),
@@ -1262,7 +1284,7 @@ function syncAdminSheet_() {
         guestsCell_(b),
         text_(b.phone),
         text_(b.email),
-        text_([b.reason, b.holder, b.notes || b.blockNote, b.expiresAt ? 'נפתח לבד ' + fmt_(new Date(b.expiresAt), 'dd.MM.yyyy HH:mm') : ''].filter(Boolean).join(' · ')),
+        text_([b.reason, b.holder, b.notes || b.blockNote, b.internalNote ? 'פנימי: ' + b.internalNote : '', b.expiresAt ? 'נפתח לבד ' + fmt_(new Date(b.expiresAt), 'dd.MM.yyyy HH:mm') : ''].filter(Boolean).join(' · ')),
         text_(b.ref),
         sheetLink_(b.whatsapp, 'WhatsApp'),
       ];
@@ -1313,6 +1335,7 @@ function consoleSigned_(body) {
 }
 
 function consoleCall_(body) {
+  setHistoryActor_(consoleActor_(body.actorName));
   if (body.op === 'overview') return consoleOverview_();
   if (body.op === 'decide') return decideAndRecord_(body.decision, String(body.id || ''), false, 'console', body.args || {});
   // The booking summary, on demand from the bookings list (unlimited, once per click).
@@ -1323,6 +1346,11 @@ function consoleCall_(body) {
   });
   // Search, the booking card, numbering (Bookings.js). The search and the card are read-only.
   if (body.op === 'searchBookings') return searchBookings_(body.args && body.args.q);
+  // Internal notes and the card's history (History.js).
+  if (body.op === 'saveNote') return consoleOnce_('saveNote', body.args && body.args.requestId, function () {
+    return logConsole_('saveNote', body.id, saveNote_(Object.assign({ id: body.id }, body.args || {})));
+  });
+  if (body.op === 'getHistory') return { ok: true, history: historyOf_((body.args && body.args.keys) || []) };
   if (body.op === 'getBooking') return getBooking_(body.args && body.args.ref, body.id);
   if (body.op === 'assignNumber') return consoleOnce_('assignNumber', body.args && body.args.requestId, function () {
     return logConsole_('assignNumber', body.id, assignNumber_(String(body.id || '')));
@@ -1492,6 +1520,7 @@ function testFireSheetEdit_(row) {
 
 /** Installable trigger on the admin sheet: ticking ביצוע runs the action chosen in פעולה. */
 function onSheetEdit(e) {
+  setHistoryActor_('גיליון');
   if (!e || !e.range || typeof e.range.getSheet !== 'function') return;
   var sheet = e.range.getSheet();
   var ss = sheet.getParent();
@@ -1566,8 +1595,9 @@ function consoleOnce_(op, requestId, fn) {
 /** The event that stores a validated closing. */
 function closingEvent_(c, ref) {
   var props = { source: 'console', kind: c.kind, createdAt: new Date().toISOString() };
-  // The note is a private property: Google copies shared properties to invited guests' events.
-  var priv = c.note ? { note: c.note } : {};
+  // The note is a private property: Google copies shared properties to invited guests' events. A phone
+  // booking's note is its internal note (P4); closings and holds keep `note`.
+  var priv = c.note ? (c.kind === 'phone' ? { internalNote: c.note } : { note: c.note }) : {};
   if (c.kind === 'block') {
     props.reason = c.reason;
     return { summary: '🔒 סגור · ' + c.reason, description: [c.note, 'נסגר מהמסוף'].filter(Boolean).join('\n'), start: { date: c.start }, end: { date: c.end }, transparency: 'opaque', extendedProperties: { shared: props, private: priv } };
@@ -1656,6 +1686,8 @@ function closeDates_(args) {
   if (c.kind === 'phone') result.stay = closingSpan_(c);
   if (c.kind === 'hold') result.expiresAt = event.extendedProperties.shared.expiresAt;
   if (c.kind === 'phone') {
+    historyAdd_(ref, created.iCalUID, 'הזמנה טלפונית נשמרה');
+    if (c.email) historyAdd_(ref, created.iCalUID, 'זימון ליומן נשלח');
     result.ref = ref;
     result.invited = !!c.email;
     var phoneDates = STAY_TYPES[c.stayType].label + ', ' + stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end });
@@ -1811,11 +1843,14 @@ function cancelBooking_(id, args) {
       }
       if (survived === null) {
         log.getRange(row, 1).setValue(text_(fmt_(new Date(), 'dd.MM.yyyy HH:mm') + ' · לא ודאי: לבדוק ביומן'));
+        historyAdd_(String(props.ref || req.ref || ''), item.iCalUID, 'בוטלה (לא ודאי)', 'מצב', 'מאושרת', 'בוטלה?');
         throw err;
       }
       console.warn('the delete reported an error but the event is gone; the cancellation stands', err);
     }
     invalidateAvailability_();
+    historyAdd_(String(props.ref || req.ref || ''), item.iCalUID, 'בוטלה', 'מצב', 'מאושרת', 'בוטלה (' + CANCEL_BY[args.by] + ')');
+    if (emailed) historyAdd_(String(props.ref || req.ref || ''), item.iCalUID, 'הודעת ביטול נשלחה ביומן Google');
   } finally {
     lock.releaseLock();
   }
@@ -1945,6 +1980,7 @@ var IN_PROGRESS = 'in_progress';
  * check, runs only once.
  */
 function createRequest_(body) {
+  setHistoryActor_('אורח/ת (אתר)');
   var requestId = /^[\w-]{8,64}$/.test(String(body.requestId || '')) ? 'req:' + body.requestId : '';
   if (!requestId) return createRequestOnce_(body);
   var cache = CacheService.getScriptCache();
@@ -2047,6 +2083,7 @@ function createRequestOnce_(body) {
     // Logged after the lock is released, so it never lengthens the booking's critical section.
     if (conflicts && conflicts.length) logEvent_('request.unavailable', { start: req.start, end: req.end, nights: req.nights, stayType: req.stayType }, 'guest');
   }
+  historyAdd_(req.ref, eventId, 'בקשה נשלחה מהאתר');
 
   scheduleMirrorRefresh_();
   mark('scheduleRefresh');
@@ -2308,6 +2345,7 @@ function decide(action, id, sig) {
     countLogNoise_('request.forbidden');
     return { ok: false, error: 'forbidden' };
   }
+  setHistoryActor_('קישור מהמייל');
   return decideAndRecord_(action, id, false, 'email');
 }
 
@@ -2404,10 +2442,17 @@ function decideOnce_(action, id, agreedPrice) {
     // request's only when its stored stay and guest match too.
     if (existing && !sameStay_(requestOf_(eventProps_(existing)), req)) existing = null;
     if (existing) {
+      // A note saved on the request after the half-done approval goes with it to the booking.
+      var lateNote = ev.getTag('internalNote');
+      if (lateNote && !eventProps_(existing).internalNote) {
+        calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(existing.id), { sendUpdates: 'none', fields: 'id' }, { extendedProperties: { private: { internalNote: lateNote } } }));
+      }
       ev.deleteEvent();
       forgetReminder_(id);
       invalidateAvailability_();
       recordDecision_('approved', req, campaignSource);
+      // Written again by a retry or a decline that finishes it; the card shows it once.
+      historyAdd_(req.ref, existing.iCalUID, 'אושרה', 'מצב', 'ממתינה לאישור', 'מאושרת');
       if (action === 'decline') return { ok: false, error: 'already_approved', ref: req.ref };
       // The booking was written by the first attempt; a price given only on this retry is not added.
       var done = { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: existing, retried: true };
@@ -2432,6 +2477,7 @@ function decideOnce_(action, id, agreedPrice) {
       invalidateAvailability_();
       var declineLink = waLink_(req.phone, declineText_(req));
       recordDecision_('declined', req, campaignSource);
+      historyAdd_(req.ref, id, 'נדחתה', 'מצב', 'ממתינה לאישור', 'נדחתה');
       return { ok: true, result: 'declined', whatsapp: declineLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights };
     }
 
@@ -2447,16 +2493,18 @@ function decideOnce_(action, id, agreedPrice) {
       // The guest is invited to this event and attendees can see shared properties: the request
       // (name, phone, notes), the ref index, the pricing and the campaign tag are private, readable
       // only from this account.
-      extendedProperties: { shared: { source: 'website' }, private: bookingPrivate_(req, campaignRaw, agreedPrice) },
+      extendedProperties: { shared: { source: 'website' }, private: bookingPrivate_(req, campaignRaw, agreedPrice, ev.getTag('internalNote'), id) },
     };
     assertEventFits_(booking);
     if (req.email) booking.attendees = [{ email: req.email }];
-    calendarCall_(calendarRequest_('bookings', 'post', '', { sendUpdates: req.email ? 'all' : 'none', fields: 'id' }, booking));
+    var created = calendarCall_(calendarRequest_('bookings', 'post', '', { sendUpdates: req.email ? 'all' : 'none', fields: 'id,iCalUID' }, booking));
     testFailRequestDeleteOnce_();
     ev.deleteEvent();
     forgetReminder_(id);
     invalidateAvailability_();
     recordDecision_('approved', req, campaignSource);
+    historyAdd_(req.ref, created.iCalUID, 'אושרה', 'מצב', 'ממתינה לאישור', 'מאושרת');
+    if (req.email) historyAdd_(req.ref, created.iCalUID, 'זימון ליומן נשלח');
     return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: booking };
   } finally {
     lock.releaseLock();
