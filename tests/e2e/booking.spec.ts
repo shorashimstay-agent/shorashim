@@ -309,6 +309,11 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
     expect(mails[0].text).toContain('051-500-6613');
     expect(mails[0].text).toContain('שמירת התאריכים תבוטל');
   });
+  await test.step('H3: the request is declined, so no later scenario finds it', async () => {
+    // Left pending, its description ("הערכת מחיר") matched G9's calendar search for "מחיר".
+    const event = await waitFor('request event', async () => (await requestEvents(cfg, ref))[0], 60_000);
+    expect(await api.decide('decline', event.iCalUID)).toMatchObject({ ok: true });
+  });
 });
 
 /** Waits for the request's pending row, then makes the owner's edit and fires the real onSheetEdit. */
