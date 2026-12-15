@@ -859,10 +859,13 @@
         if (state.confirming && state.confirming.id === id) state.confirming = null;
         var kind = res.ok ? res.result : res.error;
         state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, emailed: res.emailed, emailError: res.emailError, agreedIgnored: res.agreedIgnored, agreedKept: res.agreedKept, whatsapp: res.whatsapp, nights: res.nights });
+        // Typing an agreed price on another card: keep the focus there (the value survives the re-render).
+        var typing = state.confirming && state.confirming.id !== id ? state.confirming.id : '';
         renderRequests();
         var panel = document.querySelector('[data-result-for="' + CSS.escape(id) + '"] .title');
         announce(panel ? panel.textContent : '');
-        if (panel) { panel.setAttribute('tabindex', '-1'); panel.focus(); }
+        if (typing) { var field = document.querySelector('[data-request-id="' + CSS.escape(typing) + '"] [data-agreed]'); if (field) field.focus(); }
+        else if (panel) { panel.setAttribute('tabindex', '-1'); panel.focus(); }
         load(true);
       });
   }
@@ -904,6 +907,8 @@
     else if (action === 'cancel') state.confirming = null;
     else if (action === 'confirm') {
       var agreed = state.confirming.agreed;
+      var fieldNow = document.querySelector('[data-request-id="' + CSS.escape(id) + '"] [data-agreed]');
+      state.confirming.agreedBad = !!(fieldNow && fieldNow.validity && fieldNow.validity.badInput);
       if (state.confirming.decision === 'approve' && (state.confirming.agreedBad || agreed !== undefined && agreed !== '' && !(Number(agreed) >= 1 && Number(agreed) <= PHONE_PRICE_MAX && Math.floor(Number(agreed)) === Number(agreed)))) {
         state.confirming.agreedError = 'מחיר בשקלים שלמים, בין 1 ל-' + PHONE_PRICE_MAX.toLocaleString('en-US') + ' (או להשאיר ריק).';
         renderRequests();

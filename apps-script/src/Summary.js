@@ -121,6 +121,17 @@ function cancelShort_() {
     ' ופחות מ־' + CANCEL_FREE_DAYS + ' ימים: 50% מהמחיר; פחות מ־' + CANCEL_HALF_DAYS + ' ימים או אי־הגעה: 100%. לפי חוק הגנת הצרכן, ביטול תוך 14 ימים מאישור ההזמנה, כשנותרו לפחות 7 ימים שאינם ימי מנוחה עד ההגעה, כרוך בדמי ביטול של 5% מהמחיר או 100 ₪, הנמוך מביניהם. זכויות ביטול לפי הדין גוברות.';
 }
 
+/** The WhatsApp text for a declined request. */
+function declineText_(req) {
+  return 'שלום ' + req.name + ', תודה על הפנייה לשורשים. לצערנו התאריכים שביקשת אינם פנויים. נשמח לעזור למצוא מועד אחר.';
+}
+
+/** A recent decision's WhatsApp link, rebuilt from what recordDecision_ keeps. */
+function decisionWhatsapp_(d) {
+  if (!d || !d.phone || !STAY_TYPES[d.stayType]) return '';
+  return waLink_(d.phone, d.result === 'approved' ? approvalText_(d, d.agreed) : declineText_(d));
+}
+
 /** ₪1,234 */
 function shekels_(n) {
   return '₪' + Number(n).toLocaleString('en-US');

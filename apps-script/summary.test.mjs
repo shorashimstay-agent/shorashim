@@ -533,3 +533,42 @@ test('the short cancellation terms state the statutory right (5% or ₪100 withi
   const ctx = load();
   assert.match(ctx.cancelShort_(), /לפי חוק הגנת הצרכן, ביטול תוך 14 ימים מאישור ההזמנה, כשנותרו לפחות 7 ימים שאינם ימי מנוחה עד ההגעה, כרוך בדמי ביטול של 5% מהמחיר או 100 ₪, הנמוך מביניהם\./);
 });
+
+test('the decisions list keeps the WhatsApp text, so ten priced approvals in three days all stay listed', () => {
+  const props = memoryProps();
+  const ctx = load({ PropertiesService: { getScriptProperties: () => props } });
+  for (let i = 0; i < 10; i++) {
+    const req = { stayType: 'bride_combined', checkIn: '2027-06-09', checkOut: '2027-06-10', start: '2027-06-08', end: '2027-06-10', name: 'א'.repeat(30), phone: '0521234567', estimate: 3800, ref: String(2000 + i) };
+    ctx.recordDecision_('approved', req, 3800, '');
+  }
+  const kept = JSON.parse(props.getProperty('recentDecisions') || props.getProperties()[Object.keys(props.getProperties())[0]]);
+  assert.equal(kept.length, 10);
+  assert.equal(kept[0].whatsapp, undefined, 'no link or text stored');
+  assert.match(decodeURIComponent(ctx.decisionWhatsapp_(kept[0]).split('?text=')[1]), /במחיר כולל של ₪3,800/, 'rebuilt when read');
+});
+
+test('an agreed price must be a number or a string of digits', () => {
+  const { ctx, calls } = decideHarness({ ok: true, result: 'approved', invited: false, ref: '1080', booked: {} }, { ok: true, emailed: true });
+  for (const bad of [true, '12a', '1e3', [5]]) assert.equal(ctx.decideAndRecord_('approve', 'r20', false, 'console', { agreedPrice: bad }).error, 'invalid', String(bad));
+  ctx.decideAndRecord_('approve', 'r21', false, 'console', { agreedPrice: '1500' });
+  assert.deepEqual(calls.agreed, [1500]);
+});
+
+test('the console\'s sendSummary: a missing booking, and a summary sent once per click', () => {
+  const ctx = load();
+  ctx.findBooking_ = (id) => (id === 'b1' ? { extendedProperties: {} } : null);
+  const seen = new Map();
+  ctx.consoleOnce_ = (op, rid, fn) => { if (!seen.has(rid)) seen.set(rid, fn()); return seen.get(rid); };
+  let sent = 0;
+  ctx.sendBookingSummary_ = () => { sent++; return { ok: true, emailed: true }; };
+  ctx.logConsole_ = (op, id, r) => r;
+  assert.equal(ctx.consoleCall_({ op: 'sendSummary', id: 'gone', args: { requestId: 'a' } }).error, 'not_found');
+  ctx.consoleCall_({ op: 'sendSummary', id: 'b1', args: { requestId: 'b' } });
+  ctx.consoleCall_({ op: 'sendSummary', id: 'b1', args: { requestId: 'b' } });
+  assert.equal(sent, 1);
+});
+
+test('the guest email links its https addresses', () => {
+  const ctx = load();
+  assert.equal(ctx.guestEmailLinked_('ראו https://shorashimstay.com/terms/ <x>'), 'ראו <a href="https://shorashimstay.com/terms/" style="color:#1f5f8b">https://shorashimstay.com/terms/</a> &lt;x&gt;');
+});
