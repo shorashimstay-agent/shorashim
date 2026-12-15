@@ -96,12 +96,13 @@ function sameStay_(a, b) {
 function approvalText_(req, agreedPrice) {
   var what = STAY_TYPES[req.stayType].label + ', ' + stayDatesShort_(req);
   if (Number(agreedPrice) > 0) {
-    return 'שלום ' + req.name + ', ההזמנה שלכם בשורשים נקבעה (' + what + '), במחיר כולל של ' + shekels_(agreedPrice) + '. תנאי ההזמנה והביטול: ' + TERMS_URL + ' · מחכים לכם!';
+    return 'שלום ' + req.name + ', כפי שסיכמנו, ההזמנה שלכם בשורשים נקבעה (' + what + '), במחיר כולל של ' + shekels_(agreedPrice) + '. ' + cancelShort_() +
+      ' התנאים המלאים: ' + TERMS_URL + ' · אם משהו לא מדויק, כתבו לנו. מחכים לכם!';
   }
   var estimate = Number(req.estimate) || 0;
   return 'שלום ' + req.name + ', אישרנו את בקשת ההזמנה שלכם בשורשים (' + what + '). ' +
     (estimate > 0 ? 'הערכת המחיר לפי האתר: ' + shekels_(estimate) + '. ' : 'המחיר ייקבע איתכם. ') +
-    'ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול: ' + TERMS_URL;
+    'ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול; עד אז אפשר לוותר ללא חיוב. התנאים: ' + TERMS_URL;
 }
 
 /** The agreed total stored on a booking, or 0. */
@@ -112,6 +113,12 @@ function agreedOf_(props) {
   } catch (e) {
     return 0;
   }
+}
+
+/** The cancellation terms in short, for the confirmations (the full terms: TERMS_URL). */
+function cancelShort_() {
+  return 'תנאי ביטול: ביטול לפחות ' + CANCEL_FREE_DAYS + ' ימים לפני תחילת האירוח ללא חיוב; כשנותרו לפחות ' + CANCEL_HALF_DAYS +
+    ' ופחות מ־' + CANCEL_FREE_DAYS + ' ימים: 50% מהמחיר; פחות מ־' + CANCEL_HALF_DAYS + ' ימים או אי־הגעה: 100%. זכויות ביטול לפי הדין גוברות.';
 }
 
 /** ₪1,234 */
@@ -149,11 +156,13 @@ function summaryContent_(req, props) {
   rows.push(summaryPriceRow_(req, props));
   rows.push(['כתובת', ADDRESS]);
   rows.push(['טלפון ו-WhatsApp', CONTACT_PHONE]);
+  rows.push(['תנאי ביטול', cancelShort_().replace(/^תנאי ביטול: /, '')]);
   rows.push(['תנאי ההזמנה והביטול', TERMS_URL]);
   rows.push(['מדיניות הפרטיות', PRIVACY_URL]);
   // "We're happy to confirm" only with an agreed price; otherwise the email says the booking is approved
   // on our side and is set by what is agreed with the guest (the terms: confirmed by both sides).
   var agreed = summaryPriceRow_(req, props)[0] === 'מחיר כולל';
+  var phoneHold = !agreed && props && props.source === 'console';
   return {
     subject: 'פרטי ההזמנה שלכם בשורשים · מספר ' + req.ref,
     // guestEmail_ puts the lines first and the table after them, so everything said in prose comes first.
@@ -161,7 +170,9 @@ function summaryContent_(req, props) {
       'שלום ' + req.name + ',',
       agreed
         ? 'שמחים לאשר את ההזמנה שלכם בשורשים, כפי שסיכמנו איתכם. הפרטים מופיעים למטה.'
-        : 'ההזמנה שלכם בשורשים אושרה מצדנו. הפרטים מופיעים למטה; ההזמנה נקבעת סופית לפי מה שנסכם איתכם (כולל המחיר ותנאי הביטול), בדרך כלל ב-WhatsApp.',
+        : phoneHold
+        ? 'שמרנו עבורכם את התאריכים בשורשים. הפרטים מופיעים למטה; ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול, בדרך כלל ב-WhatsApp. עד אז אפשר לוותר ללא חיוב.'
+        : 'ההזמנה שלכם בשורשים אושרה מצדנו. הפרטים מופיעים למטה; ההזמנה נקבעת סופית לפי מה שנסכם איתכם (כולל המחיר ותנאי הביטול), בדרך כלל ב-WhatsApp. עד אז אפשר לוותר ללא חיוב.',
       'אם משהו בסיכום שונה ממה שסיכמנו איתכם, קובע מה שסוכם. כתבו לנו ונתקן.',
       'לשינויים או לשאלות אפשר להשיב למייל הזה או לכתוב לנו ב-WhatsApp למספר ' + CONTACT_PHONE + '. מחכים לכם!',
     ],
