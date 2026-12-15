@@ -1689,7 +1689,7 @@ function refreshSnapshotQuietly_() {
 /** The bookings-calendar event with this iCalUID, or null. */
 function findBooking_(id) {
   if (!id) return null;
-  var page = calendarCall_(calendarRequest_('bookings', 'get', '', { iCalUID: id, showDeleted: 'false', fields: 'items(id,iCalUID,status,summary,created,start,end,extendedProperties,attendees(email),recurrence,recurringEventId)' }));
+  var page = calendarCall_(calendarRequest_('bookings', 'get', '', { iCalUID: id, showDeleted: 'false', fields: 'items(id,iCalUID,status,summary,description,created,start,end,extendedProperties,attendees(email),recurrence,recurringEventId)' }));
   return (page.items || []).filter(function (item) {
     return item.status !== 'cancelled';
   })[0] || null;

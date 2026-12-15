@@ -128,9 +128,9 @@ test('indexing writes the ref on older bookings only, and a dry run writes nothi
   const patched = [];
   ctx.calendarRequest_ = (key, method, p, query, body) => ({ p, body });
   ctx.calendarCall_ = (r) => { patched.push(r); return {}; };
-  assert.deepEqual({ ...ctx.indexRefs_(true) }, { ok: true, dryRun: true, found: 1, indexed: 0, moved: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.indexRefs_(true))), { ok: true, dryRun: true, found: 1, indexed: 0, moved: 0, skipped: [] });
   assert.equal(patched.length, 0);
-  assert.deepEqual({ ...ctx.indexRefs_(false) }, { ok: true, dryRun: false, found: 1, indexed: 1, moved: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.indexRefs_(false))), { ok: true, dryRun: false, found: 1, indexed: 1, moved: 0, skipped: [] });
   assert.equal(patched[0].p, '/b3');
   assert.deepEqual({ ...patched[0].body.extendedProperties.private }, { ref: 'SH-AB12C' });
 });
@@ -160,7 +160,7 @@ test('numbering an old booking keeps the guest notes inside or beside its reques
   ctx.calendarCall_ = (r) => { patches.push(r); return {}; };
   ctx.assignNumber_('b3');
   assert.equal(patches[0].body.extendedProperties.private.notes, 'מגיעים עם תינוק');
-  assert.match(patches[0].body.description, /מגיעים עם תינוק/);
+  assert.equal(patches[0].body.description, 'מספר הזמנה: 1001');
 });
 
 test('an old booking with its request in shared properties: numbering and indexing move it to private', () => {
@@ -191,4 +191,30 @@ test('numbering refuses closings and holds; a corrupted counter throws instead o
   props.setProperty('bookingSeq', 'garbage');
   assert.throws(() => ctx.nextBookingNumber_(), /bookingSeq/);
   void bookings;
+});
+
+test('numbering rewrites only the number line of the description as the event has it now', () => {
+  const { ctx, props } = load();
+  const { bookings } = calendar(ctx);
+  bookings[2].description = 'הגעה: 21.12.2026 מ-15:00 (הוזז ביד)\nמשהו שהבעלים כתבה\nמספר הזמנה: SH-AB12C';
+  props.setProperty('summaryPending:SH-AB12C', new Date().toISOString());
+  const patches = [];
+  ctx.calendarRequest_ = (key, method, p, query, body) => ({ body });
+  ctx.calendarCall_ = (r) => { patches.push(r); return {}; };
+  ctx.assignNumber_('b3');
+  assert.equal(patches[0].body.description, 'הגעה: 21.12.2026 מ-15:00 (הוזז ביד)\nמשהו שהבעלים כתבה\nמספר הזמנה: 1001');
+  assert.ok(props.getProperty('summaryPending:1001'), 'an unfinished summary follows the new number');
+  assert.equal(props.getProperty('summaryPending:SH-AB12C'), null);
+});
+
+test('indexing never overwrites a shared request that no longer reads; it is listed instead', () => {
+  const { ctx } = load();
+  const { bookings } = calendar(ctx);
+  bookings.push({ id: 'b6', iCalUID: 'b6', start: { date: '2027-05-01' }, end: { date: '2027-05-02' }, extendedProperties: { private: {}, shared: { source: 'website', request: '{"stayType":"couple","name":"חתוך' } } });
+  const patched = [];
+  ctx.calendarRequest_ = (key, method, p, query, body) => ({ p, body });
+  ctx.calendarCall_ = (r) => { patched.push(r); return {}; };
+  const r = ctx.indexRefs_(false);
+  assert.deepEqual([...r.skipped], ['b6']);
+  assert.equal(patched.some((x) => x.p === '/b6'), false);
 });
