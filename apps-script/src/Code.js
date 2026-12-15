@@ -1153,7 +1153,7 @@ function adminData_() {
       agreedPrice: agreedOf_(props),
       ref: String(props.ref || req.ref || ''),
       // The summary email was started and never finished (an execution that died mid-send).
-      summaryPending: !!(pendingSummary[String(props.ref || req.ref || '')]),
+      summaryPending: !!(pendingSummary[String(props.ref || req.ref || '')] || (props.refAlias && pendingSummary[props.refAlias])),
       whatsapp: req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', ') : '',
     };
   });

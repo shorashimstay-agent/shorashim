@@ -555,3 +555,16 @@ test('the console reads every decisions entry with a working WhatsApp link: old 
   assert.match(text(ctx.decisionWhatsapp_(list[3])), /^שלום כלה, ההזמנה שלכם בשורשים אושרה \(.*חתונה 09\.06\.2027/);
   assert.equal(ctx.decisionWhatsapp_(list[4]), '', 'an entry it cannot rebuild gives no link and throws nothing');
 });
+
+test('a renumbered booking is found by its old number (refAlias) when the index misses', () => {
+  const ctx = load();
+  const calls = [];
+  ctx.calendarRequest_ = (cal, m, p, q) => ({ q });
+  ctx.calendarCall_ = (r) => { calls.push(r.q); return { items: r.q.privateExtendedProperty === 'refAlias=SH-OLD77' ? [{ iCalUID: 'renumbered', status: 'confirmed' }] : [] }; };
+  ctx.listEvents_ = () => ({ bookings: [] });
+  assert.equal(ctx.findBookingByRef_('SH-OLD77', '', '').iCalUID, 'renumbered');
+  assert.deepEqual(calls.map((q) => q.privateExtendedProperty), ['ref=SH-OLD77', 'refAlias=SH-OLD77']);
+  calls.length = 0;
+  ctx.findBookingByRef_('1050', '', '');
+  assert.deepEqual(calls.map((q) => q.privateExtendedProperty), ['ref=1050'], 'a numeric ref has no alias lookup');
+});

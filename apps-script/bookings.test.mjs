@@ -246,3 +246,19 @@ test('numbering: a hand-made event gets only its ref; an unreadable shared reque
   assert.throws(() => ctx.assignNumber_('b3'));
   assert.equal(props.getProperty('bookingSeq'), before, 'no number used up');
 });
+
+test('a marker younger than two minutes (a send still running) stays where it is', () => {
+  const { ctx, props } = load();
+  calendar(ctx);
+  props.setProperty('summaryPending:SH-AB12C', new Date(Date.now() - 30000).toISOString());
+  ctx.calendarRequest_ = () => ({});
+  ctx.calendarCall_ = () => ({});
+  ctx.assignNumber_('b3');
+  assert.ok(props.getProperty('summaryPending:SH-AB12C'));
+  assert.equal(props.getProperty('summaryPending:1001'), null);
+});
+
+test('a number line wrapped in a tag or after &nbsp; is replaced, not doubled', () => {
+  const { ctx } = load();
+  assert.equal(ctx.numberedDescription_('<div>מספר הזמנה:&nbsp;SH-AB12C</div>', '1050'), '<div>מספר הזמנה: 1050</div>');
+});

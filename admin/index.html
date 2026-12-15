@@ -1002,7 +1002,8 @@
       }
       if (cls.indexOf('block') === 0 || cls.indexOf('tent') === 0) mark = mark || '<span class="mark" aria-hidden="true">🔒</span>';
       // The guest's first name on a booked or held night (dashboard only; the label above has the full name).
-      var guest = k.length && (k[0].booking ? k[0].booking.name : k[0].request ? k[0].request.name : '');
+      // A stay made by hand in Google Calendar has no name field: its title, without the 'שורשים · ' prefix.
+      var guest = k.length && (k[0].booking ? k[0].booking.name || String(k[0].booking.title || '').replace(/^שורשים · /, '') : k[0].request ? k[0].request.name : '');
       if (guest) mark += '<span class="mark who" aria-hidden="true">' + esc(String(guest).split(' ')[0].slice(0, 10)) + '</span>';
       html += '<button type="button" class="day ' + cls + (date === d.today ? ' today' : '') + (date < d.today ? ' past' : '') + '" data-date="' + date + '" aria-label="' + esc(label) + '" aria-pressed="' + pressed + '">' + day + mark + '</button>';
     }
@@ -1723,7 +1724,7 @@
       call('assignNumber', { id: b.id, args: { requestId: requestId() } }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
         state.cardBusy = false;
         if (state.card !== b) { if (state.card) renderCard(); if (res.ok) load(true); return; } // another card is open now
-        if (res.ok) { b.refAlias = res.refAlias || b.ref; b.ref = res.ref; b.numbered = true; state.cardNote = 'הוקצה מספר ' + res.ref + '.'; }
+        if (res.ok) { b.refAlias = res.refAlias || b.ref; b.ref = res.ref; b.numbered = true; state.cardNote = 'הוקצה מספר ' + res.ref + '.'; if ($('search-q').value.trim().length >= 2) $('search-form').requestSubmit(); }
         else state.cardNote = res.error === 'in_progress' ? 'ההקצאה עוד מתבצעת. רעננו בעוד רגע ובדקו.' : 'לא הצלחנו להקצות מספר. נסו שוב.';
         renderCard();
         announce(state.cardNote);
