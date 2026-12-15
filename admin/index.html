@@ -524,14 +524,22 @@
 
   function renderHealth() {
     var h = state.data.health;
-    var age = h.mirrorsRefreshedAt ? Math.round((Date.now() - Date.parse(h.mirrorsRefreshedAt)) / 60000) : null;
+    var minutesAgo = function (iso) { return iso ? Math.round((Date.now() - Date.parse(iso)) / 60000) : null; };
+    var age = minutesAgo(h.mirrorsRefreshedAt);
+    // The timer checks every 5-10 minutes and rebuilds only on a change or every 6 hours, so
+    // health is judged by the last check (two missed runs = a problem). A backend from before
+    // mirrorsCheckedAt falls back to the rebuild time.
+    var checked = h.mirrorsCheckedAt ? minutesAgo(h.mirrorsCheckedAt) : age;
+    var checkedOk = checked !== null && checked < 25;
     var triggersOk = ['onSheetEdit', 'onSnapshotTimer', 'onCalendarChange'].every(function (t) { return h.triggers.indexOf(t) >= 0; });
-    var ok = triggersOk && age !== null && age < 15;
+    var ok = triggersOk && checkedOk;
+    var ago = function (m) { return m === null ? 'לא ידוע' : m < 60 ? 'לפני ' + m + ' דק׳' : 'לפני ' + Math.round(m / 60) + ' שע׳'; };
     $('health-dot').className = 'dot' + (ok ? '' : ' bad');
     $('health-text').textContent = (h.staging ? 'בדיקות · ' : '') + (ok ? 'הכול תקין' : 'יש בעיה');
     $('health-panel').innerHTML =
       '<h3>מצב המערכת</h3>' +
-      '<div class="row"><span>הגיליונות עודכנו</span><span class="pill ' + (age !== null && age < 15 ? 'ok' : 'bad') + '">' + (age === null ? 'לא ידוע' : 'לפני ' + age + ' דק׳') + '</span></div>' +
+      '<div class="row"><span>בדיקת עדכון אחרונה</span><span class="pill ' + (checkedOk ? 'ok' : 'bad') + '">' + ago(checked) + '</span></div>' +
+      '<div class="row"><span>הגיליונות נבנו מחדש</span><span class="pill plain">' + ago(age) + '</span></div>' +
       '<div class="row"><span>טריגרים (גיליון, יומן, תזמון)</span><span class="pill ' + (triggersOk ? 'ok' : 'bad') + '">' + (triggersOk ? 'פעילים' : 'חסרים') + '</span></div>' +
       '<div class="row"><span>גרסת המחירים באתר</span><span class="pill plain ref">' + esc(h.pricesVersion) + '</span></div>' +
       '<div class="row" style="margin-top:16px"><button type="button" class="btn quiet" id="logout-all">ניתוק מכל המכשירים</button></div>';
