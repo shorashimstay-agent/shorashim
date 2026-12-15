@@ -1868,3 +1868,159 @@ export function validateEdit(current, changes, opts) {
   }
   return { ok: true, req: out, range: range, stayChanged: stayChanged && (range.start !== current.range.start || range.end !== current.range.end || next.stayType !== req.stayType || out.checkIn !== cur.checkIn), changed: changed, started: started, ended: ended };
 }
+
+// ---------------------------------------------------------------------------
+// Payments, the balance and the payment status (P6; docs/private/p6-payments-plan.md). The ledger
+// (the admin sheet's `תשלומים` tab) is append-only: a payment, a refund, or a `void` row that cancels a
+// wrong one. Everything below is derived from its rows and the booking's price, never stored. The
+// amounts are shown in the console only, never in a guest message.
+
+export var PAYMENT_METHODS = { cash: 'מזומן', transfer: 'העברה', bit: 'ביט', paybox: 'פייבוקס', card: 'כרטיס אשראי', other: 'אחר' };
+export var PAYMENT_KINDS = { payment: 'תשלום', refund: 'החזר' };
+export var PAYMENT_AMOUNT_MAX = 100000;
+// The payment status labels (D6), and the pill tone each one takes in the console.
+export var PAYMENT_STATUS = { none: 'טרם נקבע מחיר', full: 'שולמה במלואה', waiting: 'ממתינה לתשלום', deposit: 'שולמה מקדמה' };
+export var PAYMENT_TONE = { none: 'plain', full: 'ok', waiting: 'warn', deposit: 'ota', credit: 'bad', owed: 'warn', settled: 'plain' };
+
+/**
+ * A payment as the console enters it: kind `payment` or `refund`, a whole amount from 1 to
+ * PAYMENT_AMOUNT_MAX, the day it was paid (a real date, not after `today`, which the caller passes:
+ * this module never reads the clock) and a method from PAYMENT_METHODS.
+ * @param {{ kind?: unknown, amount?: unknown, date?: unknown, method?: unknown }} input @param {string} today
+ * @returns {{ ok: boolean, errors: Record<string, string>, payment: { kind: string, amount: number, date: string, method: string } | null }}
+ */
+export function validatePayment(input, today) {
+  input = input || {};
+  var errors = {};
+  var kind = String(input.kind || '');
+  if (!Object.prototype.hasOwnProperty.call(PAYMENT_KINDS, kind)) errors.kind = 'invalid';
+  var raw = input.amount;
+  var amount = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  if (raw === undefined || raw === null || raw === '') errors.amount = 'required';
+  else if (!isWhole(amount, 1, PAYMENT_AMOUNT_MAX)) errors.amount = 'invalid';
+  var date = String(input.date || '');
+  if (!date) errors.date = 'required';
+  else if (!isRealDate(date)) errors.date = 'invalid';
+  else if (date > today) errors.date = 'future';
+  var method = String(input.method || '');
+  if (!method) errors.method = 'required';
+  else if (!Object.prototype.hasOwnProperty.call(PAYMENT_METHODS, method)) errors.method = 'invalid';
+  var ok = !Object.keys(errors).length;
+  return { ok: ok, errors: errors, payment: ok ? { kind: kind, amount: amount, date: date, method: method } : null };
+}
+
+/**
+ * The ledger rows that count: deduplicated by id (the first wins), without `void` rows and without
+ * the rows they cancel. A void that names another void, or a row that is not there, cancels nothing.
+ * @param {Array<{ id: string, kind: string, amount: number, voids?: string }>} rows
+ */
+export function livePayments(rows) {
+  var byId = {};
+  var unique = [];
+  (rows || []).forEach(function (r) {
+    if (!r || !r.id || byId[r.id]) return;
+    byId[r.id] = r;
+    unique.push(r);
+  });
+  var voided = {};
+  unique.forEach(function (r) {
+    if (r.kind === 'void' && r.voids && byId[r.voids] && byId[r.voids].kind !== 'void') voided[r.voids] = true;
+  });
+  return unique.filter(function (r) {
+    return (r.kind === 'payment' || r.kind === 'refund') && !voided[r.id];
+  });
+}
+
+/** Σ payments − Σ refunds of the rows that count (livePayments). */
+export function paidOf(rows) {
+  return livePayments(rows).reduce(function (sum, r) {
+    return sum + (r.kind === 'refund' ? -1 : 1) * (Number(r.amount) || 0);
+  }, 0);
+}
+
+/**
+ * The payment status of a booking whose price is `amount` (null: no price yet) after `paid`, in
+ * order: no price → טרם נקבע מחיר; paid ≥ price (a price of 0 too, a 100% discount) → שולמה במלואה;
+ * nothing paid → ממתינה לתשלום; else שולמה מקדמה.
+ * @param {number | null} amount @param {number} paid @returns {{ key: string, label: string, tone: string }}
+ */
+export function paymentStatus(amount, paid) {
+  var key = amount === null || amount === undefined ? 'none' : paid >= amount ? 'full' : paid <= 0 ? 'waiting' : 'deposit';
+  return { key: key, label: PAYMENT_STATUS[key], tone: PAYMENT_TONE[key] };
+}
+
+/**
+ * A booking's money: its price (priceAmount's { amount, agreed }, or null), what was paid, the
+ * balance (price − paid; null without a price) and, when more was paid than the price, the credit to
+ * return. The status is paymentStatus's.
+ * @param {{ amount: number | null, agreed: boolean } | null} price @param {Array<Record<string, any>>} rows
+ */
+export function money(price, rows) {
+  var amount = price && price.amount !== null && price.amount !== undefined && !isNaN(Number(price.amount)) ? Number(price.amount) : null;
+  var paid = paidOf(rows);
+  var balance = amount === null ? null : amount - paid;
+  var status = paymentStatus(amount, paid);
+  return { price: amount, agreed: amount !== null && !!(price && price.agreed), paid: paid, balance: balance, credit: balance !== null && balance < 0 ? -balance : 0, key: status.key, status: status.label, tone: status.tone };
+}
+
+/**
+ * A cancelled booking's money: the fee fixed when it was cancelled (null: not known) against what is
+ * paid now. Its label is the credit to return, the fee still owed, or "סגורה" when they are equal;
+ * none when the fee is unknown, or for a line from before P6 with no payments recorded (`legacy`: it
+ * may have been settled outside the system).
+ * @param {number | null} fee @param {number} paid @param {boolean} legacy
+ * @returns {{ fee: number | null, paid: number, credit: number, owed: number, key: string, label: string, tone: string }}
+ */
+export function cancelledMoney(fee, paid, legacy) {
+  var known = fee !== null && fee !== undefined && !isNaN(Number(fee));
+  var f = known ? Number(fee) : null;
+  var credit = known && paid > f ? paid - f : 0;
+  var owed = known && f > paid ? f - paid : 0;
+  var key = !known || legacy ? '' : credit ? 'credit' : owed ? 'owed' : 'settled';
+  var label = key === 'credit' ? 'זיכוי להחזרה ₪' + credit.toLocaleString('en-US') : key === 'owed' ? 'יתרה לגבייה ₪' + owed.toLocaleString('en-US') : key === 'settled' ? 'סגורה' : '';
+  return { fee: f, paid: paid, credit: credit, owed: owed, key: key, label: label, tone: key ? PAYMENT_TONE[key] : '' };
+}
+
+/**
+ * The lines of a booking's price for its card, from P5's priceEdit breakdown (the stored pricing is
+ * never read directly), for every shape a booking may hold:
+ * - P5's pricing: the original price (base + added nights + services; with its parts when there are
+ *   any), a discount line when the percentage is above 0 and no manual price is set, the manual price
+ *   and, when the original is known and higher, the discount it makes, then the final price;
+ * - an agreed price from P1's approval, or no pricing with an estimate (a console booking's agreed
+ *   price, or the site's estimate): that one amount, as the original and the final;
+ * - no price: no lines (the card says טרם נקבע מחיר).
+ * `current` is { req, range, pricing (stored, or null), estimate, consoleBooking }.
+ * @returns {{ rows: Array<{ key: string, label: string, amount: number }>, final: number | null, agreed: boolean }}
+ */
+export function priceLines(current) {
+  var stored = current.pricing && typeof current.pricing === 'object' ? current.pricing : null;
+  var price = priceAmount(stored, current.estimate, !!current.consoleBooking);
+  if (price.amount === null) return { rows: [], final: null, agreed: false };
+  if (!stored || !Object.prototype.hasOwnProperty.call(stored, 'addedNights')) {
+    var label = price.agreed ? 'מחיר מוסכם' : 'מחיר משוער';
+    return { rows: [{ key: 'final', label: label, amount: price.amount }], final: price.amount, agreed: price.agreed };
+  }
+  var e = priceEdit(null, { req: current.req || {}, range: current.range || { start: '', end: '' }, pricing: stored, estimate: current.estimate, consoleBooking: !!current.consoleBooking }, null);
+  var l = e.lines;
+  var rows = [];
+  var parts = (l.addedTotal || 0) !== 0 || e.pricing.extras.length > 0;
+  if (l.subtotal !== null) {
+    if (parts) {
+      rows.push({ key: 'base', label: 'מחיר בסיס', amount: l.base });
+      if (l.addedTotal) rows.push({ key: 'nights', label: 'תוספת לילות', amount: l.addedTotal });
+      e.pricing.extras.forEach(function (x) {
+        rows.push({ key: 'extra', label: x.label, amount: x.price });
+      });
+    }
+    rows.push({ key: 'original', label: 'מחיר מקורי', amount: l.subtotal });
+  }
+  if (l.manualPrice !== null) {
+    rows.push({ key: 'manual', label: 'מחיר ידני', amount: l.manualPrice });
+    if (l.subtotal !== null && l.subtotal > l.manualPrice) rows.push({ key: 'discount', label: 'הנחה', amount: l.subtotal - l.manualPrice });
+  } else if (l.discountPct > 0) {
+    rows.push({ key: 'discount', label: 'הנחה ' + l.discountPct + '%', amount: l.discount });
+  }
+  rows.push({ key: 'final', label: 'מחיר סופי', amount: price.amount });
+  return { rows: rows, final: price.amount, agreed: price.agreed };
+}
