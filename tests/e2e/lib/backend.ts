@@ -72,6 +72,11 @@ export const webApp = (cfg: BackendConfig) => ({
     const t = String(Date.now());
     return call(cfg, { body: { action: 'testFireSheetEdit', row, t, sig: sign(cfg, 'test:' + t) } }, (j) => 'confirmTicked' in j);
   },
+  /** Staging only: makes one request's hold reminder due now and runs it (apps-script/src/Reminders.js). */
+  fireHoldReminder: (ref: string) => {
+    const t = String(Date.now());
+    return call(cfg, { body: { action: 'testFireHoldReminder', ref, t, sig: sign(cfg, 'test:' + t) } }, (j) => 'ok' in j && ('state' in j || j.ok === false));
+  },
   /** Staging only: the prices the web app uses instead of reading its prices sheet; null clears them. */
   setPrices: (file: unknown) => {
     const t = String(Date.now());
