@@ -43,7 +43,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'בקשת הזמנה',
           body: [
             `טופס ההזמנה באתר שולח בקשה, ואינו הזמנה מחייבת. לאחר השליחה התאריכים שביקשתם מוחזקים עבורכם באופן זמני למשך ${HOLD_HOURS} שעות, עד שנבדוק את הבקשה.`,
-            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל עם האישור גם סיכום הזמנה בדוא"ל וזימון ליומן. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
+            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל עם האישור גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
             'אנחנו רשאים לדחות בקשה, למשל כשהתאריכים אינם פנויים. הודעה על דחייה תימסר לכם בטלפון או ב-WhatsApp.',
           ],
         },
@@ -126,7 +126,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'Booking requests',
           body: [
             `The booking form sends a request, not a binding reservation. After you send it, the dates you asked for are held for you temporarily, for ${HOLD_HOURS} hours, while we check the request.`,
-            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, you also receive a booking summary by email and a calendar invitation with the confirmation. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
+            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, you also receive a booking summary by email (in Hebrew) and a calendar invitation with the confirmation. The summary is sent for your convenience; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
             'We may decline a request, for example when the dates are not available. We will tell you by phone or WhatsApp.',
           ],
         },
@@ -238,7 +238,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'איפה המידע נשמר ומי מקבל אותו',
           body: [
-            'בקשות ההזמנה וההזמנות נשמרות בחשבון Google של שורשים: ביומן Google, בגיליון Google פרטי ובתיבת הדוא"ל שלנו, שם אנחנו מקבלים הודעה על כל בקשה. Google מעבדת את המידע עבורנו.',
+            'בקשות ההזמנה וההזמנות נשמרות בחשבון Google של שורשים: ביומן Google, בגיליון Google פרטי ובתיבת הדוא"ל שלנו, שם אנחנו מקבלים הודעה על כל בקשה. Google מעבדת את המידע עבורנו. הודעות הדוא"ל לאורחים (תזכורת וסיכום הזמנה) נשלחות מחשבון Gmail של שורשים (shorashimstay@gmail.com), ועותק שלהן נשמר בו.',
             'לצורך הגנה מפני ספאם, הטופס משתמש ב-Google reCAPTCHA, שאוסף מידע על המכשיר והדפדפן לפי מדיניות הפרטיות של Google: https://policies.google.com/privacy',
             'האתר מאוחסן אצל ספק אחסון, והגופנים נטענים מ-Google Fonts; כמו כל שרת אתרים, הם מקבלים את כתובת ה-IP של הדפדפן.',
             'לחיצה על קישור WhatsApp, אינסטגרם או טלפון מעבירה אתכם לשירות החיצוני, והמידע שתמסרו שם כפוף למדיניות שלו.',
@@ -336,7 +336,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             [
               'To handle your booking request, get back to you and manage your stay',
-              'To send you a booking summary by email and a calendar invitation once the booking is confirmed, if you gave an email address',
+              'To send you a booking summary by email (in Hebrew) and a calendar invitation once the booking is confirmed, if you gave an email address',
               'To remind you, by WhatsApp and email, before the hold on the dates you asked for ends, that you can call us to complete the booking',
               'To prevent spam and abuse of the form',
               'To meet our legal obligations',
@@ -350,7 +350,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'Where it is kept and who receives it',
           body: [
-            'Booking requests and bookings are kept in Shorashim’s Google account: in Google Calendar, in a private Google Sheet and in our email inbox, where we are notified of each request. Google processes this information on our behalf.',
+            'Booking requests and bookings are kept in Shorashim’s Google account: in Google Calendar, in a private Google Sheet and in our email inbox, where we are notified of each request. Google processes this information on our behalf. Emails to guests (reminders and booking summaries) are sent from Shorashim’s Gmail account (shorashimstay@gmail.com), which keeps a copy of them.',
             'To protect against spam, the form uses Google reCAPTCHA, which collects device and browser information under Google’s privacy policy: https://policies.google.com/privacy',
             'The site is hosted by a hosting provider, and fonts are loaded from Google Fonts; like any web server, they receive your browser’s IP address.',
             'Clicking a WhatsApp, Instagram or phone link takes you to that external service, whose own policy covers what you share there.',

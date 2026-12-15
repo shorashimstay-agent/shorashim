@@ -115,7 +115,7 @@ function summaryContent_(req, props) {
   rows.push(['טלפון ו-WhatsApp', CONTACT_PHONE]);
   rows.push(['תנאי ההזמנה והביטול', TERMS_URL]);
   return {
-    subject: 'ההזמנה שלך בשורשים אושרה · מספר ' + req.ref,
+    subject: 'סיכום ההזמנה שלך בשורשים · מספר ' + req.ref,
     // guestEmail_ puts the lines first and the table after them, so everything said in prose comes first.
     lines: [
       'שלום ' + req.name + ',',
