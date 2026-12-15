@@ -88,6 +88,22 @@ function sameStay_(a, b) {
     (String(a.phone || '') === String(b.phone || '') || String(a.name || '') === String(b.name || ''));
 }
 
+/**
+ * The WhatsApp text the owner sends on approving a website request (the confirmation the terms speak
+ * of): the package and dates, and either the agreed total with the terms, or the site's estimate and
+ * that the booking is set once price and cancellation terms are agreed.
+ */
+function approvalText_(req, agreedPrice) {
+  var what = STAY_TYPES[req.stayType].label + ', ' + stayDatesShort_(req);
+  if (Number(agreedPrice) > 0) {
+    return 'שלום ' + req.name + ', ההזמנה שלכם בשורשים נקבעה (' + what + '), במחיר כולל של ' + shekels_(agreedPrice) + '. תנאי ההזמנה והביטול: ' + TERMS_URL + ' · מחכים לכם!';
+  }
+  var estimate = Number(req.estimate) || 0;
+  return 'שלום ' + req.name + ', אישרנו את בקשת ההזמנה שלכם בשורשים (' + what + '). ' +
+    (estimate > 0 ? 'הערכת המחיר לפי האתר: ' + shekels_(estimate) + '. ' : 'המחיר ייקבע איתכם. ') +
+    'ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול: ' + TERMS_URL;
+}
+
 /** ₪1,234 */
 function shekels_(n) {
   return '₪' + Number(n).toLocaleString('en-US');

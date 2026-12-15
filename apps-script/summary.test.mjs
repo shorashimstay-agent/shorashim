@@ -476,3 +476,13 @@ test('a retry with a different agreed price keeps the first one and says so', ()
   const same = ctx.decideOnce_('approve', 'req1', 38000);
   assert.equal(same.agreedIgnored, undefined);
 });
+
+test('the approval\'s WhatsApp text: the package, and the agreed total with the terms, or the estimate and what is still open', () => {
+  const ctx = load();
+  const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-04', name: 'דנה', estimate: 2100, ref: '1050' };
+  assert.match(ctx.approvalText_(req, 1990), /^שלום דנה, ההזמנה שלכם בשורשים נקבעה \(אירוח זוגי בוטיק, 02\.09\.2027–04\.09\.2027\), במחיר כולל של ₪1,990\. תנאי ההזמנה והביטול: https:\/\/shorashimstay\.com\/terms\//);
+  const open = ctx.approvalText_(req, 0);
+  assert.match(open, /^שלום דנה, אישרנו את בקשת ההזמנה שלכם בשורשים \(אירוח זוגי בוטיק, .*\)\. הערכת המחיר לפי האתר: ₪2,100\. ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול/);
+  assert.doesNotMatch(open, /נקבעה/);
+  assert.match(ctx.approvalText_({ ...req, estimate: 0 }, 0), /המחיר ייקבע איתכם\./);
+});

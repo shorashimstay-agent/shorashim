@@ -1618,7 +1618,7 @@ function closeDates_(args) {
   if (c.kind === 'phone') {
     result.ref = ref;
     result.invited = !!c.email;
-    var phoneDates = stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end });
+    var phoneDates = STAY_TYPES[c.stayType].label + ', ' + stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end });
     // With a price, the booking is set: the text states it and links the terms (cancellation) and the
     // privacy policy. Without one, the dates are held until the price and terms are agreed.
     result.whatsapp = waLink_(c.phone, Number(c.price) > 0
@@ -2338,7 +2338,7 @@ function decideOnce_(action, id, agreedPrice) {
     var campaignRaw = ev.getTag('campaign');
     var campaign = campaignOf_(campaignRaw);
     var campaignSource = campaign ? campaign.source || '' : '';
-    var approveLink = waLink_(req.phone, 'שלום ' + req.name + ', ההזמנה שלך בשורשים אושרה (' + stayDatesShort_(req) + '). מחכים לכם!');
+    var approveLink = waLink_(req.phone, approvalText_(req, agreedPrice));
 
     // An earlier approval that created the booking and then failed to delete the request: the booking
     // exists, so finish that approval rather than refusing the retry as "unavailable". A decline in

@@ -80,8 +80,8 @@ export function SendConsent({ className = 'mt-3 text-xs text-[#5C5549] text-cent
         שליחת הבקשה היא הסכמה ל
         <a href="/terms/" className={linkClassName}>
           תנאי ההזמנה והשימוש
-        </a>{' '}
-        ול
+        </a>
+        . פרטים על השימוש במידע שלכם ב
         <a href="/privacy/" className={linkClassName}>
           מדיניות הפרטיות
         </a>
