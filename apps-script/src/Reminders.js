@@ -174,15 +174,6 @@ function reminderMessages_(record, holdEnd, channel) {
   };
 }
 
-/** The email as simple HTML: the same lines, right-to-left in Hebrew. */
-function reminderEmailHtml_(message, lang) {
-  var dir = lang === 'en' ? 'ltr' : 'rtl';
-  var body = message.text.split('\n').map(function (line) {
-    return line ? '<p style="margin:0 0 10px">' + esc_(line) + '</p>' : '';
-  }).join('');
-  return '<div dir="' + dir + '" style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#2b2a27;max-width:520px">' + body + '</div>';
-}
-
 /** One-off trigger, and the timer's catch-up: emails every guest whose reminder is due. */
 function onHoldReminderDue() {
   var props = PropertiesService.getScriptProperties();
@@ -246,17 +237,9 @@ function onHoldReminderDue() {
     }
     // Sent outside the lock: MailApp can be slow, and a guest's request must not wait for it.
     outbox.forEach(function (mail) {
-      var result = 'sent';
-      try {
-        var mailOptions = { to: mail.to, subject: mail.message.subject, body: mail.message.text, htmlBody: reminderEmailHtml_(mail.message, mail.lang), name: 'שורשים' };
-        if (CONFIG.ownerEmail) mailOptions.replyTo = CONFIG.ownerEmail;
-        MailApp.sendEmail(mailOptions);
-      } catch (err) {
-        result = 'failed';
-        console.error('hold reminder email failed', err);
-        logEvent_('hold.reminder_email', { ref: mail.ref, id: mail.id, result: 'failed', error: /quota|limit/i.test(String(err && err.message)) ? 'quota' : 'send' }, 'system');
-      }
-      if (result === 'sent') logEvent_('hold.reminder_email', { ref: mail.ref, id: mail.id, result: 'sent' }, 'system');
+      var sent = guestEmail_(mail.to, mail.lang, mail.message.subject, mail.message.text.split('\n'));   // GuestMail.js
+      var result = sent.ok ? 'sent' : 'failed';
+      logEvent_('hold.reminder_email', sent.ok ? { ref: mail.ref, id: mail.id, result: 'sent' } : { ref: mail.ref, id: mail.id, result: 'failed', error: sent.error }, 'system');
       reminderUpdate_(mail.id, { email: result });
     });
   } catch (err) {

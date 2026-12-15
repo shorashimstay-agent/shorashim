@@ -35,7 +35,7 @@ function load({ now = T0 } = {}) {
   };
   const ctx = vm.createContext({
     console: { log() {}, warn() {}, error() {} },
-    CONFIG: { botBridgeSecret: BRIDGE_SECRET },
+    CONFIG: { botBridgeSecret: BRIDGE_SECRET, ownerEmail: 'owner@example.com' },
     Utilities,
     ScriptApp,
     MailApp: { sendEmail: (mail) => mails.push(mail) },
@@ -56,6 +56,7 @@ function load({ now = T0 } = {}) {
   });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Reminders.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(here, 'src/GuestMail.js'), 'utf8'), ctx);
   Object.assign(ctx, {
     logEvent_: (type, fields) => logged.push({ type, ...fields }),
     countLogNoise_: () => {},
@@ -306,4 +307,19 @@ test('the legal pages state the hold window from HOLD_HOURS, never as a literal'
   const legal = fs.readFileSync(path.join(here, '../src/legal/content.ts'), 'utf8');
   assert.doesNotMatch(legal, /\b24\s*(שעות|hours)/);
   assert.match(legal, /HOLD_HOURS/);
+});
+
+test('guestEmail_ never throws, sets reply-to, and can add a table of rows', () => {
+  const h = load();
+  assert.deepEqual({ ...h.ctx.guestEmail_('guest@example.com', 'he', 'נושא', ['שלום', '', 'שורה'], { rows: [['תאריכים', '10.01–12.01'], ['מחיר', '₪2,000']] }) }, { ok: true });
+  const mail = h.mails.at(-1);
+  assert.equal(mail.replyTo, 'owner@example.com');
+  assert.equal(mail.name, 'שורשים');
+  assert.match(mail.body, /שלום\n\nשורה\n\nתאריכים: 10\.01–12\.01\nמחיר: ₪2,000/);
+  assert.match(mail.htmlBody, /dir="rtl"[\s\S]*<table[\s\S]*מחיר/);
+  assert.deepEqual({ ...h.ctx.guestEmail_('not-an-email', 'he', 's', ['x']) }, { ok: false, error: 'invalid' });
+  h.ctx.MailApp.sendEmail = () => { throw new Error('Service invoked too many times for one day: email.'); };
+  assert.deepEqual({ ...h.ctx.guestEmail_('guest@example.com', 'en', 's', ['x']) }, { ok: false, error: 'quota' });
+  h.ctx.MailApp.sendEmail = () => { throw new Error('<script>'); };
+  assert.deepEqual({ ...h.ctx.guestEmail_('guest@example.com', 'en', 's', ['<b>']) }, { ok: false, error: 'send' });
 });
