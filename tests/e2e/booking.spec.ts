@@ -743,3 +743,84 @@ test('G9: the web app prices requests from the prices it is given, not from its 
     await api.setPrices(pricesFile);
   }
 });
+
+test('M: the approved guest gets the booking summary; a half-done approval is finished on retry; the owner can resend; a phone booking can send one', async ({ page }) => {
+  const name = guestName('סיכום הזמנה');
+  // Nights 1-2 of slot 15 (C1 has night 0, H has night 3).
+  const [checkIn, checkOut] = [addDays(slot(15), 1), addDays(slot(15), 2)];
+  // The longest note the form takes, all quotes: as one JSON property it would pass Google's 1024
+  // characters and be cut; the notes are their own property now.
+  const notes = '"'.repeat(450);
+  await openBooking(page);
+  const res = await api.post({ action: 'request', requestId: `e2e-sum-${runTag}`, recaptchaToken: await recaptchaToken(page, cfg.recaptchaSiteKey), stayType: 'couple', checkIn, checkOut, adults: 2, name, phone: randomPhone(), email: e2e.guestA.email, notes });
+  expect(res).toMatchObject({ ok: true });
+  expect(typeof res.ref).toBe('string');
+  const ref: string = res.ref;
+  const [ev] = await waitFor('the request event', async () => {
+    const found = await requestEvents(cfg, name);
+    return found.length ? found : null;
+  });
+  await test.step('M1: the request keeps its notes whole, apart from the request, and its number as an index', async () => {
+    const shared = ev.extendedProperties?.shared ?? {};
+    expect(shared.notes).toBe(notes);
+    expect(JSON.parse(shared.request).notes).toBeUndefined();
+    expect(shared.ref).toBe(ref);
+  });
+  await test.step('M2: an approval that fails after creating the booking is finished by the retry, with the agreed price', async () => {
+    await api.failRequestDelete();
+    const first = await api.console('decide', { id: ev.iCalUID, decision: 'approve', args: { agreedPrice: 777 } });
+    expect(first.ok).toBe(false);
+    const again = await api.console('decide', { id: ev.iCalUID, decision: 'approve', args: { agreedPrice: 777 } });
+    expect(again).toMatchObject({ ok: true, result: 'approved', invited: true, emailed: true });
+    expect(await requestEvents(cfg, name)).toHaveLength(0);
+    const bookings = await bookingEvents(cfg, name);
+    expect(bookings).toHaveLength(1);
+    const priv = bookings[0].extendedProperties?.private ?? {};
+    expect(priv.ref).toBe(ref);
+    expect(priv.notes).toBe(notes);
+    expect(JSON.parse(priv.pricing)).toMatchObject({ final: 777, agreed: true });
+    const shared = bookings[0].extendedProperties?.shared ?? {};
+    expect(Object.keys(shared), 'nothing private where the invited guest can read it').toEqual(['source']);
+  });
+  const summaries = async (count: number) => {
+    const mailbox = guestA;
+    if (!mailbox) return [];
+    return waitFor(`${count} summary email(s)`, async () => {
+      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"אושרה" newer_than:1d`, { spam: true });
+      return found.length >= count ? found : null;
+    }, 180_000);
+  };
+  await test.step('M3: the guest gets the summary with the number, the hours and the agreed price', async () => {
+    test.skip(!guestA, 'no token for guest A');
+    const [mail] = await summaries(1);
+    expect(mail.subject).toContain(ref);
+    expect(mail.text).toContain(`מספר הזמנה: ${ref}`);
+    expect(mail.text).toContain('מ-15:00');
+    expect(mail.text).toContain('עד 11:00');
+    expect(mail.text).toContain('מחיר כולל: ₪777');
+    expect(mail.text).toContain('051-500-6613');
+    expect(mail.text).not.toContain(notes.slice(0, 40));
+  });
+  await test.step('M4: the owner resends it twice; each click is one email', async () => {
+    const booking = (await bookingEvents(cfg, name))[0];
+    for (const n of [1, 2]) {
+      expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-${n}-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
+    }
+    // A retried click (same requestId) is not another email.
+    expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-2-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
+    if (guestA) expect(await summaries(3)).toHaveLength(3);
+  });
+  await test.step('M5: a phone booking sends a summary only when the owner ticks it', async () => {
+    const phoneName = guestName('סיכום טלפוני');
+    const start = addDays(slot(15), 2);
+    const made = await api.console('block', { args: { requestId: `e2e-phone-sum-${runTag}`, kind: 'phone', start, end: addDays(start, 1), stayType: 'couple', name: phoneName, phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '', sendSummary: true } });
+    expect(made).toMatchObject({ ok: true, result: 'booked', invited: true, emailed: true });
+    if (guestA) {
+      const [mail] = await waitFor('phone booking summary', async () => {
+        const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"אושרה" newer_than:1d`, { spam: true });
+        return found.length ? found : null;
+      }, 180_000);
+      expect(mail.text).toContain('מחיר כולל: ₪900');
+    }
+  });
+});
