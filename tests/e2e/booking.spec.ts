@@ -5,6 +5,7 @@ import {
   addDays,
   bookingEvents,
   bookingRows,
+  cancellationRows,
   cleanup,
   guestA,
   guestB,
@@ -18,6 +19,7 @@ import {
   isSummary,
   mailbox,
   mailboxNow,
+  paymentRows,
   randomPhone,
   requestEvents,
   requestRows,
@@ -1074,5 +1076,103 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
     expect(text).not.toContain('מגיעים מאוחר');
     expect(text).not.toContain(renamed);
     expect(h.history.rows.find((r: any) => r.field === 'מקור')?.new).toBe('WhatsApp');
+  });
+});
+
+test('PAY (P6 plan scenario P): an approved booking with a discount, a deposit and the rest, a retried requestId, a void, a payment kept through renumbering, a cancelled booking refunded; no amounts in the summary', async ({ page }) => {
+  // Nights 2-4 of slot 6 (G6 has night 0). The approval emails guest A the summary, checked for amounts.
+  const card = async (ref: string) => (await api.console('getBooking', { args: { ref } })).booking;
+  const payId = (what: string) => `e2e-pay-${what}-${runTag}`.replace(/[^\w-]/g, '').slice(0, 64);
+  const name = guestName('תשלומים');
+  const [checkIn, checkOut] = [addDays(slot(6), 2), addDays(slot(6), 3)];
+  await openBooking(page);
+  const req = await postRequest(page, { stayType: 'couple', checkIn, checkOut, adults: 2, name, phone: randomPhone(), email: e2e.guestA.email });
+  expect(req).toMatchObject({ ok: true });
+  const ref: string = req.ref;
+  const today = israelToday();
+  let id = '';
+
+  await test.step('PAY1: approved with an agreed price, then a 10% discount: original, discount and final on the card; waiting for payment', async () => {
+    const ev = await onlyRequestEvent(name);
+    expect(await api.console('decide', { id: ev.iCalUID, decision: 'approve', args: { agreedPrice: 2000 } })).toMatchObject({ ok: true, result: 'approved' });
+    const b = await card(ref);
+    id = b.id;
+    const changes = { ...b.edit, extras: b.pricing?.extras ?? [], discountPct: 10, manualPrice: b.pricing?.manualPrice ?? null };
+    const preview = await api.console('checkEdit', { id, args: { changes } });
+    expect(preview.ok, JSON.stringify(preview)).toBe(true);
+    expect(await api.console('updateBooking', { id, args: { hash: b.hash, changes, final: preview.price?.pricing?.final ?? null, requestId: payId('discount') } })).toMatchObject({ ok: true });
+    const after = await card(ref);
+    expect(after.priceLines.rows.map((r: any) => [r.label, r.amount])).toEqual([['מחיר מקורי', 2000], ['הנחה 10%', 200], ['מחיר סופי', 1800]]);
+    expect(after).toMatchObject({ status: 'מאושרת', payable: true, money: { price: 1800, paid: 0, status: 'ממתינה לתשלום' } });
+  });
+
+  await test.step('PAY2 (z8r3fec8mw): a deposit right after approval: מאושרת and שולמה מקדמה together, on the card and the list', async () => {
+    const r = await api.console('addPayment', { id, args: { kind: 'payment', amount: 500, date: today, method: 'transfer', requestId: payId('deposit') } });
+    expect(r, JSON.stringify(r)).toMatchObject({ ok: true, money: { paid: 500, balance: 1300, status: 'שולמה מקדמה' } });
+    expect(await card(ref)).toMatchObject({ status: 'מאושרת', money: { status: 'שולמה מקדמה' } });
+    const listed = (await api.console('overview')).bookings.find((x: any) => x.id === id);
+    expect(listed).toMatchObject({ status: 'מאושרת', paid: 500, payment: { label: 'שולמה מקדמה' } });
+  });
+
+  await test.step('PAY3 (z8r3fec8my): the rest paid: balance 0, שולמה במלואה; the booking label unchanged; the same requestId again writes no row', async () => {
+    const body = { kind: 'payment', amount: 1300, date: today, method: 'bit', requestId: payId('rest') };
+    expect(await api.console('addPayment', { id, args: body })).toMatchObject({ ok: true, money: { balance: 0, status: 'שולמה במלואה' } });
+    expect(await api.console('addPayment', { id, args: body })).toMatchObject({ ok: true });
+    expect(await card(ref)).toMatchObject({ status: 'מאושרת', money: { paid: 1800, balance: 0, status: 'שולמה במלואה' } });
+    const rows = (await paymentRows(cfg)).filter((r) => r.id === body.requestId);
+    expect(rows, 'one row for one requestId').toHaveLength(1);
+    expect(rows[0]).toMatchObject({ ref, eventId: id, amount: '1300', kind: 'payment', method: 'bit' });
+    expect(JSON.stringify(await paymentRows(cfg)), 'no guest name in the ledger').not.toContain(name);
+  });
+
+  await test.step('PAY4: a wrong row voided: back to שולמה מקדמה; the history records each step', async () => {
+    const v = await api.console('voidPayment', { id, args: { paymentId: payId('rest'), requestId: payId('void') } });
+    expect(v, JSON.stringify(v)).toMatchObject({ ok: true, money: { paid: 500, status: 'שולמה מקדמה' } });
+    expect(await api.console('voidPayment', { id, args: { paymentId: payId('rest'), requestId: payId('void2') } })).toMatchObject({ ok: false, error: 'already_voided' });
+    await api.history('flush');
+    const h = await api.console('getHistory', { args: { keys: (await card(ref)).historyKeys } });
+    const actions: string[] = h.history.rows.map((r: any) => r.action);
+    expect(actions).toEqual(expect.arrayContaining(['תשלום נרשם · ₪500 · העברה', 'תשלום נרשם · ₪1,300 · ביט', 'רישום תשלום בוטל']));
+  });
+
+  await test.step('PAY5: the summary email carries no amounts', async () => {
+    if (!guestA) return;
+    const [mail] = await waitFor('the approval summary', async () => {
+      const found = await guestA!.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
+      return found.length ? found : null;
+    }, 180_000);
+    expect(mail.text, 'no price, paid amount or balance in guest messages').not.toMatch(/₪|מחיר|שולם|יתרה/);
+  });
+
+  await test.step('PAY6: a payment on an older booking still counts after it is given a number', async () => {
+    const legacyName = guestName('תשלום ישן');
+    const start = addDays(slot(6), 3);
+    const legacyRef = `SH-P${runTag.slice(-4)}`;
+    const reqJson = JSON.stringify({ stayType: 'couple', checkIn: start, checkOut: addDays(start, 1), start, end: addDays(start, 1), nights: 1, adults: 2, name: legacyName, phone: randomPhone(), email: '', notes: '', estimate: 900, ref: legacyRef });
+    const ev = await owner.insertEvent(cfg.calendars.bookings, {
+      summary: `שורשים · ${legacyName}`, start: { date: start }, end: { date: addDays(start, 1) },
+      extendedProperties: { shared: { source: 'console', kind: 'phone', createdAt: new Date().toISOString() }, private: { request: reqJson, ref: legacyRef } },
+    });
+    expect(await api.console('addPayment', { id: ev.iCalUID, args: { kind: 'payment', amount: 300, date: today, method: 'cash', requestId: payId('legacy') } })).toMatchObject({ ok: true, money: { paid: 300 } });
+    const numbered = await api.console('assignNumber', { id: ev.iCalUID, args: { requestId: payId('number') } });
+    expect(numbered).toMatchObject({ ok: true, refAlias: legacyRef });
+    expect(await card(numbered.ref)).toMatchObject({ ref: numbered.ref, money: { paid: 300, status: 'שולמה מקדמה' } });
+  });
+
+  await test.step('PAY7: a second booking paid, cancelled in the free band, then refunded: the credit, then closed', async () => {
+    const otherName = guestName('תשלום ביטול');
+    const start = addDays(slot(6), 4);
+    const made = await api.console('block', { args: { requestId: payId('phone'), kind: 'phone', start, end: addDays(start, 1), stayType: 'couple', name: otherName, phone: randomPhone(), email: '', adults: 2, price: 1000, note: '' } });
+    expect(made).toMatchObject({ ok: true, result: 'booked' });
+    expect(await api.console('addPayment', { id: made.id, args: { kind: 'payment', amount: 1000, date: today, method: 'transfer', requestId: payId('phone-pay') } })).toMatchObject({ ok: true, money: { status: 'שולמה במלואה' } });
+    const cancelled = await api.console('cancelBooking', { id: made.id, args: { requestId: payId('cancel'), by: 'guest', notify: false, reason: '' } });
+    expect(cancelled).toMatchObject({ ok: true, paid: 1000, fee: { band: 'free' } });
+    const line = (await cancellationRows(cfg)).find((x) => x.id === made.id);
+    expect(line).toMatchObject({ priceAmount: '1000', feeAmount: '0', paidAtCancel: '1000' });
+    expect(await card(made.ref)).toMatchObject({ kind: 'cancelled', status: 'בוטלה', cancelMoney: { fee: 0, paid: 1000, label: 'זיכוי להחזרה ₪1,000' } });
+    const refund = await api.console('addPayment', { id: made.id, args: { kind: 'refund', amount: 1000, date: today, method: 'transfer', requestId: payId('refund') } });
+    expect(refund, JSON.stringify(refund)).toMatchObject({ ok: true, cancelMoney: { paid: 0, label: 'סגורה' } });
+    const found = await api.console('searchBookings', { args: { q: made.ref } });
+    expect(found.results[0]).toMatchObject({ status: 'בוטלה', payment: { label: 'סגורה' } });
   });
 });

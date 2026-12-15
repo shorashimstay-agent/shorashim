@@ -164,6 +164,10 @@ export const webApp = (cfg: BackendConfig) => ({
   /** Staging only: removes the history rows of these refs and event ids, and of the tag's decided and cancelled ones. */
   pruneHistory: (keys: string[], tag = '') =>
     call(cfg, { body: { action: 'testPruneHistory', keys, tag, ...testSig(cfg, 'testPruneHistory') } }, (j) => 'ok' in j),
+  /** Staging only: removes the payments ledger's rows of these refs and event ids, and of the tag's decided and cancelled ones (P6). */
+  // A backend without the hook answers bad_request: accept it, so the rest of the cleanup still runs.
+  prunePayments: (keys: string[], tag: string) =>
+    call(cfg, { body: { action: 'testPrunePayments', keys, tag, ...testSig(cfg, 'testPrunePayments') } }, (j) => 'removed' in j || j.ok === false),
   /** Staging only: the next approval fails after creating the booking, before deleting the request. */
   failRequestDelete: () => {
     return call(cfg, { body: { action: 'testFailRequestDelete', ...testSig(cfg, 'testFailRequestDelete') } }, (j) => 'ok' in j);
@@ -229,9 +233,9 @@ export async function requestRows(cfg: BackendConfig): Promise<{ row: number; re
   }));
 }
 
-/** The admin sheet's ביטולים tab (the cancellations log) as objects. */
-export async function cancellationRows(cfg: BackendConfig): Promise<{ ref: string; name: string; start: string; by: string; fee: string; reason: string; emailed: string; id: string }[]> {
-  const values = await owner.values(cfg.adminSheetId, 'ביטולים!A2:P500');
+/** The admin sheet's ביטולים tab (the cancellations log) as objects; P6's price, fee and paid columns (Q–S) too. */
+export async function cancellationRows(cfg: BackendConfig): Promise<{ ref: string; name: string; start: string; by: string; fee: string; reason: string; emailed: string; id: string; priceAmount: string; feeAmount: string; paidAtCancel: string }[]> {
+  const values = await owner.values(cfg.adminSheetId, 'ביטולים!A2:S500');
   return values.map((v) => ({
     ref: String(v[1] ?? ''),
     name: String(v[2] ?? ''),
@@ -241,6 +245,27 @@ export async function cancellationRows(cfg: BackendConfig): Promise<{ ref: strin
     reason: String(v[13] ?? ''),
     emailed: String(v[14] ?? ''),
     id: String(v[15] ?? ''),
+    priceAmount: String(v[16] ?? ''),
+    feeAmount: String(v[17] ?? ''),
+    paidAtCancel: String(v[18] ?? ''),
+  }));
+}
+
+/** The admin sheet's תשלומים tab (the payments ledger, P6) as objects; none before its first row. */
+export async function paymentRows(cfg: BackendConfig): Promise<{ id: string; ref: string; eventId: string; date: string; amount: string; kind: string; method: string; voids: string; by: string }[]> {
+  const tabs = await owner.tabs(cfg.adminSheetId);
+  if (!tabs.some((t) => t.title === 'תשלומים')) return [];
+  const values = await owner.values(cfg.adminSheetId, 'תשלומים!A2:J2000');
+  return values.map((v) => ({
+    id: String(v[0] ?? ''),
+    ref: String(v[1] ?? ''),
+    eventId: String(v[2] ?? ''),
+    date: String(v[3] ?? ''),
+    amount: String(v[4] ?? ''),
+    kind: String(v[5] ?? ''),
+    method: String(v[6] ?? ''),
+    voids: String(v[7] ?? ''),
+    by: String(v[9] ?? ''),
   }));
 }
 
@@ -324,6 +349,11 @@ export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<str
       log.push(`deleted ${key} event "${ev.summary}"`);
     }
   }
+  // The payments ledger (P6), by the same keys as the history, before the decisions and the cancellation
+  // lines it finds the tag's bookings through are pruned.
+  const payments = await webApp(cfg).prunePayments([...refs, ...ids], tag);
+  if (payments.ok === false) log.push(`LEFT OVER: payment rows (the backend answered ${payments.error})`);
+  else if (payments.removed) log.push(`removed ${payments.removed} payment row(s)`);
   // The change history (P4): the events just deleted, and (by the tag) the declined and cancelled ones,
   // found through the decisions list and the cancellation lines, so before those are pruned.
   const history = await webApp(cfg).pruneHistory([...refs, ...ids], tag);
