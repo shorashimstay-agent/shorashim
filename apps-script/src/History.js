@@ -13,6 +13,7 @@
 
 var HISTORY_PREFIX = 'hist:';
 var HISTORY_TAB = 'היסטוריה';
+var HISTORY_PROTECTION = 'היסטוריית שינויים: נכתבת רק מהמערכת.';
 var HISTORY_COLUMNS = ['מזהה', 'זמן ISO', 'זמן', 'מספר', 'אירוע', 'מי', 'פעולה', 'שדה', 'קודם', 'חדש'];
 var HISTORY_MAX_PENDING = 150;
 var HISTORY_MAX_ROWS_SHOWN = 100;
@@ -88,7 +89,7 @@ function historyTab_(ss) {
   var sheet = ss.getSheetByName(HISTORY_TAB);
   if (sheet) return sheet;
   sheet = adminTab_(ss, HISTORY_TAB, HISTORY_COLUMNS);
-  var protection = sheet.protect().setDescription(CANCEL_LOG_PROTECTION);
+  var protection = sheet.protect().setDescription(HISTORY_PROTECTION);
   protection.removeEditors(protection.getEditors());
   if (protection.canDomainEdit()) protection.setDomainEdit(false);
   return sheet;
@@ -108,9 +109,15 @@ function flushHistory_() {
     return { ok: false, flushed: 0 };
   }
   if (!rows.length || !CONFIG.adminSheetId) return { ok: true, flushed: 0 };
-  var cache = CacheService.getScriptCache();
-  if (cache.get(HISTORY_FLUSH_MUTEX_KEY)) return { ok: true, flushed: 0, busy: true };
-  cache.put(HISTORY_FLUSH_MUTEX_KEY, '1', 120);
+  var cache;
+  try {
+    cache = CacheService.getScriptCache();
+    if (cache.get(HISTORY_FLUSH_MUTEX_KEY)) return { ok: true, flushed: 0, busy: true };
+    cache.put(HISTORY_FLUSH_MUTEX_KEY, '1', 120);
+  } catch (err) {
+    console.error('history flush mutex unavailable', err);
+    return { ok: false, flushed: 0 };
+  }
   try {
     var sheet = historyTab_(SpreadsheetApp.openById(CONFIG.adminSheetId));
     var last = sheet.getLastRow();
@@ -139,7 +146,11 @@ function flushHistory_() {
     console.error('history flush failed; the rows stay pending', err);
     return { ok: false, flushed: 0 };
   } finally {
-    cache.remove(HISTORY_FLUSH_MUTEX_KEY);
+    try {
+      cache.remove(HISTORY_FLUSH_MUTEX_KEY);
+    } catch (e) {
+      console.error('history flush mutex not released', e);
+    }
   }
 }
 
@@ -233,6 +244,8 @@ function saveNote_(args) {
     }
     if (!item) return { ok: false, error: 'not_found' };
     var props = eventProps_(item);
+    // Closings and holds keep their own `note` (a hold's description is rebuilt from it).
+    if (cal === 'bookings' && props.source === 'console' && props.kind !== 'phone') return { ok: false, error: 'not_a_booking' };
     var current = internalNoteOf_(props);
     if (current === note) return { ok: true, note: note, unchanged: true };
     if (current !== shown) return { ok: false, error: 'stale', note: current };
@@ -241,6 +254,16 @@ function saveNote_(args) {
       : { extendedProperties: { private: { internalNote: note || null, note: null } } };
     assertEventFits_(patch);
     calendarCall_(calendarRequest_(cal, 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, patch));
+    // A booking whose approval is half done (its request still there): the request gets the note too,
+    // so the approval's retry, which copies the request's note over, keeps this one.
+    if (cal === 'bookings' && props.fromRequestId) {
+      try {
+        var leftover = findRequest_(props.fromRequestId);
+        if (leftover) calendarCall_(calendarRequest_('requests', 'patch', '/' + encodeURIComponent(leftover.id), { sendUpdates: 'none', fields: 'id' }, { extendedProperties: { shared: { internalNote: note || null } } }));
+      } catch (err) {
+        console.error('leftover request note not updated', err);
+      }
+    }
     historyAdd_(String(props.ref || requestOf_(props).ref || ref), item.iCalUID, 'הערה פנימית עודכנה');
     return { ok: true, note: note };
   } finally {

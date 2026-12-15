@@ -349,3 +349,25 @@ test('the bookings list shows the internal note apart from the guest\'s note', a
   await expect(item).toContainText('מגיעים עם תינוק');
   await expect(item).toContainText('הערה פנימית: להכין עריסה');
 });
+
+test('the note: a retry after an unclear answer keeps its requestId only while the text is the same', async ({ page }) => {
+  const calls = await fakeConsole(page, { found: [{ ...FOUND[0], internalNote: '', historyKeys: ['1001'] }], note: [{ ok: false, error: 'in_progress' }, { ok: false, error: 'in_progress' }, { ok: true, note: 'שתיים' }] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByLabel('חיפוש הזמנה לפי מספר או שם').fill('מרים');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  await page.locator('#search-results').getByRole('button', { name: /מרים כהן/ }).click();
+  const card = page.locator('#booking-card');
+  await card.getByRole('button', { name: 'הוספה' }).click();
+  await card.getByLabel('הערה פנימית').fill('אחת');
+  await card.getByRole('button', { name: 'שמירה' }).click();
+  await expect(card).toContainText('לא ידוע אם נשמר');
+  await card.getByRole('button', { name: 'שמירה' }).click();
+  await expect(card).toContainText('לא ידוע אם נשמר');
+  await card.getByLabel('הערה פנימית').fill('שתיים');
+  await card.getByRole('button', { name: 'שמירה' }).click();
+  await expect(card).toContainText('הערה פנימית: שתיים');
+  const ids = calls.filter((c) => c.op === 'saveNote').map((c) => c.args.requestId);
+  expect(ids[0]).toBe(ids[1]);
+  expect(ids[2]).not.toBe(ids[1]);
+});

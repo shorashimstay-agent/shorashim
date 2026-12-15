@@ -902,7 +902,7 @@ function protectAdminTabs_(ss) {
     sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (protection) {
       protection.remove();
     });
-    var protection = sheet.protect().setDescription(name === ADMIN_TABS.cancellations || name === HISTORY_TAB ? CANCEL_LOG_PROTECTION : 'נכתב אוטומטית מהיומנים. אפשר לערוך רק פעולה וביצוע בלשונית בקשות.');
+    var protection = sheet.protect().setDescription(name === HISTORY_TAB ? HISTORY_PROTECTION : name === ADMIN_TABS.cancellations ? CANCEL_LOG_PROTECTION : 'נכתב אוטומטית מהיומנים. אפשר לערוך רק פעולה וביצוע בלשונית בקשות.');
     if (name === ADMIN_TABS.requests) {
       protection.setUnprotectedRanges([sheet.getRange(2, ACTION_COL, sheet.getMaxRows() - 1, CONFIRM_COL - ACTION_COL + 1)]);
     }
@@ -1352,7 +1352,7 @@ function consoleCall_(body) {
   });
   if (body.op === 'getHistory') {
     var keys = body.args && body.args.keys;
-    if (!Array.isArray(keys) || keys.length > 6 || keys.some(function (k) { return typeof k !== 'string' || k.length > 120; })) return { ok: false, error: 'bad_request' };
+    if (!Array.isArray(keys) || keys.length > 6 || keys.some(function (k) { return typeof k !== 'string' || k.length > 1024; })) return { ok: false, error: 'bad_request' };
     return { ok: true, history: historyOf_(keys) };
   }
   if (body.op === 'getBooking') return getBooking_(body.args && body.args.ref, body.id);
