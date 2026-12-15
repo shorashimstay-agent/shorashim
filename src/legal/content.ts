@@ -43,14 +43,14 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'בקשת הזמנה',
           body: [
             `טופס ההזמנה באתר שולח בקשה, ואינו הזמנה מחייבת. לאחר השליחה התאריכים שביקשתם מוחזקים עבורכם באופן זמני למשך ${HOLD_HOURS} שעות, עד שנבדוק את הבקשה.`,
-            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל בדרך כלל, כשאנחנו מאשרים את הבקשה, גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם ואינו מחליף את האישור המפורש של שני הצדדים; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם, ונתקן את הסיכום. גם בהזמנה בטלפון או ב-WhatsApp התאריך נשמר לאחר אישור מפורש של שני הצדדים הכולל את המסלול, התאריך, המחיר ותנאי הביטול, ומי שמסר כתובת דוא"ל עשוי לקבל סיכום הזמנה כמתואר למעלה. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
+            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל בדרך כלל, כשאנחנו מאשרים את הבקשה, גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם ואינו מחליף את האישור המפורש של שני הצדדים; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם, ונתקן את הסיכום. גם בהזמנה בטלפון או ב-WhatsApp התאריך נשמר לאחר אישור מפורש של שני הצדדים הכולל את המסלול, התאריך, המחיר ותנאי הביטול, ומי שמסר כתובת דוא"ל עשוי לקבל סיכום הזמנה כמתואר למעלה. אם בשיחה טרם סוכמו המחיר ותנאי הביטול, אנחנו שומרים את התאריכים עבורכם עד שנסכם עליהם או עד שאחד הצדדים יודיע שאינו מעוניין. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
             'אנחנו רשאים לדחות בקשה, למשל כשהתאריכים אינם פנויים. הודעה על דחייה תימסר לכם בטלפון או ב-WhatsApp.',
           ],
         },
         {
           heading: 'מחירים ותשלום',
           body: [
-            'המחיר המוצג באתר הוא הערכה עבור האירוח שבחרתם, בהתאם לתאריכים ולמספר האורחים. המחיר הסופי נקבע באישור ההזמנה, ובמסלולי הכלה בהתאם לשעות ולצרכים של יום החתונה. ההזמנה כפופה לאישור זמינות, והיא נקבעת רק לאחר אישור מפורש כמתואר למעלה.',
+            'המחיר המוצג באתר הוא הערכה עבור האירוח שבחרתם, בהתאם לתאריכים ולמספר האורחים. המחיר הסופי הוא המחיר שסוכם איתכם באישור ההזמנה, ובמסלולי הכלה בהתאם לשעות ולצרכים של יום החתונה. ההזמנה כפופה לאישור זמינות, והיא נקבעת רק לאחר אישור מפורש כמתואר למעלה.',
             'אין צורך במקדמה; התשלום הוא בתחילת האירוח. ללא מקדמה אין פירושו פטור מדמי ביטול.',
             'האתר אינו גובה תשלום ואינו מבקש פרטי כרטיס אשראי.',
             'מסלולי הכלה (יום כלה, לילה לפני + יום כלה, ליל כלולות, יום התארגנות + ליל כלולות, והמסלול המשולב: לילה לפני + יום התארגנות + ליל כלולות) מתומחרים בנפרד, בהתאם לשעות ולצרכים של יום החתונה.',
@@ -126,14 +126,14 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'Booking requests',
           body: [
             `The booking form sends a request, not a binding reservation. After you send it, the dates you asked for are held for you temporarily, for ${HOLD_HOURS} hours, while we check the request.`,
-            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, when we approve the request you will usually also receive a booking summary by email (in Hebrew) and a calendar invitation. The summary is sent for your convenience and does not replace the explicit confirmation by both sides; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails, and we will correct the summary. Bookings made by phone or WhatsApp are also reserved after explicit confirmation by both sides stating the package, date, price and cancellation terms, and if you gave an email address you may receive a booking summary as described above. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
+            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, when we approve the request you will usually also receive a booking summary by email (in Hebrew) and a calendar invitation. The summary is sent for your convenience and does not replace the explicit confirmation by both sides; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails, and we will correct the summary. Bookings made by phone or WhatsApp are also reserved after explicit confirmation by both sides stating the package, date, price and cancellation terms, and if you gave an email address you may receive a booking summary as described above. If the price and cancellation terms were not yet agreed on the call, we hold the dates for you until they are agreed or either side says it does not wish to go ahead. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
             'We may decline a request, for example when the dates are not available. We will tell you by phone or WhatsApp.',
           ],
         },
         {
           heading: 'Prices and payment',
           body: [
-            'The price shown on the site is an estimate for the stay you chose, according to the dates and the number of guests. The final price is set in the booking confirmation, and for bride packages according to the hours and needs of the wedding day. Bookings are subject to availability, and a booking is made only after the explicit confirmation described above.',
+            'The price shown on the site is an estimate for the stay you chose, according to the dates and the number of guests. The final price is the price agreed with you in the booking confirmation, and for bride packages it depends on the hours and needs of the wedding day. Bookings are subject to availability, and a booking is made only after the explicit confirmation described above.',
             'No deposit is needed; payment is made at the start of your stay. No deposit does not mean no cancellation fee.',
             'The site does not take payments and never asks for credit card details.',
             'The bride packages (bride day, night before + bride day, wedding night, preparation day + wedding night, and the combined package: night before + preparation day + wedding night) are priced separately, according to the hours and needs of the wedding day.',

@@ -223,7 +223,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       const details = page.locator('.booking-request-screen');
       await expect(details.getByText('התאריכים שבחרתם פנויים'), 'free dates must say so on the details screen').toBeVisible();
       await expect(details.getByText('השאירו פרטים ונחזור אליכם לאישור סופי ולתיאום האירוח.')).toBeVisible();
-      await expect(details.getByText('המחיר הוא עבור האירוח שבחרתם, בהתאם לתאריכים ולמספר האורחים. ההזמנה כפופה לאישור זמינות.')).toBeVisible();
+      await expect(details.getByText('זוהי הערכת מחיר עבור האירוח שבחרתם, בהתאם לתאריכים ולמספר האורחים. המחיר הסופי נקבע באישור ההזמנה, וההזמנה כפופה לאישור זמינות.')).toBeVisible();
       await expect(details.getByText('המחיר משוער')).toHaveCount(0);
       expect(sent.checks).toEqual([`${checkIn}..${addDays(checkIn, 2)}`]);
     });

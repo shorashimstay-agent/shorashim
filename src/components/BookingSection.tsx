@@ -377,7 +377,7 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
                 </div>
               )}
               <div className="quote-total">
-                <dt>מחיר</dt>
+                <dt>מחיר משוער</dt>
                 <dd>{price}</dd>
               </div>
             </dl>
