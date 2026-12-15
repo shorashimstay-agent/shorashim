@@ -1120,6 +1120,8 @@ function adminData_() {
       // A phone booking's internal note is a private property (the guest's copy never has it).
       notes: req.notes || (props.kind === 'phone' ? props.note || '' : ''),
       estimate: req.estimate || 0,
+      // The price agreed on approval (website bookings), shown like a phone booking's price.
+      agreedPrice: agreedOf_(props),
       ref: req.ref || '',
       // The summary email was started and never finished (an execution that died mid-send).
       summaryPending: !!(req.ref && pendingSummary[req.ref]),
@@ -1474,7 +1476,7 @@ function onSheetEdit(e) {
   var result = decideAndRecord_(choice === ACTION_APPROVE ? 'approve' : 'decline', id, true, 'sheet');
   if (!result.ok) {
     e.range.setValue(false);
-    var messages = { not_found: 'הבקשה כבר טופלה.', unavailable: 'חלק מהלילות כבר תפוסים, אי אפשר לאשר.', already_approved: 'הבקשה כבר אושרה וההזמנה ביומן; אי אפשר לדחות אותה מכאן. לביטול: לשונית ההזמנות במסוף.' };
+    var messages = { not_found: 'הבקשה כבר טופלה.', unavailable: 'חלק מהלילות כבר תפוסים, אי אפשר לאשר.', already_approved: 'הבקשה כבר אושרה וההזמנה ביומן; אי אפשר לדחות אותה מכאן. לביטול, או לשליחת סיכום ההזמנה: לשונית ההזמנות במסוף.' };
     ss.toast(messages[result.error] || 'משהו השתבש, נסי שוב.', 'שורשים', 10);
     refreshMirrors_('sheet decision refused');
     return;

@@ -755,7 +755,7 @@
     } else if (res.kind === 'invalid') {
       html += '<p class="title">המחיר המוסכם לא תקין, והבקשה לא אושרה. מחיר בשקלים שלמים, בין 1 ל-100,000.</p>';
     } else if (res.kind === 'already_approved') {
-      html += '<p class="title">הבקשה של ' + esc(res.name) + ' כבר אושרה, וההזמנה נמצאת ביומן. אי אפשר לדחות אותה מכאן; לביטול יש להשתמש בלשונית ההזמנות.</p>';
+      html += '<p class="title">הבקשה של ' + esc(res.name) + ' כבר אושרה, וההזמנה נמצאת ביומן. אי אפשר לדחות אותה מכאן; לביטול יש להשתמש בלשונית ההזמנות.</p><p>אם לאורח/ת לא נשלח סיכום, אפשר לשלוח אותו מלשונית ההזמנות.</p>';
     } else if (res.kind === 'declined') {
       html += '<p class="title">הבקשה של ' + esc(res.name) + ' נדחתה והתאריכים נפתחו שוב.</p><p>האורח/ת לא מקבל/ת הודעה אוטומטית.</p>';
     } else if (res.kind === 'unavailable') {
@@ -855,7 +855,8 @@
       })
       .then(function (res) {
         delete state.busy[id];
-        state.confirming = null;
+        // Only this card's confirmation: another card's open approval (and its typed price) stays.
+        if (state.confirming && state.confirming.id === id) state.confirming = null;
         var kind = res.ok ? res.result : res.error;
         state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, emailed: res.emailed, emailError: res.emailError, agreedIgnored: res.agreedIgnored, agreedKept: res.agreedKept, whatsapp: res.whatsapp, nights: res.nights });
         renderRequests();
@@ -1404,7 +1405,7 @@
   function bookingItem(b) {
     var guest = b.kind === 'website' || b.kind === 'phone';
     // Manual events (made in Google Calendar) stay here: they may be a guest's stay.
-    var what = [stayText(b), nightsText(b.nights), b.stayLabel, adultsText(b.adults), participantsText(b.participants), b.kind === 'phone' && b.estimate ? money(b.estimate) : ''].filter(Boolean).join(' · ');
+    var what = [stayText(b), nightsText(b.nights), b.stayLabel, adultsText(b.adults), participantsText(b.participants), b.kind === 'phone' && b.estimate ? money(b.estimate) : b.agreedPrice ? 'מחיר מוסכם ' + money(b.agreedPrice) : ''].filter(Boolean).join(' · ');
     var pill = KIND_PILL[b.kind] || KIND_PILL.manual;
     return '<li class="item" data-booking-ref="' + esc(b.ref) + '">' + dateTile(b.stay ? b.stay.start.slice(0, 10) : b.start) +
       '<div><p class="who">' + esc(guest ? b.name || b.title : b.title) + '</p><p class="what">' + esc(what) + '</p>' +

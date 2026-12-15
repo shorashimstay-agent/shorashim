@@ -182,8 +182,14 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
   const priceList = usePrices();
   const estimate = estimatePrice(stayType, Math.max(nights, 1), adultsCount, checkIn || undefined);
   const [priceChange, setPriceChange] = useState<PriceChange | null>(null);
+  // The web app's price the guest accepted ("שליחה במחיר המעודכן"): shown while that send runs and
+  // after it, until the stay changes, since it is the server's price for this stay.
+  const [acceptedShown, setAcceptedShown] = useState<number | null | undefined>(undefined);
   // An updated price belongs to the stay it was quoted for: another stay drops it.
-  useEffect(() => setPriceChange(null), [stayType, checkIn, checkOut, adultsCount]);
+  useEffect(() => {
+    setPriceChange(null);
+    setAcceptedShown(undefined);
+  }, [stayType, checkIn, checkOut, adultsCount]);
   // One request at a time: a second tap while one is on its way does nothing (state is stale in the
   // closure, so a ref), so a refusal can never land after, and undo, a request that was received.
   const sendingRef = useRef(false);
@@ -436,7 +442,9 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
 
     setSubmission({ state: 'sending' });
     // A new attempt drops the last "price updated" banner first, so a send stopped by the check below
-    // (the dates were taken meanwhile) never leaves the old banner beside the refusal.
+    // (the dates were taken meanwhile) never leaves the old banner beside the refusal; the accepted
+    // price stays on show.
+    if (acceptedPrice !== undefined) setAcceptedShown(acceptedPrice);
     setPriceChange(null);
     // No request without a confirmed check: the #booking direct link reaches here without "להזמנה".
     const confirmed = gate.state === 'free' && gate.verified && gate.key === chosenKey.current;
@@ -596,7 +604,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
     errors,
     // While a "price updated" banner is up, the summary shows the web app's price too: re-reading the
     // published list can lag a minute or two, and two different prices on one screen confuse guests.
-    estimate: priceChange ? priceChange.price : estimate,
+    estimate: priceChange ? priceChange.price : acceptedShown !== undefined ? acceptedShown : estimate,
     priceChange,
     /** "שליחה במחיר המעודכן": sends again, agreeing to the web app's price (a new request and token). */
     acceptPriceChange: () => void submit(priceChange?.price ?? null),
