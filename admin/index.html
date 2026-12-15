@@ -826,6 +826,11 @@
       '<button type="button" class="btn quiet" data-action="edit-cancel"' + (busy ? ' aria-disabled="true"' : '') + '>ביטול</button></div></div>';
   }
 
+  /** A request's edit form, with the hash of the request as the form shows it (the stale check). */
+  function requestEditState(req) {
+    return { id: req.id, hash: req.hash, f: { name: req.name || '', phone: req.phone || '', email: req.email || '', notes: req.notes || '', agreedPrice: req.agreedPrice ? String(req.agreedPrice) : '' }, errors: {} };
+  }
+
   function saveRequestEdit(r) {
     var e = state.reqEdit, f = e.f, errors = {};
     if (f.name.trim().length < 2) errors.name = 'צריך שם (לפחות 2 אותיות).';
@@ -839,7 +844,7 @@
     e.busy = true;
     renderRequests();
     // A new requestId for every attempt: consoleOnce_ keeps an answer for an hour.
-    call('updateRequest', { id: r.id, args: { hash: r.hash, changes: { name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim(), notes: f.notes.trim(), agreedPrice: price || null }, requestId: requestId() } })
+    call('updateRequest', { id: r.id, args: { hash: e.hash, changes: { name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim(), notes: f.notes.trim(), agreedPrice: price || null }, requestId: requestId() } })
       .then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; })
       .then(function (res) {
         if (state.reqEdit !== e) return;
@@ -852,8 +857,18 @@
         if (res.error === 'invalid') {
           Object.keys(res.fields || {}).forEach(function (k) { e.errors[k] = 'הערך לא תקין.'; });
           e.error = 'חלק מהערכים לא תקינים.';
-        } else if (res.error === 'stale') e.error = 'הבקשה השתנתה בינתיים (או כבר לא ממתינה). הרשימה מתרעננת; פתחו את העריכה שוב.';
-        else if (res.error === 'not_found') e.error = 'הבקשה כבר לא ביומן: היא טופלה.';
+        } else if (res.error === 'stale') {
+          // Changed meanwhile: the form is filled again from the request as it is now.
+          return load(true).then(function () {
+            if (state.reqEdit !== e) return;
+            var fresh = state.data.requests.filter(function (x) { return x.id === r.id; })[0];
+            if (!fresh) { state.reqEdit = null; renderRequests(); return; }
+            state.reqEdit = requestEditState(fresh);
+            state.reqEdit.error = 'הבקשה השתנתה בינתיים, ולא נשמר דבר. הטופס מציג עכשיו את הפרטים העדכניים: בדקו ושמרו שוב.';
+            renderRequests();
+            focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [role="alert"]');
+          });
+        } else if (res.error === 'not_found') e.error = 'הבקשה כבר לא ביומן: היא טופלה.';
         else e.error = 'לא ידוע אם נשמר. הרשימה מתרעננת; בדקו לפני שמנסים שוב.';
         renderRequests();
         focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [role="alert"]');
@@ -1050,7 +1065,7 @@
     var req = state.data.requests.filter(function (x) { return x.id === id; })[0];
     if (action === 'edit' && req) {
       state.confirming = null;
-      state.reqEdit = { id: id, f: { name: req.name || '', phone: req.phone || '', email: req.email || '', notes: req.notes || '', agreedPrice: req.agreedPrice ? String(req.agreedPrice) : '' }, errors: {} };
+      state.reqEdit = requestEditState(req);
       renderRequests();
       return focusFirst('[data-request-id="' + CSS.escape(id) + '"] [data-rq="name"]');
     }
@@ -1995,6 +2010,8 @@
     var copy = JSON.parse(JSON.stringify(f));
     delete copy.manualChoice;
     ['extraNights', 'adults', 'participants', 'discountPct', 'manualPrice'].forEach(function (k) { copy[k] = String(copy[k] === null || copy[k] === undefined ? '' : copy[k]); });
+    // A cleared discount is no discount: not a change.
+    if (copy.discountPct === '') copy.discountPct = '0';
     copy.extras = copy.extras.map(function (x) { return { label: String(x.label), price: String(x.price) }; });
     return JSON.stringify(copy);
   }
@@ -2070,6 +2087,10 @@
 
   /** The preview's lines: nights, price, availability, and the guest summary's rows. */
   function editPreviewBlock(b, ed, pv) {
+    return '<div id="edit-preview" aria-live="polite">' + editPreviewInner(b, ed, pv) + '</div>';
+  }
+  /** The preview's contents; the live region around it stays in place while they are redrawn. */
+  function editPreviewInner(b, ed, pv) {
     var l = pv.p.lines, p = pv.p, rows = [];
     rows.push(['לילות', pv.nights === null ? '—' : nightsText(pv.nights)]);
     if (l.base !== null) rows.push(['מחיר בסיס', money0(l.base)]);
@@ -2077,10 +2098,12 @@
     if (l.extrasTotal) rows.push(['שירותים נוספים', money0(l.extrasTotal)]);
     if (l.discountPct) rows.push(['הנחה ' + l.discountPct + '%', l.discount ? '−' + money0(l.discount) : '—']);
     if (l.manualPrice !== null) rows.push(['מחיר ידני', money0(l.manualPrice)]);
-    var html = '<div id="edit-preview" aria-live="polite"><h4>תצוגה מקדימה</h4><dl class="lines">' + rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') +
+    var html = '<h4>תצוגה מקדימה</h4><dl class="lines">' + rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') +
       '<dt class="total">סה"כ</dt><dd class="total">' + (l.final === null ? 'צריך מחיר' : money0(l.final)) + '</dd></dl>';
     p.warnings.forEach(function (w) { html += '<p class="warnline">⚠ ' + esc(WARNINGS[w] || w) + '</p>'; });
     if (p.needs === 'price_missing') html += '<p class="hint">טרם נקבע מחיר: אפשר להקליד מחיר ידני (לא חובה).</p>';
+    // A wedding night keeps its flat price (master plan D2): nights added to it are priced by hand.
+    if (pv.v.ok && pv.v.req.stayType === 'wedding_night' && pv.nights > daysBetweenDates(b.range.start, b.range.end)) html += '<p class="hint">לילות שנוספו לליל כלולות לא מתומחרים: המחיר שלו קבוע. לתמחר אותם: שירות נוסף או מחיר ידני.</p>';
     var c = ed.check;
     if (ed.checking) html += '<p class="hint">בודקים זמינות…</p>';
     else if (c && c.ok && c.conflicts && c.conflicts.length) html += '<p class="warnline">⚠ ' + (c.reason === 'combined_arrival' ? 'החבילה המשולבת לא יכולה להתחיל אחרי יום התארגנות; להזמין לילת כלולות בנפרד. ' : '') + 'תפוס: ' + esc(c.conflicts.map(heFull).join(', ')) + '.</p>';
@@ -2088,7 +2111,7 @@
     if (c && c.ok && c.rows && c.rows.length) {
       html += '<details><summary>הסיכום שיישלח לאורח/ת (בלי מחיר)</summary><dl class="lines">' + c.rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') + '</dl></details>';
     }
-    return html + '</div>';
+    return html;
   }
 
   function editFormBlock(b) {
@@ -2134,7 +2157,7 @@
     var f = ed.f, html = '';
     var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
     if (pv.p.needs === 'manual_choice' || f.manualChoice === 'add' || f.manualChoice === 'keep') {
-      var adds = (pv.p.pricing.addedNights - seed.addedNights) + (pv.p.lines.extrasTotal - seed.extras.reduce(function (s2, x) { return s2 + (Number(x.price) || 0); }, 0));
+      var adds = manualAdditions(b, pv);
       html += '<span class="label" id="ef-mc-l">המחיר הידני אחרי השינוי</span><div class="choices" role="group" aria-labelledby="ef-mc-l">' +
         '<button type="button" data-edit="manual-add" data-add="' + adds + '" aria-pressed="' + (f.manualChoice === 'add') + '">להוסיף את התוספות למחיר הידני (' + money0(seed.manualPrice + adds) + ')</button>' +
         '<button type="button" data-edit="manual-keep" aria-pressed="' + (f.manualChoice === 'keep') + '">להשאיר ' + money0(seed.manualPrice) + '</button></div>';
@@ -2169,12 +2192,33 @@
     }
   }
 
+  /** What the stay and services add since the card was loaded: the "add to the manual price" amount. */
+  function manualAdditions(b, pv) {
+    var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+    return (pv.p.pricing.addedNights - seed.addedNights) + (pv.p.lines.extrasTotal - seed.extras.reduce(function (s2, x) { return s2 + (Number(x.price) || 0); }, 0));
+  }
+
+  /**
+   * The stay or the services changed: a manual total chosen as "add the additions" follows them (the
+   * manual price plus the additions now); any other choice is cleared, so the owner is asked again.
+   */
+  function priceInputsChanged(b, ed) {
+    var f = ed.f;
+    if (!f.manualChoice) return;
+    if (f.manualChoice === 'add') {
+      var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+      f.manualPrice = String(seed.manualPrice + manualAdditions(b, editPreview(b, ed)));
+      var field = $('ef-manualPrice');
+      if (field) field.value = f.manualPrice;
+    } else f.manualChoice = '';
+  }
+
   /** Only the preview and the save button are redrawn while typing, so the caret and focus stay. */
   function refreshEditPreview() {
     var b = state.card, ed = state.edit;
     if (!b || !ed) return;
     var pv = editPreview(b, ed), box = $('edit-preview'), choices = $('edit-choices');
-    if (box) box.outerHTML = editPreviewBlock(b, ed, pv);
+    if (box) box.innerHTML = editPreviewInner(b, ed, pv);
     if (choices && !choices.contains(document.activeElement)) choices.outerHTML = editChoicesBlock(b, ed, pv);
     var save = document.querySelector('#booking-card [data-edit="save"]');
     if (save) {
@@ -2308,6 +2352,7 @@
       if (k === 'manualPrice') ed.f.manualChoice = t.value === '' ? '' : 'typed';
     } else if (x) ed.f.extras[Number(t.getAttribute('data-i'))][x] = t.value;
     else return;
+    if (x === 'price' || ['checkIn', 'checkOut', 'extraNights'].indexOf(k) >= 0) priceInputsChanged(state.card, ed);
     refreshEditPreview();
     if (k !== 'discountPct' && k !== 'manualPrice' && !x) scheduleEditCheck();
   });
@@ -2321,6 +2366,7 @@
       if (check === 'nightBefore') before = t.checked; else after = t.checked;
       f.stayType = bridePackage(before, after);
       if (!after) f.extraNights = 0;
+      priceInputsChanged(state.card, ed);
       renderCardKeepFocus();
       scheduleEditCheck();
     }
@@ -2336,6 +2382,7 @@
     var choice = e.target.closest('[data-ef-choice]');
     if (choice && ed && !ed.busy) {
       ed.f[choice.getAttribute('data-ef-choice')] = Number(choice.getAttribute('data-value'));
+      priceInputsChanged(b, ed);
       renderCard();
       focusFirst('#booking-card [data-ef-choice="adults"][data-value="' + choice.getAttribute('data-value') + '"]');
       scheduleEditCheck();
@@ -2364,6 +2411,7 @@
     }
     if (act === 'remove-extra') {
       ed.f.extras.splice(Number(btn.getAttribute('data-i')), 1);
+      priceInputsChanged(b, ed);
       renderCard();
       focusFirst(ed.f.extras.length ? '#ef-xl-0' : '#booking-card [data-edit="add-extra"]');
       return;

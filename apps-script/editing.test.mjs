@@ -549,3 +549,45 @@ test('the console overview: the price now and its fee preview from the stored pr
   assert.deepEqual([b.priceNow, b.priceAgreed, b.agreedPrice, b.origin], [2100, false, 0, '']);
   assert.deepEqual([d.requests[0].agreedPrice, d.requests[0].hash], [1900, h.ctx.requestHash_(pending.extendedProperties.shared)]);
 });
+
+test('a guest the owner removed in Google Calendar is not re-added by a retried name save; only a changed address waits for its invitation', () => {
+  const h = harness({ events: [booking('b1', couple(), ['2027-03-09', '2027-03-11'])] });
+  const { card, changes } = form(h, 'b1');
+  const args = { hash: card.hash, changes: { ...changes, name: 'דנה ב' } };
+  assert.equal(h.ctx.updateBooking_('b1', args).ok, true);
+  const again = h.ctx.updateBooking_('b1', args);
+  assert.deepEqual([again.ok, again.retried, again.invited], [true, true, undefined]);
+  assert.equal(h.seen.patches.filter((p) => p.body.attendees).length, 0, 'no invitation');
+  // An email change records the old address as the last one invited, then the new one once invited.
+  const c = harness({ events: [booking('b1', couple(), ['2027-03-09', '2027-03-11'], { attendees: [{ email: 'dana@example.com' }] })] });
+  edit(c, 'b1', { email: 'new@example.com' });
+  assert.equal(c.event('b1').extendedProperties.private.invitedEmail, 'new@example.com');
+  c.event('b1').attendees = [];
+  const later = edit(c, 'b1', { notes: 'x' });
+  assert.equal(later.invited, undefined, 'removed in Google Calendar after the invitation: left as it is');
+  assert.equal(edit(c, 'b1', {}).invited, undefined);
+});
+
+test('read-only shapes: a notes edit changes only the notes line of the description', () => {
+  const desc = 'סוג האירוח: x\nשורה שהמארחת כתבה ביומן\nהערות: ישן\n\nכתובת: משק\nמספר הזמנה: 1002';
+  const ev = { ...booking('s1', bride('bride_combined', { notes: 'ישן' }), ['2027-03-07', '2027-03-10']), description: desc };
+  const h = harness({ events: [ev] });
+  edit(h, 's1', { notes: 'חדש' });
+  assert.equal(h.event('s1').description, desc.replace('הערות: ישן', 'הערות: חדש'));
+  edit(h, 's1', { notes: '' });
+  assert.equal(h.event('s1').description, 'סוג האירוח: x\nשורה שהמארחת כתבה ביומן\n\nכתובת: משק\nמספר הזמנה: 1002', 'cleared: the line goes');
+  edit(h, 's1', { notes: 'שוב' });
+  assert.equal(h.event('s1').description, 'סוג האירוח: x\nשורה שהמארחת כתבה ביומן\nהערות: שוב\n\nכתובת: משק\nמספר הזמנה: 1002', 'added before the address');
+  assert.equal(h.ctx.notesInDescription_('א<br>הערות: ישן<br><br>כתובת: ב', 'ישן', 'ח<ד'), 'א<br>הערות: ח&lt;ד<br><br>כתובת: ב', 'an HTML description');
+});
+
+test('a pending request opened from search shows its agreed price', () => {
+  const req = couple({ ref: '1080' });
+  const { notes, ...rest } = req;
+  const ev = { id: 'e-q9', iCalUID: 'q9', summary: '⏳ x', start: { date: '2027-03-09' }, end: { date: '2027-03-11' }, extendedProperties: { shared: { request: JSON.stringify(rest), ref: '1080', status: 'pending', createdAt: new Date().toISOString(), agreedPrice: '1900' } } };
+  const h = harness();
+  h.ctx.listEvents_ = () => ({ bookings: [], requests: [clone(ev)], channels: [] });
+  h.ctx.cancelledRows_ = () => [];
+  const card = h.ctx.getBooking_('1080').booking;
+  assert.deepEqual([card.priceNow, card.priceAgreed, card.agreedPrice], [1900, true, 1900]);
+});

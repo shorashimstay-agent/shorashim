@@ -199,8 +199,10 @@ function getBooking_(ref, id) {
     // A pending request: the limited edit (its guest's details and an agreed price).
     card.hash = requestHash_(x.props);
     card.editable = x.status === 'ממתינה לאישור';
-    card.priceNow = Number(req.estimate) > 0 ? Number(req.estimate) : null;
-    card.priceAgreed = false;
+    // The price agreed on the phone while it waits (its shared agreedPrice), else the site's estimate.
+    var agreedNow = sharedAgreedPrice_(x.props);
+    card.priceNow = agreedNow || (Number(req.estimate) > 0 ? Number(req.estimate) : null);
+    card.priceAgreed = !!agreedNow;
   }
   card.numbered = isNumericRef_(x.ref);
   var pendingNow = pendingSummaries_();

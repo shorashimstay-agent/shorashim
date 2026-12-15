@@ -1520,10 +1520,12 @@ export function stayQuote(list, req, range) {
 /**
  * What a change of stay adds to an agreed price: the new stay's list price minus the old one's, both
  * from today's list. With the same bride package, only the extra-night blocks are compared (a
- * missing package price does not block adding a night); a package switch compares the whole stays,
- * and is null when either has no list price. Null without a list.
+ * missing package price does not block adding a night); a wedding night stays flat (0); a package
+ * switch compares the whole stays, and is null when either has no list price. Otherwise null without a list.
  */
 export function stayDelta(list, oldReq, oldRange, newReq, newRange) {
+  // A wedding night's price is flat (master plan D2): moved or lengthened, it adds nothing, whatever the list holds.
+  if (oldReq.stayType === 'wedding_night' && newReq.stayType === 'wedding_night') return 0;
   var a = stayQuote(list, oldReq, oldRange);
   var b = stayQuote(list, newReq, newRange);
   if (!a || !b) return null;
@@ -1649,7 +1651,7 @@ export function priceEdit(list, current, stay, extras, discountPct, manualPrice,
       base = q && q.price !== null ? q.price : null;
       added = 0;
     } else {
-      var delta = list ? stayDelta(list, current.req, current.range, next.req, next.range) : null;
+      var delta = stayDelta(list, current.req, current.range, next.req, next.range);
       if (delta === null) quoteMissing = true;
       else {
         added += delta;

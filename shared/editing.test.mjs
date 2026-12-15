@@ -289,3 +289,14 @@ test('validateBlock: the manual booking\'s origin, participants, wedding date, d
   assert.equal(validateBlock({ ...base, weddingDate: '2027-03-10' }, '2027-01-01').errors.weddingDate, 'invalid');
   assert.equal(validateBlock({ ...base, discountPct: 5.5 }, '2027-01-01').errors.discountPct, 'invalid');
 });
+
+test('a wedding night moved or lengthened stays at its agreed flat price, even when the list lacks its price', () => {
+  const wn = { stayType: 'wedding_night', checkIn: W, checkOut: '2027-03-10', start: W, end: '2027-03-10', nights: 1, adults: 2, name: 'זוג', phone: '0501234567', ref: '1003' };
+  const { wedding_night, ...noFlat } = BASE;
+  const lists = [LIST, buildPriceList({ ...noFlat, wedding_night: undefined }, [], '2026-11-17', false), null];
+  for (const l of lists) {
+    assert.equal(stayDelta(l, wn, r(W, '2027-03-10'), wn, r('2027-03-12', '2027-03-14')), 0);
+    const p = priceEdit(l, { req: wn, range: r(W, '2027-03-10'), pricing: null, estimate: 1150, consoleBooking: true }, { req: { ...wn, checkIn: '2027-03-12', checkOut: '2027-03-14' }, range: r('2027-03-12', '2027-03-14') }, [], 0, null);
+    assert.deepEqual([p.needs, p.pricing.final], ['', 1150], 'not price_needed');
+  }
+});
