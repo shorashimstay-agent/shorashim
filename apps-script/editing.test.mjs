@@ -43,7 +43,7 @@ function harness({ events = [], others = [], requests = [], list = LIST, now = '
     }) },
   });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
-  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js', 'Editing.js', 'Reminders.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js', 'Payments.js', 'Editing.js', 'Reminders.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
   const cal = new Map(events.map((e) => [e.iCalUID, clone(e)]));
   const reqCal = new Map(requests.map((e) => [e.iCalUID, clone(e)]));
   const seen = { patches: [], posts: [], history: [], logs: [], summaries: [], listed: [], snapshot: 0, mirrors: 0, invalidated: 0 };

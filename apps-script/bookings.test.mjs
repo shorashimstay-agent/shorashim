@@ -24,7 +24,7 @@ function load(globals = {}) {
     ...globals,
   });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
-  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js', 'Editing.js', 'Reminders.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js', 'Payments.js', 'Editing.js', 'Reminders.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
   ctx.logEvent_ = () => {};
   ctx.today_ = () => '2026-12-16';
   ctx.fmt_ = (d, pattern) => (pattern.indexOf('T') >= 0 ? '2026-12-16T10:00' : '2026-12-16');

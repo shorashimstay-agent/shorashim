@@ -91,6 +91,9 @@ function doPost(e) {
     if (body.action === 'testPruneHistory' && validTestSig_(body)) {
       return json_(testPruneHistory_(body.keys || [], body.tag));
     }
+    if (body.action === 'testPrunePayments' && validTestSig_(body)) {
+      return json_(testPrunePayments_(body.keys || [], body.tag));
+    }
     if (body.action === 'testPruneCancellations' && validTestSig_(body)) {
       return json_(testPruneCancellations_(body.tag));
     }
@@ -852,7 +855,9 @@ var OBSOLETE_ADMIN_TABS = ['Sheet1', 'גיליון1'];
 var REQUEST_COLUMNS = ['מספר בקשה', 'סטטוס', 'סוג אירוח', 'הגעה', 'עזיבה', 'לילות', 'אורחים', 'שם', 'טלפון', 'אימייל', 'הערות', 'הערכת מחיר', 'התקבלה', 'פעולה', 'ביצוע', 'WhatsApp', 'מזהה', 'מקור'];
 var BOOKING_COLUMNS = ['כותרת', 'הגעה', 'עזיבה', 'לילות', 'מקור', 'סוג אירוח', 'אורחים', 'טלפון', 'אימייל', 'הערות', 'מספר', 'WhatsApp'];
 var CHANNEL_COLUMNS = ['כותרת', 'הגעה', 'עזיבה', 'לילות'];
-var CANCEL_COLUMNS = ['בוטלה', 'מספר', 'שם', 'טלפון', 'אימייל', 'סוג אירוח', 'הגעה', 'עזיבה', 'לילות', 'מחיר (באתר: הערכה)', 'אושרה', 'ביוזמת', 'דמי ביטול לפי התנאים', 'סיבה', 'מייל ביטול לאורח', 'מזהה'];
+// P6 appends the price, the fee and the paid total at cancellation as numbers (columns Q–S); the
+// first 16 stay where they were, so older lines and readers by column are unchanged.
+var CANCEL_COLUMNS = ['בוטלה', 'מספר', 'שם', 'טלפון', 'אימייל', 'סוג אירוח', 'הגעה', 'עזיבה', 'לילות', 'מחיר (באתר: הערכה)', 'אושרה', 'ביוזמת', 'דמי ביטול לפי התנאים', 'סיבה', 'מייל ביטול לאורח', 'מזהה', 'מחיר ₪', 'דמי ביטול ₪', 'שולם בעת הביטול'];
 var ACTION_COL = 14;
 var CONFIRM_COL = 15;
 var ID_COL = 17;
@@ -897,13 +902,13 @@ function prepareAdminSheet_() {
  * calendars, or (ביטולים) is a log only the web app writes.
  */
 function protectAdminTabs_(ss) {
-  [ADMIN_TABS.requests, ADMIN_TABS.bookings, ADMIN_TABS.channels, ADMIN_TABS.cancellations, HISTORY_TAB].forEach(function (name) {
+  [ADMIN_TABS.requests, ADMIN_TABS.bookings, ADMIN_TABS.channels, ADMIN_TABS.cancellations, HISTORY_TAB, PAYMENTS_TAB].forEach(function (name) {
     var sheet = ss.getSheetByName(name);
     if (!sheet) return; // not created yet (a log is created lazily)
     sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (protection) {
       protection.remove();
     });
-    var protection = sheet.protect().setDescription(name === HISTORY_TAB ? HISTORY_PROTECTION : name === ADMIN_TABS.cancellations ? CANCEL_LOG_PROTECTION : 'נכתב אוטומטית מהיומנים. אפשר לערוך רק פעולה וביצוע בלשונית בקשות.');
+    var protection = sheet.protect().setDescription(name === HISTORY_TAB ? HISTORY_PROTECTION : name === PAYMENTS_TAB ? PAYMENTS_PROTECTION : name === ADMIN_TABS.cancellations ? CANCEL_LOG_PROTECTION : 'נכתב אוטומטית מהיומנים. אפשר לערוך רק פעולה וביצוע בלשונית בקשות.');
     if (name === ADMIN_TABS.requests) {
       protection.setUnprotectedRanges([sheet.getRange(2, ACTION_COL, sheet.getMaxRows() - 1, CONFIRM_COL - ACTION_COL + 1)]);
     }
@@ -1050,8 +1055,12 @@ function markMirrorsChecked_() {
  * requests, decisions of the last DECISION_DAYS days, bookings (website and manual) and channel
  * bookings, from 30 days back to the end of the booking window. Both views are built from this, so
  * they cannot disagree. `lists` keeps the raw calendar items for callers that need more.
+ * Each booking carries its status and, unless `opts.payments` is false (the sheet mirror, which has
+ * no payment column), what was paid and its payment status, from one read of the ledger; a failed
+ * read leaves them out and sets `paymentsError`.
  */
-function adminData_() {
+function adminData_(opts) {
+  opts = opts || {};
   var today = today_();
   var now = Date.now();
   var nowLocal = fmt_(new Date(now), "yyyy-MM-dd'T'HH:mm");
@@ -1133,6 +1142,16 @@ function adminData_() {
   } catch (markerErr) {
     console.error('summary markers not read', markerErr);
   }
+  var paidMap = null;
+  var paymentsError = false;
+  if (opts.payments !== false) {
+    try {
+      paidMap = paidByEvent_().paid;
+    } catch (payErr) {
+      console.error('payments not read for the lists', payErr);
+      paymentsError = true;
+    }
+  }
   var bookings = lists.bookings.map(function (item) {
     var props = eventProps_(item);
     var req = requestOf_(props);
@@ -1141,9 +1160,17 @@ function adminData_() {
     var cancellable = isCancellable_(item, props) && nowLocal < startsAt;
     var confirmed = bookingConfirmed_(item, props);
     var price = priceOf_(req, props);
+    var payable = payable_(props);
+    var paid = payable && paidMap ? paidMap[item.iCalUID] || 0 : null;
     return {
       id: item.iCalUID,
       title: item.summary || '',
+      // The booking status (Bookings.js) and, for bookings that take payments, what was paid and the
+      // payment status (P6); null when the ledger was not read.
+      status: bookingStatus_('booking', range.end, today),
+      payable: payable,
+      paid: paid,
+      payment: paid === null ? null : paymentStatus(price.amount, paid),
       start: range.start,
       end: range.end,
       nights: stayedNights_(req, range),
@@ -1195,7 +1222,7 @@ function adminData_() {
     var range = itemRange_(item);
     return { id: item.iCalUID, title: item.summary || '', start: range.start, end: range.end, nights: range.nights, held: heldNights_(item) };
   });
-  return { today: today, lists: lists, requests: requests, decisions: decisions, bookings: bookings, channels: channels };
+  return { today: today, lists: lists, requests: requests, decisions: decisions, bookings: bookings, channels: channels, paymentsError: paymentsError };
 }
 
 /**
@@ -1210,7 +1237,7 @@ function heldNights_(item) {
 function syncAdminSheet_() {
   if (!CONFIG.adminSheetId) return;
   var ss = SpreadsheetApp.openById(CONFIG.adminSheetId);
-  var data = adminData_();
+  var data = adminData_({ payments: false });
   var money = function (n) {
     return n ? text_('₪' + Number(n).toLocaleString('en-US')) : '';
   };
@@ -1398,6 +1425,16 @@ function consoleCall_(body) {
   if (body.op === 'cancelBooking') return consoleOnce_('cancelBooking', body.args && body.args.requestId, function () {
     return logConsole_('cancelBooking', body.id, cancelBooking_(String(body.id || ''), body.args || {}));
   });
+  // Payments (Payments.js). The requestId is required: it is the ledger row's id, so the ledger's own
+  // duplicate check works even when consoleOnce_'s cached answer has expired.
+  if (body.op === 'addPayment' || body.op === 'voidPayment') {
+    var payOp = body.op;
+    var payArgs = body.args || {};
+    if (!/^[\w-]{8,64}$/.test(String(payArgs.requestId || ''))) return { ok: false, error: 'bad_request' };
+    return consoleOnce_(payOp, payArgs.requestId, function () {
+      return logConsole_(payOp, body.id, payOp === 'addPayment' ? addPayment_(String(body.id || ''), payArgs) : voidPayment_(String(body.id || ''), payArgs));
+    });
+  }
   // The prices screen (Prices.js).
   var priced = pricesConsoleCall_(body);
   if (priced) return priced;
@@ -1517,6 +1554,8 @@ function consoleOverview_() {
     decisions: data.decisions,
     bookings: data.bookings,
     channels: data.channels,
+    // The ledger could not be read: the lists show no payment labels, and say so.
+    paymentsError: data.paymentsError,
     health: {
       staging: CONFIG.testHooks === true,
       mirrorsRefreshedAt: props.getProperty(MIRRORS_REFRESHED_KEY) || '',
@@ -1846,6 +1885,14 @@ function cancelBooking_(id, args) {
   var reason = String(args.reason || '').trim();
   if (reason.length > NOTES_MAX) return { ok: false, error: 'invalid', fields: { reason: 'too_long' } };
   if (!CONFIG.adminSheetId) return { ok: false, error: 'not_configured' };
+  // What was paid, read from the ledger before the lock (a snapshot for the line; the card shows the
+  // paid total now). A failed read never blocks the cancellation: the cell is left blank.
+  var paidAtCancel = '';
+  try {
+    paidAtCancel = paidOf(paymentsFor_(readPayments_(), String(id || '')));
+  } catch (payErr) {
+    console.error('payments not read for the cancellation line', payErr);
+  }
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   var item, props, req, range, fee, emailed, price;
@@ -1881,6 +1928,11 @@ function cancelBooking_(id, args) {
       text_(reason),
       emailed ? 'נשלח' : (item.attendees || []).length ? 'לא נשלח' : 'אין מייל',
       text_(item.iCalUID),
+      // P6, as digits: the price used, the fee fixed now (the free bands are 0 whatever the price),
+      // and what was paid.
+      text_(price.amount === null ? '' : String(price.amount)),
+      text_(fee.band === 'ours' || fee.band === 'free' ? '0' : fee.fee === null ? '' : String(fee.fee)),
+      text_(paidAtCancel === '' ? '' : String(paidAtCancel)),
     ]);
     var row = log.getLastRow();
     try {
@@ -1936,6 +1988,7 @@ function cancelBooking_(id, args) {
     fee: fee,
     feeText: feeText_(fee),
     estimated: price.amount !== null && !price.agreed,
+    paid: paidAtCancel === '' ? null : paidAtCancel,
     snapshot: snapshot,
     whatsapp: req.phone ? waLink_(req.phone, text) : '',
   };
@@ -1951,16 +2004,33 @@ function cancelPriceCell_(price, pricing) {
   return '₪' + Number(price.amount).toLocaleString('en-US') + (price.agreed ? ' (מוסכם' + (pct ? ', הנחה ' + pct + '%' : '') + ')' : ' (הערכה)');
 }
 
-/** The ביטולים tab, made with its header the first time it is needed (setup also makes it). */
+/**
+ * The ביטולים tab, made with its header the first time it is needed (setup also makes it). On an
+ * existing tab, header cells a newer version added (P6's Q–S) are written when missing: headers only,
+ * never data, so production gets them without a setup run.
+ */
 function cancellationsLog_() {
   var ss = SpreadsheetApp.openById(CONFIG.adminSheetId);
   var sheet = ss.getSheetByName(ADMIN_TABS.cancellations);
-  if (sheet) return sheet;
+  if (sheet) {
+    fillCancelHeader_(sheet);
+    return sheet;
+  }
   sheet = adminTab_(ss, ADMIN_TABS.cancellations, CANCEL_COLUMNS);
   var protection = sheet.protect().setDescription(CANCEL_LOG_PROTECTION);
   protection.removeEditors(protection.getEditors());
   if (protection.canDomainEdit()) protection.setDomainEdit(false);
   return sheet;
+}
+
+/** Writes the missing header cells of the ביטולים tab (adding columns if the tab is too narrow). */
+function fillCancelHeader_(sheet) {
+  var width = CANCEL_COLUMNS.length;
+  if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+  var header = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
+  header.forEach(function (cell, i) {
+    if (cell === '') sheet.getRange(1, i + 1).setValue(CANCEL_COLUMNS[i]).setFontWeight('bold').setBackground('#F3ECE0');
+  });
 }
 
 /** Staging only (CONFIG.testHooks): removes the suite's lines (names carrying `tag`) from ביטולים. */
