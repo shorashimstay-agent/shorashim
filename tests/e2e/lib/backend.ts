@@ -158,6 +158,12 @@ export const webApp = (cfg: BackendConfig) => ({
    */
   calendarWrites: (id: string) =>
     call(cfg, { body: { action: 'testCalendarWrites', id, ...testSig(cfg, 'testCalendarWrites') } }, (j) => Array.isArray(j.writes) || j.ok === false),
+  /** Staging only: the change history (P4): flush the pending rows now, or count them. */
+  history: (op: 'flush' | 'status') =>
+    call(cfg, { body: { action: 'testHistory', op, ...testSig(cfg, 'testHistory') } }, (j) => 'ok' in j),
+  /** Staging only: removes the history rows of these refs and event ids, and of the tag's decided and cancelled ones. */
+  pruneHistory: (keys: string[], tag = '') =>
+    call(cfg, { body: { action: 'testPruneHistory', keys, tag, ...testSig(cfg, 'testPruneHistory') } }, (j) => 'ok' in j),
   /** Staging only: the next approval fails after creating the booking, before deleting the request. */
   failRequestDelete: () => {
     return call(cfg, { body: { action: 'testFailRequestDelete', ...testSig(cfg, 'testFailRequestDelete') } }, (j) => 'ok' in j);
@@ -305,10 +311,15 @@ export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<str
   const log: string[] = [];
   const from = new Date(Date.now() - 400 * 86400000).toISOString();
   const refs = new Set<string>();
+  const ids = new Set<string>();
   for (const key of ['requests', 'bookings', 'channels'] as const) {
     for (const ev of await owner.events(cfg.calendars[key], { q: tag, timeMin: from })) {
-      const req = ev.extendedProperties?.shared?.request;
-      if (req) refs.add(JSON.parse(req).ref);
+      // The number is a property since P1 (shared on requests, private on bookings), else in the request.
+      const p = { ...(ev.extendedProperties?.private ?? {}), ...(ev.extendedProperties?.shared ?? {}) };
+      const ref = p.ref || (p.request ? JSON.parse(p.request).ref : '');
+      if (ref) refs.add(ref);
+      if (ev.iCalUID) ids.add(ev.iCalUID);
+      if (p.fromRequestId) ids.add(p.fromRequestId);
       await owner.deleteEvent(cfg.calendars[key], ev.id, 'none');
       log.push(`deleted ${key} event "${ev.summary}"`);
     }
@@ -316,6 +327,12 @@ export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<str
   if (refs.size) {
     const pruned = await webApp(cfg).pruneDecisions([...refs]);
     log.push(`pruned ${pruned.removed} decision(s)`);
+  }
+  // The change history (P4) of the suite's requests and bookings, in the tab and still pending.
+  if (refs.size || ids.size) {
+    const history = await webApp(cfg).pruneHistory([...refs, ...ids]);
+    if (history.ok === false) log.push(`LEFT OVER: history rows (the backend answered ${history.error})`);
+    else if (history.removed || history.dropped) log.push(`removed ${history.removed + history.dropped} history row(s)`);
   }
   // Cancelled test bookings have no event left; their only trace is a ביטולים line.
   const cancelled = await webApp(cfg).pruneCancellations(tag);

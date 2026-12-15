@@ -888,3 +888,76 @@ test('N: numbers are digits in order; search finds a booking by number and by a 
   const pending = await onlyRequestEvent(second);
   await api.decide('decline', pending.iCalUID);
 });
+
+test('Q: the internal note goes from request to booking, never to the guest; the history records each step in order', async ({ page }) => {
+  // Night 3 of slot 11 for the request (G16's bride package has nights 0-1), night 4 for a legacy phone booking.
+  const name = guestName('הערות פנימיות');
+  const checkIn = addDays(slot(11), 3);
+  await openBooking(page);
+  const res = await postRequest(page, { stayType: 'couple', checkIn, checkOut: addDays(checkIn, 1), adults: 2, name, phone: randomPhone(), email: e2e.guestA.email, notes: 'הערת האורחת' });
+  expect(res).toMatchObject({ ok: true });
+  const ref: string = res.ref;
+  const reqEv = await onlyRequestEvent(name);
+  const secret = `סוד המארחת ${runTag}`;
+  await test.step('Q1: a note on the pending request, then approval carries it to the booking, privately', async () => {
+    expect(await api.console('saveNote', { id: reqEv.iCalUID, args: { ref, note: secret, shown: '', requestId: `e2e-note1-${runTag}` } })).toMatchObject({ ok: true, note: secret });
+    expect(await api.decide('approve', reqEv.iCalUID)).toMatchObject({ ok: true, result: 'approved' });
+    const [booking] = await waitFor('the booking', async () => {
+      const found = await bookingEvents(cfg, name);
+      return found.length ? found : null;
+    });
+    expect(booking.extendedProperties?.private?.internalNote).toBe(secret);
+    expect(booking.extendedProperties?.private?.fromRequestId).toBe(reqEv.iCalUID);
+    expect(JSON.stringify(booking.extendedProperties?.shared ?? {})).not.toContain('סוד');
+    expect(`${booking.summary} ${booking.description}`).not.toContain('סוד');
+    expect(booking.description, "the guest's own note is where it was").toContain('הערת האורחת');
+  });
+  await test.step('Q2: edited on the booking; the resent summary has the guest\'s note context but never the internal note', async () => {
+    const [booking] = await bookingEvents(cfg, name);
+    expect(await api.console('saveNote', { id: booking.iCalUID, args: { ref, note: `${secret} 2`, shown: secret, requestId: `e2e-note2-${runTag}` } })).toMatchObject({ ok: true });
+    expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-q-sum-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
+    if (guestA) {
+      const mails = await waitFor('the summaries', async () => {
+        const found = await guestA!.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
+        return found.length >= 2 ? found : null;
+      }, 180_000);
+      for (const m of mails) expect(m.text).not.toContain('סוד');
+    }
+    expect(JSON.stringify(await api.availability())).not.toContain('סוד');
+  });
+  await test.step('Q3: the history, flushed to the tab, lists every step in order and holds no note text or address', async () => {
+    const [booking] = await bookingEvents(cfg, name);
+    await api.history('flush');
+    const h = await api.console('getHistory', { args: { keys: [ref, booking.iCalUID, reqEv.iCalUID] } });
+    const actions: string[] = h.history.rows.map((r: any) => r.action);
+    const expected = ['בקשה נשלחה מהאתר', 'הערה פנימית עודכנה', 'אושרה', 'זימון ליומן נשלח', 'סיכום הזמנה נשלח', 'הערה פנימית עודכנה', 'סיכום הזמנה נשלח'];
+    let at = 0;
+    for (const a of actions) if (a === expected[at]) at++;
+    expect(at, `in order: ${actions.join(' › ')}`).toBe(expected.length);
+    const text = JSON.stringify(h.history.rows);
+    expect(text).not.toContain('סוד');
+    expect(text).not.toContain(e2e.guestA.email);
+    // Flushed to the tab (a timer flush running at the same moment makes ours skip: try again).
+    await waitFor('the pending history flushed', async () => {
+      await api.history('flush');
+      return (await api.history('status')).pending === 0;
+    }, 60_000, 5_000);
+  });
+  await test.step('Q4: a phone booking with an old-style note: saving its internal note removes `note` and keeps the rest', async () => {
+    const legacyName = guestName('טלפון ישן');
+    const start = addDays(slot(11), 4);
+    const legacyRef = `SH-Q${runTag.slice(-4)}`;
+    const reqJson = JSON.stringify({ stayType: 'couple', checkIn: start, checkOut: addDays(start, 1), start, end: addDays(start, 1), nights: 1, adults: 2, name: legacyName, phone: randomPhone(), email: '', notes: '', estimate: 900, ref: legacyRef });
+    const ev = await owner.insertEvent(cfg.calendars.bookings, {
+      summary: `שורשים · ${legacyName}`, start: { date: start }, end: { date: addDays(start, 1) },
+      extendedProperties: { shared: { source: 'console', kind: 'phone', createdAt: new Date().toISOString() }, private: { request: reqJson, note: 'הערה ישנה', ref: legacyRef } },
+    });
+    expect(await api.console('saveNote', { id: ev.iCalUID, args: { ref: legacyRef, note: 'הערה חדשה', shown: 'הערה ישנה', requestId: `e2e-note3-${runTag}` } })).toMatchObject({ ok: true });
+    const [after] = await bookingEvents(cfg, legacyName);
+    const priv = after.extendedProperties?.private ?? {};
+    expect(priv.note, 'the old key is removed by null').toBeUndefined();
+    expect(priv.internalNote).toBe('הערה חדשה');
+    expect(priv.request).toBe(reqJson);
+    expect(priv.ref).toBe(legacyRef);
+  });
+});
