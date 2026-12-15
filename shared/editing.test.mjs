@@ -315,3 +315,13 @@ test('a bride package\'s extra nights may not run past the booking window', () =
   assert.equal(validateEdit({ req, range: r('2027-12-27', '2027-12-29'), shape: '' }, { extraNights: 3 }, opts).ok, true, 'ends 1.1.2028, inside the window');
   assert.equal(validateEdit({ req, range: r('2027-12-27', '2027-12-29'), shape: '' }, { extraNights: 5 }, opts).errors.extraNights, 'too_far');
 });
+
+test('an invalid discount is a field error, never a missing list price or a manual-total choice', () => {
+  const current = { req: couple('2027-03-09', '2027-03-11'), range: r('2027-03-09', '2027-03-11'), pricing: null, estimate: 2100, consoleBooking: true };
+  for (const bad of [12.5, NaN]) {
+    const p = priceEdit(LIST, current, null, [], bad, null);
+    assert.deepEqual([p.ok, p.errors.discountPct, p.needs], [false, 'invalid', ''], String(bad));
+  }
+  const manualSet = { ...current, pricing: { base: 2100, addedNights: 0, extras: [], discountPct: 0, manualPrice: 2000, final: 2000, agreed: true } };
+  assert.equal(priceEdit(LIST, manualSet, longer, [], 12.5, 2000).needs, '', 'no choice asked while a field is wrong');
+});

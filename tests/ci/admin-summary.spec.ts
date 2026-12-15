@@ -803,6 +803,7 @@ test('removing a middle service whose price is wrong: the next one keeps its own
   }
   await expect(form.locator('#ef-xp-1')).toHaveAttribute('aria-invalid', 'true');
   await form.getByRole('button', { name: 'הסרה של שירות 2' }).click();
+  await expect(form.locator('#ef-xl-1'), 'the row now in its place').toBeFocused();
   await expect(form.locator('#ef-xl-1')).toHaveValue('ג');
   await expect(form.locator('#ef-xp-1')).toHaveValue('200');
   await expect(form.locator('#ef-extras-err')).toBeHidden();
@@ -849,4 +850,25 @@ test('the manual booking form keeps a wrongly typed discount through a kind swit
   await page.getByRole('button', { name: 'כן, לשמור' }).click();
   await expect(page.locator('#block-result')).toContainText('נשמרה');
   expect(calls.find((c) => c.op === 'block')!.args.discountPct).toBe(10);
+});
+
+test('a discount that is not a whole number is a field error, not a missing price; under a manual total a discount is shown as not applied', async ({ page }) => {
+  const after = coupleCard({ hash: 'c9', priceNow: 1800, pricing: { base: 2100, addedNights: 0, extras: [], discountPct: 10, manualPrice: 1800, final: 1800, agreed: true } });
+  const calls = await fakeConsole(page, { found: [coupleCard()], update: [{ answer: { ok: true, ref: '1011', hash: 'c9' }, card: after }] });
+  const card = await openCard(page, 'זוג', /זוג בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  const discount = form.getByLabel('הנחה ב-%');
+  await discount.fill('1,5');
+  await expect(form.locator('#ef-discountPct-err')).toContainText('מספר שלם בלבד');
+  await expect(form, 'no false "no list price" box').not.toContainText('למסלול החדש אין מחיר במחירון');
+  await expect(form.getByRole('button', { name: /להשאיר את המחיר הקודם/ })).toHaveCount(0);
+  await discount.fill('10');
+  await form.getByLabel('מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)').fill('1800');
+  await expect(form.locator('#edit-preview')).toContainText('לא חל: מחיר ידני');
+  await expect(form.locator('#edit-preview')).toContainText('₪1,800');
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
+  await expect(card.getByLabel('פירוט המחיר')).toContainText('10% (לא חל: מחיר ידני)');
+  expect(calls.find((c) => c.op === 'updateBooking')!.args).toMatchObject({ final: 1800, changes: { discountPct: 10, manualPrice: 1800 } });
 });
