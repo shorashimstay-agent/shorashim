@@ -20,9 +20,9 @@ export interface LegalDoc {
   sections: { id?: string; heading: string; body: (string | string[] | Slot)[] }[];
 }
 
-const UPDATED = { he: 'עודכן לאחרונה: 29.11.2026', en: 'Last updated: 29 November 2026' };
+const UPDATED = { he: 'עודכן לאחרונה: 16.12.2026', en: 'Last updated: 16 December 2026' };
 const UPDATED_PRIVACY_A11Y = { he: 'עודכן לאחרונה: 12.11.2026', en: 'Last updated: 12 November 2026' };
-const UPDATED_PRIVACY = { he: 'עודכן לאחרונה: 15.11.2026', en: 'Last updated: 15 November 2026' };
+const UPDATED_PRIVACY = { he: 'עודכן לאחרונה: 16.12.2026', en: 'Last updated: 16 December 2026' };
 /** The site tools' names, for the sentence Meta's Business Tools Terms require (src/consent/tools.ts). */
 const SITE_TOOL_NAMES = {
   he: SITE_TOOLS.map((t) => t.brand).join(', '),
@@ -43,7 +43,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'בקשת הזמנה',
           body: [
             `טופס ההזמנה באתר שולח בקשה, ואינו הזמנה מחייבת. לאחר השליחה התאריכים שביקשתם מוחזקים עבורכם באופן זמני למשך ${HOLD_HOURS} שעות, עד שנבדוק את הבקשה.`,
-            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל עם האישור גם זימון ליומן. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
+            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל עם האישור גם סיכום הזמנה בדוא"ל וזימון ליומן. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
             'אנחנו רשאים לדחות בקשה, למשל כשהתאריכים אינם פנויים. הודעה על דחייה תימסר לכם בטלפון או ב-WhatsApp.',
           ],
         },
@@ -126,7 +126,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'Booking requests',
           body: [
             `The booking form sends a request, not a binding reservation. After you send it, the dates you asked for are held for you temporarily, for ${HOLD_HOURS} hours, while we check the request.`,
-            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, the confirmation also includes a calendar invitation. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
+            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, you also receive a booking summary by email and a calendar invitation with the confirmation. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
             'We may decline a request, for example when the dates are not available. We will tell you by phone or WhatsApp.',
           ],
         },
@@ -224,7 +224,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             [
               'כדי לטפל בבקשת ההזמנה, לחזור אליכם ולנהל את השהות שלכם',
-              'כדי לשלוח לכם זימון ליומן לאחר אישור ההזמנה, אם מסרתם כתובת דוא"ל',
+              'כדי לשלוח לכם, לאחר אישור ההזמנה, סיכום הזמנה בדוא"ל וזימון ליומן, אם מסרתם כתובת דוא"ל',
               'כדי להזכיר לכם ב-WhatsApp ובדוא"ל, לפני שמירת התאריכים שביקשתם מסתיימת, שאפשר להתקשר אלינו ולסגור את ההזמנה',
               'כדי למנוע ספאם ושימוש לרעה בטופס',
               'כדי לעמוד בחובות שלנו לפי דין',
@@ -336,7 +336,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             [
               'To handle your booking request, get back to you and manage your stay',
-              'To send you a calendar invitation once the booking is confirmed, if you gave an email address',
+              'To send you a booking summary by email and a calendar invitation once the booking is confirmed, if you gave an email address',
               'To remind you, by WhatsApp and email, before the hold on the dates you asked for ends, that you can call us to complete the booking',
               'To prevent spam and abuse of the form',
               'To meet our legal obligations',
