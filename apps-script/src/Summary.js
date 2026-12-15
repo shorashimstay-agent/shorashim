@@ -74,6 +74,14 @@ function findBookingByRef_(ref, start, end) {
     return item.status !== 'cancelled';
   })[0];
   if (hit) return hit;
+  // A booking renumbered from its card keeps its old number as `refAlias`.
+  if (/^SH-/.test(ref)) {
+    var aliased = calendarCall_(calendarRequest_('bookings', 'get', '', { privateExtendedProperty: 'refAlias=' + ref, showDeleted: 'false', singleEvents: 'true', fields: 'items(id,iCalUID,status,summary,created,start,end,extendedProperties,attendees(email),recurringEventId)' }));
+    var found = (aliased.items || []).filter(function (item) {
+      return item.status !== 'cancelled';
+    })[0];
+    if (found) return found;
+  }
   if (!isRealDate(start) || !isRealDate(end)) return null;
   var lists = listEvents_(['bookings'], localDate_(addDays(start, -1)), localDate_(addDays(end, 1)));
   return (lists.bookings || []).filter(function (item) {
