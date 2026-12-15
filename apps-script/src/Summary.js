@@ -11,6 +11,7 @@
 
 var PROPERTY_MAX_CHARS = 1024;
 var SUMMARY_PENDING_PREFIX = 'summaryPending:';
+var SUMMARY_PENDING_DAYS = 14;
 var TERMS_URL = 'https://shorashimstay.com/terms/';
 
 /**
@@ -56,10 +57,11 @@ function assertEventFits_(body) {
 
 /**
  * The booking event with this number in the bookings calendar, or null. New events carry a private
- * `ref` property, which the Calendar API can filter on; older ones only have it inside the request, so
- * those are found by reading the calendar's bookings from a year back.
+ * `ref` property, which the Calendar API can filter on. Older ones (made before the index) only have it
+ * inside the request; with `start`/`end` (the stay's dates) those are found by reading just those
+ * nights, a day either side, so a lookup under the script lock stays small.
  */
-function findBookingByRef_(ref) {
+function findBookingByRef_(ref, start, end) {
   ref = String(ref || '');
   if (!ref) return null;
   var page = calendarCall_(calendarRequest_('bookings', 'get', '', {
@@ -72,7 +74,8 @@ function findBookingByRef_(ref) {
     return item.status !== 'cancelled';
   })[0];
   if (hit) return hit;
-  var lists = listEvents_(['bookings'], addDays(today_(), -365), addDays(today_(), 800));
+  if (!isRealDate(start) || !isRealDate(end)) return null;
+  var lists = listEvents_(['bookings'], localDate_(addDays(start, -1)), localDate_(addDays(end, 1)));
   return (lists.bookings || []).filter(function (item) {
     return requestOf_(eventProps_(item)).ref === ref;
   })[0] || null;
@@ -133,7 +136,17 @@ function summaryContent_(req, props) {
  * @returns {{ ok: boolean, emailed: boolean, error?: string }}
  */
 function sendBookingSummary_(item, actor) {
-  var props = eventProps_(item);
+  try {
+    return sendBookingSummaryOnce_(item, actor);
+  } catch (err) {
+    // Never throws: the approval or booking that called it is already saved.
+    console.error('booking summary failed', err);
+    return { ok: false, emailed: false, error: 'send' };
+  }
+}
+
+function sendBookingSummaryOnce_(item, actor) {
+  var props = eventProps_(item || {});
   var req = requestOf_(props);
   if (!req.ref || !STAY_TYPES[req.stayType]) return { ok: false, emailed: false, error: 'not_a_booking' };
   if (!req.email) return { ok: false, emailed: false, error: 'no_email' };
@@ -158,10 +171,22 @@ function sendBookingSummary_(item, actor) {
 
 /** The refs whose summary was started and never finished (an execution that died mid-send). */
 function pendingSummaries_() {
-  var all = PropertiesService.getScriptProperties().getProperties();
+  var store = PropertiesService.getScriptProperties();
+  var all = store.getProperties();
   var out = {};
+  var stale = Date.now() - SUMMARY_PENDING_DAYS * 86400000;
   Object.keys(all).forEach(function (k) {
-    if (k.indexOf(SUMMARY_PENDING_PREFIX) === 0) out[k.slice(SUMMARY_PENDING_PREFIX.length)] = all[k];
+    if (k.indexOf(SUMMARY_PENDING_PREFIX) !== 0) return;
+    // An old marker (a booking long past, or cancelled) is dropped rather than kept forever.
+    if (Date.parse(all[k]) < stale) {
+      try {
+        store.deleteProperty(k);
+      } catch (e) {
+        console.error('old summary marker not removed', e);
+      }
+      return;
+    }
+    out[k.slice(SUMMARY_PENDING_PREFIX.length)] = all[k];
   });
   return out;
 }
@@ -208,7 +233,7 @@ function newStaySpan_(stayType, checkIn, checkOut) {
  */
 function hoursReport_() {
   var today = today_();
-  var lists = listEvents_(['bookings', 'requests', 'channels'], today, addDays(today, 800));
+  var lists = listEvents_(['bookings', 'requests', 'channels'], localDate_(today), localDate_(addDays(today, 800)));
   var rows = [];
   ['bookings', 'requests', 'channels'].forEach(function (key) {
     (lists[key] || []).forEach(function (item) {
@@ -257,7 +282,9 @@ var TEST_FAIL_REQUEST_DELETE_KEY = 'testFailRequestDelete';
 function testFailRequestDeleteOnce_() {
   if (CONFIG.testHooks !== true) return;
   var store = PropertiesService.getScriptProperties();
-  if (store.getProperty(TEST_FAIL_REQUEST_DELETE_KEY) !== '1') return;
+  var armed = Number(store.getProperty(TEST_FAIL_REQUEST_DELETE_KEY));
+  // Armed for 10 minutes only, so a flag nobody used can't fail a later approval.
+  if (!(armed > 0) || Date.now() - armed > 600000) return;
   store.deleteProperty(TEST_FAIL_REQUEST_DELETE_KEY);
   throw new Error('test: request delete failed');
 }

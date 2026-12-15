@@ -146,10 +146,10 @@ function decideHarness(decided, summary) {
 }
 
 test('approval sends the summary once; a retry replays the result and sends nothing', () => {
-  const { ctx, calls } = decideHarness({ ok: true, result: 'approved', invited: true, ref: '1006', bookingId: 'b1' }, { ok: true, emailed: true });
+  const { ctx, calls } = decideHarness({ ok: true, result: 'approved', invited: true, ref: '1006', booked: { id: 'b1' } }, { ok: true, emailed: true });
   const first = ctx.decideAndRecord_('approve', 'r1', false, 'console', { agreedPrice: '3800' });
   assert.equal(first.emailed, true);
-  assert.equal(first.bookingId, undefined, 'the internal booking id is not returned');
+  assert.equal(first.booked, undefined, 'the internal booking body is not returned');
   const again = ctx.decideAndRecord_('approve', 'r1', false, 'console', {});
   assert.equal(again.emailed, true, 'the cached result carries the outcome');
   assert.equal(calls.once, 1);
@@ -158,7 +158,7 @@ test('approval sends the summary once; a retry replays the result and sends noth
 });
 
 test('a failed summary never undoes the approval, and the outcome is cached', () => {
-  const { ctx } = decideHarness({ ok: true, result: 'approved', invited: true, ref: '1007', bookingId: 'b2' }, { ok: false, emailed: false, error: 'send' });
+  const { ctx } = decideHarness({ ok: true, result: 'approved', invited: true, ref: '1007', booked: { id: 'b2' } }, { ok: false, emailed: false, error: 'send' });
   const r = ctx.decideAndRecord_('approve', 'r2', false, 'sheet');
   assert.equal(r.ok, true);
   assert.equal(r.result, 'approved');
@@ -168,7 +168,7 @@ test('a failed summary never undoes the approval, and the outcome is cached', ()
 });
 
 test('no email, or a decline, sends no summary', () => {
-  const a = decideHarness({ ok: true, result: 'approved', invited: false, ref: '1008', bookingId: 'b3' }, { ok: true, emailed: true });
+  const a = decideHarness({ ok: true, result: 'approved', invited: false, ref: '1008', booked: { id: 'b3' } }, { ok: true, emailed: true });
   a.ctx.decideAndRecord_('approve', 'r3', false, 'email');
   assert.equal(a.calls.sent, 0);
   const d = decideHarness({ ok: true, result: 'declined', ref: '1009' }, { ok: true, emailed: true });
@@ -215,7 +215,7 @@ test('a retried approval whose booking exists finishes it instead of reporting a
   const r = ctx.decideOnce_('approve', 'req1', 0);
   assert.equal(r.ok, true);
   assert.equal(r.result, 'approved');
-  assert.equal(r.bookingId, 'existing');
+  assert.equal(r.booked.iCalUID, 'existing');
   assert.equal(r.retried, true);
   assert.deepEqual(seen, { deleted: 1, posted: 0, forgot: 1, recorded: ['approved'] });
 });
@@ -226,4 +226,143 @@ test('a decline after such a half-done approval reports it and releases the left
   assert.deepEqual({ ...r }, { ok: false, error: 'already_approved', ref: '1010' });
   assert.equal(seen.deleted, 1, 'the request stops blocking');
   assert.equal(seen.forgot, 1, 'and gets no hold reminder');
+});
+
+test('looking a booking up by number: the index first, then only the stay\'s own nights, with real dates', () => {
+  const ctx = load();
+  const listed = [];
+  const old = { iCalUID: 'old', extendedProperties: { private: { request: JSON.stringify({ ref: 'SH-ABCDE' }) } } };
+  ctx.calendarRequest_ = (key, method, path, query) => ({ key, query });
+  ctx.calendarCall_ = (r) => ({ items: r.query.privateExtendedProperty === 'ref=1011' ? [{ iCalUID: 'indexed', status: 'confirmed' }] : [] });
+  ctx.listEvents_ = (keys, from, to) => {
+    listed.push([keys, from, to]);
+    return { bookings: [old] };
+  };
+  assert.equal(ctx.findBookingByRef_('1011', '2027-09-02', '2027-09-03').iCalUID, 'indexed');
+  assert.equal(listed.length, 0, 'an index hit reads nothing else');
+  assert.equal(ctx.findBookingByRef_('SH-ABCDE', '2027-09-02', '2027-09-03').iCalUID, 'old');
+  assert.equal(ctx.findBookingByRef_('SH-ZZZZZ', '2027-09-02', '2027-09-03'), null);
+  const [keys, from, to] = listed[0];
+  assert.deepEqual([...keys], ['bookings']);
+  assert.equal(typeof from.toISOString, 'function', 'listEvents_ gets Dates');
+  assert.deepEqual([from.getFullYear(), from.getMonth() + 1, from.getDate()], [2027, 9, 1], 'a day before the stay');
+  assert.deepEqual([to.getFullYear(), to.getMonth() + 1, to.getDate()], [2027, 9, 4], 'a day after it');
+  assert.equal(ctx.findBookingByRef_('SH-ZZZZZ', '', ''), null, 'no dates: the index only');
+  assert.equal(listed.length, 2);
+});
+
+test('the hours report runs over the calendars: what changes, and a pair that would clash', () => {
+  const ctx = load();
+  ctx.today_ = () => '2026-12-16';
+  const ev = (cal, start, end, req, extra = {}) => ({ cal, iCalUID: `${cal}-${start}`, start: { date: start }, end: { date: end }, extendedProperties: { shared: { ...extra }, private: req ? { request: JSON.stringify(req) } : {} } });
+  const combined = ev('bookings', '2027-02-23', '2027-02-25', { stayType: 'bride_combined', checkIn: '2027-02-24', checkOut: '2027-02-25', ref: 'SH-DTSDT' }, { source: 'website' });
+  const couple = ev('bookings', '2027-09-02', '2027-09-03', { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', ref: 'SH-QAEZ4' }, { source: 'website' });
+  // A prep day on Monday 1.3 and a night-before arrival the same day for Tuesday's wedding: fine at
+  // 17:30 today, a clash at 15:00 under the new rules.
+  const prep = ev('bookings', '2027-02-28', '2027-03-02', { stayType: 'bride_day', checkIn: '2027-03-01', checkOut: '2027-03-02', ref: '1020' }, { source: 'console', kind: 'phone' });
+  const next = ev('requests', '2027-03-01', '2027-03-03', { stayType: 'bride_night_day', checkIn: '2027-03-02', checkOut: '2027-03-03', ref: '1021' }, { status: 'pending' });
+  const expired = ev('requests', '2027-04-01', '2027-04-02', { stayType: 'couple', checkIn: '2027-04-01', checkOut: '2027-04-02', ref: '1022' }, { status: 'expired' });
+  const channel = ev('channels', '2027-05-01', '2027-05-03', null);
+  const seen = [];
+  ctx.listEvents_ = (keys, from, to) => {
+    seen.push([from, to]);
+    return { bookings: [combined, couple, prep], requests: [next, expired], channels: [channel] };
+  };
+  const r = ctx.hoursReport_();
+  assert.equal(typeof seen[0][0].toISOString, 'function', 'real dates for the calendar read');
+  assert.equal(r.ok, true);
+  assert.equal(r.rows.length, 5, 'the expired request is left out');
+  const byRef = Object.fromEntries(r.rows.map((x) => [x.ref || x.calendar, x]));
+  assert.deepEqual({ ...byRef['SH-DTSDT'].now }, { start: '2027-02-23T15:30', end: '2027-02-25T13:00' });
+  assert.deepEqual({ ...byRef['SH-DTSDT'].next }, { start: '2027-02-23T15:00', end: '2027-02-25T13:00' });
+  assert.equal(byRef['SH-DTSDT'].changes, true);
+  assert.equal(byRef['SH-QAEZ4'].changes, false);
+  assert.equal(byRef['1021'].changes, true);
+  assert.deepEqual([...r.changed.map((x) => x.ref)].sort(), ['1021', 'SH-DTSDT']);
+  assert.deepEqual([...r.clashes].map((p) => [...p].sort()), [['1020', '1021']]);
+});
+
+test('the booking an approval writes keeps the guest data private; the invited guest sees only its source', () => {
+  const { ctx } = retryHarness();
+  ctx.findBookingByRef_ = () => null;
+  ctx.conflictsFor_ = () => [];
+  let posted;
+  ctx.calendarCall_ = (r) => { posted = r; return { id: 'x' }; };
+  ctx.calendarRequest_ = (key, method, path, query, body) => ({ key, method, query, body });
+  ctx.calendar_ = () => ({ getEventById: () => ({
+    getTag: (k) => (k === 'request' ? JSON.stringify({ stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', estimate: 900, ref: '1012' }) : k === 'notes' ? 'הערה' : null),
+    deleteEvent() {},
+  }) });
+  const r = ctx.decideOnce_('approve', 'req2', 1000);
+  assert.equal(r.ok, true);
+  assert.equal(r.booked, posted.body, 'the body written is what the summary is sent from');
+  assert.deepEqual(Object.keys(posted.body.extendedProperties.shared), ['source']);
+  const priv = posted.body.extendedProperties.private;
+  assert.equal(priv.ref, '1012');
+  assert.equal(priv.notes, 'הערה');
+  assert.equal(JSON.parse(priv.request).notes, undefined);
+  assert.equal(JSON.parse(priv.pricing).final, 1000);
+  assert.doesNotMatch(posted.body.description + posted.body.summary, /0521234567|1000/, 'no phone or price where the guest reads');
+  assert.equal(posted.query.sendUpdates, 'all');
+});
+
+/** closeDates_ for a phone booking, with the calendar and the summary stubbed. */
+function phoneHarness(summary) {
+  const ctx = load({ LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) } });
+  ctx.today_ = () => '2026-12-16';
+  ctx.conflictsFor_ = () => [];
+  ctx.newRef_ = () => '1013';
+  ctx.calendarRequest_ = (key, method, path, query, body) => ({ key, method, query, body });
+  const posted = [];
+  ctx.calendarCall_ = (r) => { posted.push(r); return { id: 'e1', iCalUID: 'ical1' }; };
+  ctx.invalidateAvailability_ = () => {};
+  ctx.refreshSnapshotQuietly_ = () => true;
+  ctx.scheduleMirrorRefresh_ = () => {};
+  ctx.findBooking_ = () => { throw new Error('a re-read must not be needed'); };
+  const sent = [];
+  ctx.sendBookingSummary_ = (item) => { sent.push(item); return summary; };
+  const args = (extra) => ({ kind: 'phone', start: '2027-09-02', end: '2027-09-03', stayType: 'couple', name: 'טל בדיקה', phone: '0501111111', email: 'tal@example.com', adults: 2, price: 900, note: '', ...extra });
+  return { ctx, posted, sent, args };
+}
+
+test('a phone booking sends its summary only when asked, from the event it wrote, and a failure keeps the booking', () => {
+  const ok = phoneHarness({ ok: true, emailed: true });
+  const asked = ok.ctx.closeDates_(ok.args({ sendSummary: true }));
+  assert.equal(asked.ok, true);
+  assert.equal(asked.emailed, true);
+  assert.equal(ok.sent.length, 1);
+  assert.equal(ok.sent[0], ok.posted[0].body, 'sent from the body just written, no re-read');
+  assert.equal(ok.posted[0].body.extendedProperties.private.ref, '1013');
+  const none = phoneHarness({ ok: true, emailed: true });
+  const notAsked = none.ctx.closeDates_(none.args({}));
+  assert.equal(notAsked.ok, true);
+  assert.equal(notAsked.emailed, undefined);
+  assert.equal(none.sent.length, 0, 'an old console page sends no flag: no email');
+  const noEmail = phoneHarness({ ok: true, emailed: true });
+  noEmail.ctx.closeDates_(noEmail.args({ email: '', sendSummary: true }));
+  assert.equal(noEmail.sent.length, 0);
+  const failing = phoneHarness({ ok: false, emailed: false, error: 'quota' });
+  const failed = failing.ctx.closeDates_(failing.args({ sendSummary: true }));
+  assert.deepEqual([failed.ok, failed.result, failed.emailed, failed.emailError], [true, 'booked', false, 'quota']);
+});
+
+test('the summary sender never throws, even on a broken event', () => {
+  const ctx = load();
+  assert.deepEqual({ ...ctx.sendBookingSummary_(null, 'console') }, { ok: false, emailed: false, error: 'not_a_booking' });
+  ctx.sendBookingSummaryOnce_ = () => { throw new Error('boom'); };
+  assert.deepEqual({ ...ctx.sendBookingSummary_({}, 'console') }, { ok: false, emailed: false, error: 'send' });
+});
+
+test('old summary markers expire; the test hook is armed for ten minutes only', () => {
+  const props = memoryProps();
+  props.setProperty('summaryPending:1014', new Date(Date.now() - 20 * 86400000).toISOString());
+  props.setProperty('summaryPending:1015', new Date().toISOString());
+  const ctx = load({ PropertiesService: { getScriptProperties: () => props }, CONFIG: { testHooks: true } });
+  assert.deepEqual(Object.keys(ctx.pendingSummaries_()), ['1015']);
+  assert.equal(props.getProperty('summaryPending:1014'), null);
+  props.setProperty('testFailRequestDelete', String(Date.now() - 11 * 60000));
+  assert.doesNotThrow(() => ctx.testFailRequestDeleteOnce_(), 'an old arm is ignored');
+  props.setProperty('testFailRequestDelete', String(Date.now()));
+  assert.throws(() => ctx.testFailRequestDeleteOnce_(), /test: request delete failed/);
+  assert.doesNotThrow(() => ctx.testFailRequestDeleteOnce_(), 'once only');
 });
