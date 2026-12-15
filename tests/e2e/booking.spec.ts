@@ -794,7 +794,7 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
     }, 180_000);
   };
   await test.step('M3: the guest gets the summary with the number, the hours and the agreed price', async () => {
-    test.skip(!guestA, 'no token for guest A');
+    if (!guestA) return; // the steps after this one still run without guest A's mailbox
     const [mail] = await summaries(1);
     expect(mail.subject).toContain(ref);
     expect(mail.text).toContain(`מספר הזמנה: ${ref}`);

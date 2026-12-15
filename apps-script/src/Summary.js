@@ -104,6 +104,16 @@ function approvalText_(req, agreedPrice) {
     'ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול: ' + TERMS_URL;
 }
 
+/** The agreed total stored on a booking, or 0. */
+function agreedOf_(props) {
+  try {
+    var p = props && props.pricing ? JSON.parse(props.pricing) : null;
+    return p && p.agreed && Number(p.final) > 0 ? Number(p.final) : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
 /** ₪1,234 */
 function shekels_(n) {
   return '₪' + Number(n).toLocaleString('en-US');
@@ -284,6 +294,7 @@ function hoursReport_() {
     (lists[key] || []).forEach(function (item) {
       var props = eventProps_(item);
       if (key === 'requests' && (props.status === 'expired' || !isHoldActive(props.createdAt, Date.now()))) return;
+      if (key === 'bookings' && !bookingIsLive_(item, Date.now())) return;
       var range = itemRange_(item);
       var now = itemSpanEvent_(item);
       var req = requestOf_(props);
