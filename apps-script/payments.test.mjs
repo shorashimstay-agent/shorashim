@@ -434,9 +434,24 @@ test('a cancellation whose ledger read fails still goes ahead, with the paid cel
   assert.deepEqual(h.tabs.get('ביטולים').rows.at(-1).slice(16), ['', "'0", ''], 'no price; our cancellation is 0; paid unknown');
 });
 
-test('testPrunePayments_ removes the suite’s rows by ref, event id and the tag’s cancelled lines, and flushes', () => {
+test('a price of 0 (a 100% discount) writes a fee of 0, whatever the band', () => {
+  const h = harness({ events: [booking('b1', { start: '2027-01-05', end: '2027-01-07', pricing: { base: 2000, addedNights: 0, extras: [], discountPct: 100, manualPrice: null, final: 0, agreed: true } })], ledger: [] });
+  h.ctx.calendarRequest_ = () => ({});
+  h.ctx.calendarCall_ = () => { h.cal.delete('b1'); return {}; };
+  h.ctx.invalidateAvailability_ = () => {};
+  h.ctx.refreshSnapshotQuietly_ = () => true;
+  h.ctx.scheduleMirrorRefresh_ = () => {};
+  const r = plain(h.ctx.cancelBooking_('b1', { by: 'guest', notify: false }));
+  assert.equal(r.fee.band, 'full', 'under 7 days');
+  assert.deepEqual(h.tabs.get('ביטולים').rows.at(-1).slice(16), ["'0", "'0", "'0"]);
+  const card = plain(h.ctx.getBooking_('1001').booking);
+  assert.deepEqual([card.cancelMoney.fee, card.cancelMoney.label], [0, 'סגורה']);
+});
+
+test('testPrunePayments_ removes the suite’s rows by event id (given, and the tag’s cancelled lines), never by ref, and flushes', () => {
   const h = harness({ cancelled: [cancelLine({ name: 'E2E-run1 בוטל', id: 'gone9', ref: '900009' })], ledger: [row('a-0000001', 'keep', 'payment', 1), row('b-0000001', 'ev-test', 'payment', 1), row('c-0000001', 'gone9', 'payment', 1), row('d-0000001', 'keep2', 'payment', 1)] });
-  const r = plain(h.ctx.testPrunePayments_(['ev-test'], 'E2E-run1'));
+  // '1001' is every row's ref here: a ref given must not remove rows by it.
+  const r = plain(h.ctx.testPrunePayments_(['ev-test', '1001'], 'E2E-run1'));
   assert.deepEqual(r, { ok: true, removed: 2 });
   assert.deepEqual(h.ledgerRows().map((x) => x[0]), ["'a-0000001", "'d-0000001"]);
   assert.equal(h.lock.flushedWhileHeld, 1);

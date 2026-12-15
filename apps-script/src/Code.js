@@ -1931,7 +1931,8 @@ function cancelBooking_(id, args) {
       // P6, as digits: the price used, the fee fixed now (the free bands are 0 whatever the price),
       // and what was paid.
       text_(price.amount === null ? '' : String(price.amount)),
-      text_(fee.band === 'ours' || fee.band === 'free' ? '0' : fee.fee === null ? '' : String(fee.fee)),
+      // A price of 0 (a 100% discount) is a fee of 0 too, though cancellationFee gives no amount without a price.
+      text_(fee.band === 'ours' || fee.band === 'free' || price.amount === 0 ? '0' : fee.fee === null ? '' : String(fee.fee)),
       text_(paidAtCancel === '' ? '' : String(paidAtCancel)),
     ]);
     var row = log.getLastRow();

@@ -287,9 +287,10 @@ function cardPayments_(card, target) {
 }
 
 /**
- * Staging only (CONFIG.testHooks): removes the suite's ledger rows by the refs and event ids given,
- * and, with a tag, those of the tag's decided and cancelled bookings (testKeys_, as the history's
- * prune). Run before the decisions and the cancellation lines are pruned.
+ * Staging only (CONFIG.testHooks): removes the suite's ledger rows by event id only: the ids given,
+ * and, with a tag, the event ids of the tag's cancelled bookings (testKeys_, as the history's prune).
+ * Never by ref: a ref is not unique across a renumbering, and a row is a booking's by its event id.
+ * Run before the cancellation lines are pruned.
  */
 function testPrunePayments_(keys, tag) {
   if (!CONFIG.adminSheetId) return { ok: false, error: 'no_sheet' };
@@ -300,10 +301,10 @@ function testPrunePayments_(keys, tag) {
   lock.waitLock(20000);
   var removed = 0;
   try {
-    // Columns B (number) and C (event id); bottom up, so the rows still to check keep their numbers.
-    var values = sheet.getRange(2, 2, sheet.getLastRow() - 1, 2).getDisplayValues();
+    // Column C (event id); bottom up, so the rows still to check keep their numbers.
+    var values = sheet.getRange(2, 3, sheet.getLastRow() - 1, 1).getDisplayValues();
     for (var i = values.length - 1; i >= 0; i--) {
-      if (want[values[i][0]] || want[values[i][1]]) {
+      if (values[i][0] && want[values[i][0]]) {
         sheet.deleteRow(i + 2);
         removed++;
       }
