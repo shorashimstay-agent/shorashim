@@ -70,7 +70,7 @@
                 document.getElementById('actions').style.display = 'none';
                 var approved = res.result === 'approved';
                 var text = approved
-                  ? 'ההזמנה אושרה ונוספה ליומן ההזמנות.' + (res.invited ? ' האורח/ת קיבל/ה זימון ליומן במייל.' + (res.emailed ? ' נשלח גם סיכום הזמנה במייל.' : ' סיכום ההזמנה לא נשלח; אפשר לשלוח שוב מהמסוף.') : '')
+                  ? 'ההזמנה אושרה ונוספה ליומן ההזמנות.' + (res.invited ? ' האורח/ת קיבל/ה זימון ליומן במייל.' + (res.emailed === true ? ' נשלח גם סיכום הזמנה במייל.' : res.emailed === false ? ' סיכום ההזמנה לא נשלח; אפשר לשלוח שוב מהמסוף.' : ' לא ידוע אם סיכום ההזמנה נשלח; כדאי לבדוק בלשונית ההזמנות במסוף.') : '')
                   : 'הבקשה נדחתה והתאריכים נפתחו שוב.';
                 var wa = document.createElement('a');
                 wa.className = 'link whatsapp';

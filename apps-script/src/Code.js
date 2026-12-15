@@ -1481,7 +1481,7 @@ function onSheetEdit(e) {
   }
   ss.toast(
     result.result === 'approved'
-      ? 'ההזמנה אושרה ועברה ללשונית הזמנות.' + (result.invited ? (result.emailed ? ' נשלח לאורח/ת סיכום הזמנה במייל.' : ' סיכום ההזמנה לא נשלח; אפשר לשלוח שוב מהמסוף.') : '')
+      ? 'ההזמנה אושרה ועברה ללשונית הזמנות.' + (result.invited ? (result.emailed === true ? ' נשלח לאורח/ת סיכום הזמנה במייל.' : result.emailed === false ? ' סיכום ההזמנה לא נשלח; אפשר לשלוח שוב מהמסוף.' : ' לא ידוע אם סיכום ההזמנה נשלח; כדאי לבדוק בלשונית ההזמנות במסוף.') : '')
       : 'הבקשה נדחתה והתאריכים נפתחו.',
     'שורשים',
     8
@@ -2277,7 +2277,13 @@ function decideAndRecord_(action, id, syncMirrors, actor, args) {
     var stored = JSON.parse(previous);
     return stored.action === action ? stored.result : { ok: false, error: 'not_found' };
   }
-  var agreed = args && Number(args.agreedPrice) > 0 ? Math.round(Number(args.agreedPrice)) : 0;
+  // An agreed price is a whole number of shekels up to the phone booking's ceiling, checked before the
+  // lock; anything else is refused rather than rounded or emailed to the guest as the total.
+  var agreed = 0;
+  if (args && args.agreedPrice !== undefined && args.agreedPrice !== null && args.agreedPrice !== '') {
+    agreed = Number(args.agreedPrice);
+    if (!(agreed >= 1 && agreed <= PHONE_PRICE_MAX && Math.floor(agreed) === agreed)) return { ok: false, error: 'invalid', fields: { agreedPrice: 'invalid' } };
+  }
   var result = decideOnce_(action, id, agreed);
   // The event body just written (or found), kept out of the cached and returned result.
   var booked = result.booked || null;
@@ -2324,14 +2330,26 @@ function decideOnce_(action, id, agreedPrice) {
     // An earlier approval that created the booking and then failed to delete the request: the booking
     // exists, so finish that approval rather than refusing the retry as "unavailable". A decline in
     // this state can't undo the booking; it reports that and also releases the leftover request.
-    var existing = req.ref ? findBookingByRef_(req.ref, req.start, req.end) : null;
+    var existing = null;
+    try {
+      // Requests made since P1 carry their ref as a property, and their bookings are indexed: the dated
+      // scan is needed only for an older request. A failed lookup falls through to the normal path
+      // (whose conflict check still refuses a double booking).
+      var indexed = !!ev.getTag('ref');
+      existing = req.ref ? findBookingByRef_(req.ref, indexed ? '' : req.start, indexed ? '' : req.end) : null;
+    } catch (lookupErr) {
+      console.error('booking lookup by ref failed', lookupErr);
+    }
     if (existing) {
       ev.deleteEvent();
       forgetReminder_(id);
       invalidateAvailability_();
       recordDecision_('approved', req, approveLink, campaignSource);
       if (action === 'decline') return { ok: false, error: 'already_approved', ref: req.ref };
-      return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: existing, retried: true };
+      // The booking was written by the first attempt; a price given only on this retry is not added.
+      var done = { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: existing, retried: true };
+      if (agreedPrice && !eventProps_(existing).pricing) done.agreedIgnored = true;
+      return done;
     }
 
     if (action === 'decline') {

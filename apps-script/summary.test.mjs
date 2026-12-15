@@ -380,3 +380,25 @@ test('the summary says "happy to confirm" only with an agreed price, says what p
     assert.ok(c.rows.some((r) => r[0] === 'מדיניות הפרטיות' && r[1] === 'https://shorashimstay.com/privacy/'));
   }
 });
+
+test('the server refuses an agreed price that is not a whole number up to the ceiling, before deciding', () => {
+  const { ctx, calls } = decideHarness({ ok: true, result: 'approved', invited: false, ref: '1017', booked: {} }, { ok: true, emailed: true });
+  for (const bad of [0, -5, 1500.5, 100001, 'abc']) {
+    assert.deepEqual({ ...ctx.decideAndRecord_('approve', 'r9', false, 'console', { agreedPrice: bad }) }.error, 'invalid', String(bad));
+  }
+  assert.equal(calls.once, 0, 'nothing decided');
+  ctx.decideAndRecord_('approve', 'r9', false, 'console', { agreedPrice: 100000 });
+  assert.deepEqual(calls.agreed, [100000]);
+});
+
+test('a request made since P1 is looked up by its index only; a failed lookup falls through', () => {
+  const { ctx } = retryHarness();
+  const seen = [];
+  ctx.findBookingByRef_ = (ref, start, end) => { seen.push([start, end]); throw new Error('calendar down'); };
+  ctx.calendar_ = () => ({ getEventById: () => ({ getTag: (k) => (k === 'request' ? JSON.stringify({ stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', ref: '1018' }) : k === 'ref' ? '1018' : null), deleteEvent() {} }) });
+  ctx.conflictsFor_ = () => [];
+  ctx.calendarCall_ = () => ({});
+  const r = ctx.decideOnce_('decline', 'req3', 0);
+  assert.equal(r.ok, true, 'the decline still goes through');
+  assert.deepEqual(seen.map((x) => [...x]), [['', '']], 'no dated scan for an indexed request');
+});
