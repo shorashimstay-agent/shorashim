@@ -74,9 +74,9 @@ test('the summary price line: agreed total, a console price, a labelled estimate
   const agreed = JSON.stringify({ final: 3800, agreed: true });
   assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 3400 }, { pricing: agreed })], ['מחיר כולל', '₪3,800']);
   assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'console' })], ['מחיר כולל', '₪1,200']);
-  assert.match(ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'website' })[1], /^הערכת מחיר לפי האתר: ₪1,200\. המחיר הסופי ייקבע איתך\.$/);
-  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 0 }, { source: 'console' })], ['מחיר', 'המחיר ייקבע איתך']);
-  assert.deepEqual([...ctx.summaryPriceRow_({}, { pricing: JSON.stringify({ final: 0, agreed: true }) })], ['מחיר', 'המחיר ייקבע איתך']);
+  assert.match(ctx.summaryPriceRow_({ estimate: 1200 }, { source: 'website' })[1], /^הערכת מחיר לפי האתר: ₪1,200\. המחיר הסופי ייקבע איתכם\.$/);
+  assert.deepEqual([...ctx.summaryPriceRow_({ estimate: 0 }, { source: 'console' })], ['מחיר', 'המחיר ייקבע איתכם']);
+  assert.deepEqual([...ctx.summaryPriceRow_({}, { pricing: JSON.stringify({ final: 0, agreed: true }) })], ['מחיר', 'המחיר ייקבע איתכם']);
 });
 
 test('the summary carries the number, the hours from the rules, the price, and nothing internal', () => {
@@ -373,10 +373,10 @@ test('the summary says "happy to confirm" only with an agreed price, says what p
   const ctx = load();
   const base = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', ref: '1016', estimate: 900 };
   const agreed = ctx.summaryContent_(base, { source: 'console' });
-  assert.match(agreed.subject, /^פרטי ההזמנה שלך בשורשים · מספר 1016$/);
+  assert.match(agreed.subject, /^פרטי ההזמנה שלכם בשורשים · מספר 1016$/);
   assert.match(agreed.lines[1], /^שמחים לאשר/);
   const site = ctx.summaryContent_(base, { source: 'website' });
-  assert.match(site.lines[1], /^ההזמנה שלך בשורשים אושרה מצדנו\..*ההזמנה נקבעת סופית לפי מה שנסכם איתך/);
+  assert.match(site.lines[1], /^ההזמנה שלכם בשורשים אושרה מצדנו\..*ההזמנה נקבעת סופית לפי מה שנסכם איתכם/);
   for (const c of [agreed, site]) {
     assert.ok(c.lines.some((l) => /קובע מה שסוכם/.test(l)));
     assert.ok(c.rows.some((r) => r[0] === 'מדיניות הפרטיות' && r[1] === 'https://shorashimstay.com/privacy/'));
@@ -441,4 +441,14 @@ test('a decline that finished a half-done approval is logged as the approval, an
   assert.equal(r.error, 'already_approved');
   assert.deepEqual(logged.map((x) => [...x]), [['request.approved', 'finished on a decline']]);
   assert.equal(refreshed, 1);
+});
+
+test('the phone booking\'s WhatsApp text: with a price it states it and links the terms; without one the dates are held', () => {
+  const priced = phoneHarness({ ok: true, emailed: true });
+  const a = decodeURIComponent(priced.ctx.closeDates_(priced.args({})).whatsapp.split('?text=')[1]);
+  assert.match(a, /נקבעה .*במחיר כולל של ₪900\. תנאי ההזמנה והביטול: https:\/\/shorashimstay\.com\/terms\/ · .*https:\/\/shorashimstay\.com\/privacy\//);
+  const free = phoneHarness({ ok: true, emailed: true });
+  const b = decodeURIComponent(free.ctx.closeDates_(free.args({ price: 0 })).whatsapp.split('?text=')[1]);
+  assert.match(b, /^שלום טל בדיקה, שמרנו עבורכם את התאריכים .*ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול/);
+  assert.doesNotMatch(b, /נקבעה/);
 });

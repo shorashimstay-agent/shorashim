@@ -108,8 +108,8 @@ function summaryPriceRow_(req, props) {
   if (pricing && pricing.agreed && Number(pricing.final) > 0) return ['מחיר כולל', shekels_(pricing.final)];
   var estimate = Number(req.estimate) || 0;
   if (props && props.source === 'console' && estimate > 0) return ['מחיר כולל', shekels_(estimate)];
-  if (estimate > 0) return ['מחיר', 'הערכת מחיר לפי האתר: ' + shekels_(estimate) + '. המחיר הסופי ייקבע איתך.'];
-  return ['מחיר', 'המחיר ייקבע איתך'];
+  if (estimate > 0) return ['מחיר', 'הערכת מחיר לפי האתר: ' + shekels_(estimate) + '. המחיר הסופי ייקבע איתכם.'];
+  return ['מחיר', 'המחיר ייקבע איתכם'];
 }
 
 /** The summary's subject, lines and rows for a stored booking. */
@@ -129,15 +129,15 @@ function summaryContent_(req, props) {
   // on our side and is set by what is agreed with the guest (the terms: confirmed by both sides).
   var agreed = summaryPriceRow_(req, props)[0] === 'מחיר כולל';
   return {
-    subject: 'פרטי ההזמנה שלך בשורשים · מספר ' + req.ref,
+    subject: 'פרטי ההזמנה שלכם בשורשים · מספר ' + req.ref,
     // guestEmail_ puts the lines first and the table after them, so everything said in prose comes first.
     lines: [
       'שלום ' + req.name + ',',
       agreed
-        ? 'שמחים לאשר את ההזמנה שלך בשורשים. הפרטים מופיעים למטה.'
-        : 'ההזמנה שלך בשורשים אושרה מצדנו. הפרטים מופיעים למטה; ההזמנה נקבעת סופית לפי מה שנסכם איתך (כולל המחיר ותנאי הביטול), בדרך כלל ב-WhatsApp.',
-      'אם משהו בסיכום שונה ממה שסיכמנו איתך, קובע מה שסוכם. כתבו לנו ונתקן.',
-      'לשינויים או לשאלות אפשר להשיב למייל הזה או לכתוב לנו ב-WhatsApp למספר ' + CONTACT_PHONE + '. מחכים לך!',
+        ? 'שמחים לאשר את ההזמנה שלכם בשורשים, כפי שסיכמנו איתכם. הפרטים מופיעים למטה.'
+        : 'ההזמנה שלכם בשורשים אושרה מצדנו. הפרטים מופיעים למטה; ההזמנה נקבעת סופית לפי מה שנסכם איתכם (כולל המחיר ותנאי הביטול), בדרך כלל ב-WhatsApp.',
+      'אם משהו בסיכום שונה ממה שסיכמנו איתכם, קובע מה שסוכם. כתבו לנו ונתקן.',
+      'לשינויים או לשאלות אפשר להשיב למייל הזה או לכתוב לנו ב-WhatsApp למספר ' + CONTACT_PHONE + '. מחכים לכם!',
     ],
     rows: rows,
   };

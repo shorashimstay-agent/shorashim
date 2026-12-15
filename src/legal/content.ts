@@ -37,20 +37,20 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
       title: 'תנאי הזמנה ושימוש',
       updated: UPDATED.he,
       intro:
-        'האתר shorashimstay.com מופעל על ידי "שורשים" – בית בוטיק לאירוח במשק פויזנר, זכרון יעקב ("שורשים", "אנחנו"). השימוש באתר ושליחת בקשת הזמנה כפופים לתנאים שלהלן. התנאים מנוסחים לעיתים בלשון זכר או נקבה מטעמי נוחות בלבד, והם פונים לכל המגדרים.',
+        'האתר shorashimstay.com מופעל על ידי "שורשים" – בית בוטיק לאירוח במשק פויזנר, זכרון יעקב ("שורשים", "אנחנו"). השימוש באתר, שליחת בקשת הזמנה והזמנה בטלפון או ב-WhatsApp כפופים לתנאים שלהלן. התנאים מנוסחים לעיתים בלשון זכר או נקבה מטעמי נוחות בלבד, והם פונים לכל המגדרים.',
       sections: [
         {
           heading: 'בקשת הזמנה',
           body: [
             `טופס ההזמנה באתר שולח בקשה, ואינו הזמנה מחייבת. לאחר השליחה התאריכים שביקשתם מוחזקים עבורכם באופן זמני למשך ${HOLD_HOURS} שעות, עד שנבדוק את הבקשה.`,
-            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל בדרך כלל, כשאנחנו מאשרים את הבקשה, גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם ואינו מחליף את האישור המפורש של שני הצדדים; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם, ונתקן את הסיכום. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
+            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל בדרך כלל, כשאנחנו מאשרים את הבקשה, גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם ואינו מחליף את האישור המפורש של שני הצדדים; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם, ונתקן את הסיכום. גם בהזמנה בטלפון או ב-WhatsApp התאריך נשמר לאחר אישור מפורש של שני הצדדים הכולל את המסלול, התאריך, המחיר ותנאי הביטול, ומי שמסר כתובת דוא"ל עשוי לקבל סיכום הזמנה כמתואר למעלה. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
             'אנחנו רשאים לדחות בקשה, למשל כשהתאריכים אינם פנויים. הודעה על דחייה תימסר לכם בטלפון או ב-WhatsApp.',
           ],
         },
         {
           heading: 'מחירים ותשלום',
           body: [
-            'המחיר המוצג באתר הוא עבור האירוח שבחרתם, בהתאם לתאריכים ולמספר האורחים. ההזמנה כפופה לאישור זמינות, והיא נקבעת רק לאחר אישור מפורש כמתואר למעלה.',
+            'המחיר המוצג באתר הוא הערכה עבור האירוח שבחרתם, בהתאם לתאריכים ולמספר האורחים. המחיר הסופי נקבע באישור ההזמנה, ובמסלולי הכלה בהתאם לשעות ולצרכים של יום החתונה. ההזמנה כפופה לאישור זמינות, והיא נקבעת רק לאחר אישור מפורש כמתואר למעלה.',
             'אין צורך במקדמה; התשלום הוא בתחילת האירוח. ללא מקדמה אין פירושו פטור מדמי ביטול.',
             'האתר אינו גובה תשלום ואינו מבקש פרטי כרטיס אשראי.',
             'מסלולי הכלה (יום כלה, לילה לפני + יום כלה, ליל כלולות, יום התארגנות + ליל כלולות, והמסלול המשולב: לילה לפני + יום התארגנות + ליל כלולות) מתומחרים בנפרד, בהתאם לשעות ולצרכים של יום החתונה.',
@@ -120,20 +120,20 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
       title: 'Booking Terms and Terms of Use',
       updated: UPDATED.en,
       intro:
-        'shorashimstay.com is operated by Shorashim, a boutique guesthouse at the Poisner Farm in Zichron Ya’akov, Israel ("Shorashim", "we"). Using the site and sending a booking request are subject to the terms below. The Hebrew version of these terms prevails.',
+        'shorashimstay.com is operated by Shorashim, a boutique guesthouse at the Poisner Farm in Zichron Ya’akov, Israel ("Shorashim", "we"). Using the site, sending a booking request and booking by phone or WhatsApp are subject to the terms below. The Hebrew version of these terms prevails.',
       sections: [
         {
           heading: 'Booking requests',
           body: [
             `The booking form sends a request, not a binding reservation. After you send it, the dates you asked for are held for you temporarily, for ${HOLD_HOURS} hours, while we check the request.`,
-            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, when we approve the request you will usually also receive a booking summary by email (in Hebrew) and a calendar invitation. The summary is sent for your convenience and does not replace the explicit confirmation by both sides; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails, and we will correct the summary. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
+            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, when we approve the request you will usually also receive a booking summary by email (in Hebrew) and a calendar invitation. The summary is sent for your convenience and does not replace the explicit confirmation by both sides; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails, and we will correct the summary. Bookings made by phone or WhatsApp are also reserved after explicit confirmation by both sides stating the package, date, price and cancellation terms, and if you gave an email address you may receive a booking summary as described above. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
             'We may decline a request, for example when the dates are not available. We will tell you by phone or WhatsApp.',
           ],
         },
         {
           heading: 'Prices and payment',
           body: [
-            'The price shown on the site is for the stay you chose, according to the dates and the number of guests. Bookings are subject to availability, and a booking is made only after the explicit confirmation described above.',
+            'The price shown on the site is an estimate for the stay you chose, according to the dates and the number of guests. The final price is set in the booking confirmation, and for bride packages according to the hours and needs of the wedding day. Bookings are subject to availability, and a booking is made only after the explicit confirmation described above.',
             'No deposit is needed; payment is made at the start of your stay. No deposit does not mean no cancellation fee.',
             'The site does not take payments and never asks for credit card details.',
             'The bride packages (bride day, night before + bride day, wedding night, preparation day + wedding night, and the combined package: night before + preparation day + wedding night) are priced separately, according to the hours and needs of the wedding day.',
@@ -239,7 +239,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'איפה המידע נשמר ומי מקבל אותו',
           body: [
-            'בקשות ההזמנה וההזמנות נשמרות בחשבון Google של שורשים: ביומן Google, בגיליון Google פרטי ובתיבת הדוא"ל שלנו, שם אנחנו מקבלים הודעה על כל בקשה. Google מעבדת את המידע עבורנו. הודעות הדוא"ל לאורחים (תזכורת וסיכום הזמנה) נשלחות מחשבון Gmail של שורשים (shorashimstay@gmail.com), ועותק שלהן נשמר בו.',
+            'בקשות ההזמנה וההזמנות נשמרות בחשבון Google של שורשים: ביומן Google, בגיליון Google פרטי ובתיבת הדוא"ל שלנו, שם אנחנו מקבלים הודעה על כל בקשה. Google מספקת לנו את השירותים האלה ומעבדת בהם את המידע, לפי תנאי Google ומדיניות הפרטיות שלה. הודעות הדוא"ל לאורחים (תזכורת וסיכום הזמנה) נשלחות מחשבון Gmail של שורשים (shorashimstay@gmail.com), ועותק שלהן נשמר בו.',
             'לצורך הגנה מפני ספאם, הטופס משתמש ב-Google reCAPTCHA, שאוסף מידע על המכשיר והדפדפן לפי מדיניות הפרטיות של Google: https://policies.google.com/privacy',
             'האתר מאוחסן אצל ספק אחסון, והגופנים נטענים מ-Google Fonts; כמו כל שרת אתרים, הם מקבלים את כתובת ה-IP של הדפדפן.',
             'לחיצה על קישור WhatsApp, אינסטגרם או טלפון מעבירה אתכם לשירות החיצוני, והמידע שתמסרו שם כפוף למדיניות שלו.',
@@ -352,7 +352,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'Where it is kept and who receives it',
           body: [
-            'Booking requests and bookings are kept in Shorashim’s Google account: in Google Calendar, in a private Google Sheet and in our email inbox, where we are notified of each request. Google processes this information on our behalf. Emails to guests (reminders and booking summaries) are sent from Shorashim’s Gmail account (shorashimstay@gmail.com), which keeps a copy of them.',
+            'Booking requests and bookings are kept in Shorashim’s Google account: in Google Calendar, in a private Google Sheet and in our email inbox, where we are notified of each request. Google provides these services to us and processes the information in them under Google’s terms and privacy policy. Emails to guests (reminders and booking summaries) are sent from Shorashim’s Gmail account (shorashimstay@gmail.com), which keeps a copy of them.',
             'To protect against spam, the form uses Google reCAPTCHA, which collects device and browser information under Google’s privacy policy: https://policies.google.com/privacy',
             'The site is hosted by a hosting provider, and fonts are loaded from Google Fonts; like any web server, they receive your browser’s IP address.',
             'Clicking a WhatsApp, Instagram or phone link takes you to that external service, whose own policy covers what you share there.',

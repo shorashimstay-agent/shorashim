@@ -1618,7 +1618,12 @@ function closeDates_(args) {
   if (c.kind === 'phone') {
     result.ref = ref;
     result.invited = !!c.email;
-    result.whatsapp = waLink_(c.phone, 'שלום ' + c.name + ', ההזמנה שלך בשורשים נקבעה (' + stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end }) + '). מחכים לכם! פרטים על השמירה והשימוש במידע שלכם: https://shorashimstay.com/privacy/');
+    var phoneDates = stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end });
+    // With a price, the booking is set: the text states it and links the terms (cancellation) and the
+    // privacy policy. Without one, the dates are held until the price and terms are agreed.
+    result.whatsapp = waLink_(c.phone, Number(c.price) > 0
+      ? 'שלום ' + c.name + ', ההזמנה שלכם בשורשים נקבעה (' + phoneDates + '), במחיר כולל של ' + shekels_(c.price) + '. תנאי ההזמנה והביטול: ' + TERMS_URL + ' · השמירה והשימוש במידע שלכם: ' + PRIVACY_URL + ' · מחכים לכם!'
+      : 'שלום ' + c.name + ', שמרנו עבורכם את התאריכים בשורשים (' + phoneDates + '). ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול. פרטים על השמירה והשימוש במידע שלכם: ' + PRIVACY_URL);
     // The summary only when the owner ticked it; an older console page sends no flag and gets none.
     if (c.email && args.sendSummary === true) {
       // From the event body just written: a re-read that fails must not turn a saved booking into an error.
