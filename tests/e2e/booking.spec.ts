@@ -733,8 +733,8 @@ test('G9: the web app prices requests from the prices it is given, not from its 
   try {
     expect((await api.diag()).pricesVersion).toBe(changed.version);
     expect(await api.setPrices({ ...changed, base: { ...changed.base, bride_day: 5 } })).toMatchObject({ ok: false });
-    // Not 'מחיר': every request's description says 'הערכת מחיר', and the calendar search matches words.
-  const name = guestName('תמחור');
+      // Not 'מחיר': every request's description says 'הערכת מחיר', and the calendar search matches words.
+    const name = guestName('תמחור');
     const [checkIn, checkOut] = [slot(10), addDays(slot(10), 2)];
     await openBooking(page);
     expect(await postRequest(page, { stayType: 'couple', checkIn, checkOut, adults: 2, name, phone: randomPhone(), pricesVersion: changed.version })).toMatchObject({ ok: true });

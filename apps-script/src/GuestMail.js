@@ -30,6 +30,13 @@ function guestEmail_(to, lang, subject, lines, opts) {
   }
 }
 
+/** Escaped text with its https links made clickable (not every mail client does it). */
+function guestEmailLinked_(value) {
+  return esc_(value).replace(/https:\/\/[^\s<]+/g, function (url) {
+    return '<a href="' + url + '" style="color:#1f5f8b">' + url + '</a>';
+  });
+}
+
 function guestEmailHtml_(lang, lines, rows) {
   var dir = lang === 'en' ? 'ltr' : 'rtl';
   var align = lang === 'en' ? 'left' : 'right';
@@ -39,7 +46,7 @@ function guestEmailHtml_(lang, lines, rows) {
   if (rows.length) {
     body += '<table role="presentation" style="border-collapse:collapse;margin:6px 0 12px">' + rows.map(function (row) {
       return '<tr><td style="padding:3px 0;color:#6b665e;text-align:' + align + ';padding-' + (dir === 'rtl' ? 'left' : 'right') + ':16px">' +
-        esc_(row[0]) + '</td><td style="padding:3px 0;text-align:' + align + '">' + esc_(row[1]) + '</td></tr>';
+        esc_(row[0]) + '</td><td style="padding:3px 0;text-align:' + align + '">' + guestEmailLinked_(row[1]) + '</td></tr>';
     }).join('') + '</table>';
   }
   return '<div dir="' + dir + '" style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#2b2a27;max-width:520px">' + body + '</div>';

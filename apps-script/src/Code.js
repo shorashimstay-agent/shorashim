@@ -919,7 +919,7 @@ function fitDecisions_(list) {
   return json;
 }
 
-function recordDecision_(result, req, whatsapp, campaignSource) {
+function recordDecision_(result, req, agreed, campaignSource) {
   var props = PropertiesService.getScriptProperties();
   var cutoff = Date.now() - DECISION_DAYS * 86400000;
   var list = JSON.parse(props.getProperty(DECISIONS_KEY) || '[]').filter(function (d) {
@@ -934,7 +934,12 @@ function recordDecision_(result, req, whatsapp, campaignSource) {
     stayType: req.stayType,
     start: req.start,
     end: req.end,
-    whatsapp: whatsapp,
+    // Not the WhatsApp text or its wa.me link (with the cancellation terms, a priced approval's link
+    // is ~2 KB, and the list is capped at DECISIONS_MAX_BYTES): what rebuilds it when the list is read.
+    checkIn: req.checkIn,
+    checkOut: req.checkOut,
+    estimate: Number(req.estimate) || 0,
+    agreed: Number(agreed) || 0,
   };
   if (campaignSource) entry.campaignSource = String(campaignSource).slice(0, 40);
   list.unshift(entry);
@@ -1079,7 +1084,7 @@ function adminData_() {
         end: d.end,
         nights: STAY_TYPES[d.stayType] && STAY_TYPES[d.stayType].wedding ? stayNights(d.stayType, '', '') : daysBetween(d.start, d.end),
         stay: decisionSpan_(d),
-        whatsapp: d.whatsapp || '',
+        whatsapp: d.whatsapp || decisionWhatsapp_(d),
         campaignSource: d.campaignSource || '',
       };
     });
@@ -2299,7 +2304,7 @@ function decideAndRecord_(action, id, syncMirrors, actor, args) {
   // lock; anything else is refused rather than rounded or emailed to the guest as the total.
   var agreed = 0;
   if (args && args.agreedPrice !== undefined && args.agreedPrice !== null && args.agreedPrice !== '') {
-    agreed = Number(args.agreedPrice);
+    agreed = typeof args.agreedPrice === 'number' || (typeof args.agreedPrice === 'string' && /^\d+$/.test(args.agreedPrice)) ? Number(args.agreedPrice) : NaN;
     if (!(agreed >= 1 && agreed <= PHONE_PRICE_MAX && Math.floor(agreed) === agreed)) return { ok: false, error: 'invalid', fields: { agreedPrice: 'invalid' } };
   }
   var result = decideOnce_(action, id, agreed);
@@ -2376,7 +2381,7 @@ function decideOnce_(action, id, agreedPrice) {
       ev.deleteEvent();
       forgetReminder_(id);
       invalidateAvailability_();
-      recordDecision_('approved', req, approveLink, campaignSource);
+      recordDecision_('approved', req, agreedOf_(eventProps_(existing)), campaignSource);
       if (action === 'decline') return { ok: false, error: 'already_approved', ref: req.ref };
       // The booking was written by the first attempt; a price given only on this retry is not added.
       var done = { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: existing, retried: true };
@@ -2399,8 +2404,8 @@ function decideOnce_(action, id, agreedPrice) {
       ev.deleteEvent();
       forgetReminder_(id);
       invalidateAvailability_();
-      var declineLink = waLink_(req.phone, 'שלום ' + req.name + ', תודה על הפנייה לשורשים. לצערנו התאריכים שביקשת אינם פנויים. נשמח לעזור למצוא מועד אחר.');
-      recordDecision_('declined', req, declineLink, campaignSource);
+      var declineLink = waLink_(req.phone, declineText_(req));
+      recordDecision_('declined', req, 0, campaignSource);
       return { ok: true, result: 'declined', whatsapp: declineLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights };
     }
 
@@ -2425,7 +2430,7 @@ function decideOnce_(action, id, agreedPrice) {
     ev.deleteEvent();
     forgetReminder_(id);
     invalidateAvailability_();
-    recordDecision_('approved', req, approveLink, campaignSource);
+    recordDecision_('approved', req, agreedPrice, campaignSource);
     return { ok: true, result: 'approved', invited: !!req.email, whatsapp: approveLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights, booked: booking };
   } finally {
     lock.releaseLock();
