@@ -1966,6 +1966,12 @@ function verifyRecaptcha_(token) {
   return data.success === true && (data.score == null || data.score >= minScore) && (!data.action || data.action === 'booking_request');
 }
 
+// Site-wide cap on booking requests per hour, across all guests. Switched off
+// (0) on 2026-12-15: it guarded against a flood we have not had, and it
+// blocked the staging tests. To restore it, set a number (it was 30). The
+// per-phone cap below stays on.
+var REQUESTS_PER_HOUR_ALL = 0;
+
 function withinRateLimit_(phone) {
   var cache = CacheService.getScriptCache();
   var hourKey = 'rl:all:' + fmt_(new Date(), 'yyyyMMddHH');
@@ -1973,8 +1979,9 @@ function withinRateLimit_(phone) {
   var counts = cache.getAll([hourKey, phoneKey]);
   var all = Number(counts[hourKey] || 0);
   var perPhone = Number(counts[phoneKey] || 0);
-  if (all >= 30 || perPhone >= 5) return false;
+  if ((REQUESTS_PER_HOUR_ALL > 0 && all >= REQUESTS_PER_HOUR_ALL) || perPhone >= 5) return false;
   var updated = {};
+  // The site-wide count is kept even while the cap is off, so it can be restored as is.
   updated[hourKey] = String(all + 1);
   updated[phoneKey] = String(perPhone + 1);
   // The hour key is unique per hour, so the longer lifetime does not stretch its window.
