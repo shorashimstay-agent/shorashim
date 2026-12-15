@@ -15,9 +15,10 @@ const today = israelToday();
 const thisNye = `${today.slice(0, 4)}-12-31`;
 const NYE_DATE = thisNye > addDays(today, 2) ? thisNye : `${Number(today.slice(0, 4)) + 1}-12-31`;
 const nearNye = (d: string) => Math.abs(daysBetween(d, NYE_DATE)) < 10 || Math.abs(daysBetween(d, addDays(NYE_DATE, -365))) < 10;
-// The test reads MIN_DATE and the two days after it in one month view, so it also keeps clear of a
-// month's end (31.10.2027, 320 days from 16.12.2026, put 1.11 in the next month).
-const inOneMonth = (d: string) => Number(d.slice(8, 10)) <= 26;
+// The test reads MIN_DATE, the two days after it and the arrival three days before it in one month
+// view (the calendar helper only pages forward), so MIN_DATE keeps clear of both ends of a month:
+// 31.10.2027 put 1.11 in the next month; 1.11.2027 put its arrival on 29.10, a month back.
+const inOneMonth = (d: string) => Number(d.slice(8, 10)) >= 4 && Number(d.slice(8, 10)) <= 26;
 const MIN_DATE = [320, 325, 330, 335, 340, 345].map((n) => addDays(today, n)).find((d) => !nearNye(d) && inOneMonth(d))!;
 const fixture = JSON.parse(fs.readFileSync('tests/e2e/fixtures/prices.json', 'utf8'));
 const CI_PRICE_LIST = buildPriceList(fixture.base, [
