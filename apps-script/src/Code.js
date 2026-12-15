@@ -1772,10 +1772,14 @@ function refreshSnapshotQuietly_() {
   }
 }
 
+/** What an attendee entry holds, as far as this app writes the list back. */
+var ATTENDEE_FIELDS = 'email,responseStatus,displayName,optional,additionalGuests,comment';
+
 /** The bookings-calendar event with this iCalUID, or null. */
 function findBooking_(id) {
   if (!id) return null;
-  var page = calendarCall_(calendarRequest_('bookings', 'get', '', { iCalUID: id, showDeleted: 'false', fields: 'items(id,iCalUID,status,summary,description,created,start,end,extendedProperties,attendees(email),recurrence,recurringEventId)' }));
+  // Whole attendee entries: an edit writes the list back (P5), and must not strip the others' answers.
+  var page = calendarCall_(calendarRequest_('bookings', 'get', '', { iCalUID: id, showDeleted: 'false', fields: 'items(id,iCalUID,status,summary,description,created,start,end,extendedProperties,attendees(' + ATTENDEE_FIELDS + '),recurrence,recurringEventId)' }));
   return (page.items || []).filter(function (item) {
     return item.status !== 'cancelled';
   })[0] || null;

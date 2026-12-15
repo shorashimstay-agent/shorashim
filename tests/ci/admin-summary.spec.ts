@@ -717,7 +717,17 @@ test('field and service errors follow the form: a new service row is not an erro
   await expect(extrasError, 'no error for a row not typed in yet').toBeHidden();
   await form.getByLabel('שירות 1', { exact: true }).fill('יין');
   await expect(extrasError, 'a price is still missing').toBeVisible();
+  await expect(form.locator('#ef-xp-0'), 'the bad cell is marked').toHaveAttribute('aria-invalid', 'true');
+  await expect(form.locator('#ef-xl-0')).not.toHaveAttribute('aria-invalid', 'true');
   await form.getByLabel('מחיר ₪').fill('150');
+  await expect(extrasError).toBeHidden();
+  await expect(form.locator('#ef-xp-0')).not.toHaveAttribute('aria-invalid', 'true');
+  // An empty row, then save: refused, and the focus lands on the row that is wrong.
+  await form.getByRole('button', { name: '＋ שירות נוסף' }).click();
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(form.locator('#ef-xl-1')).toBeFocused();
+  await expect(form.locator('#ef-xl-1')).toHaveAttribute('aria-describedby', 'ef-extras-err');
+  await form.getByRole('button', { name: 'הסרת שירות 2' }).click();
   await expect(extrasError).toBeHidden();
   const out = form.getByLabel('עזיבה');
   await out.fill('2027-03-08');

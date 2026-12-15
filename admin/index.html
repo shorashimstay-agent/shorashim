@@ -417,7 +417,7 @@
   // and the web app: one place for the price logic.
   import { WHATSAPP_NUMBER } from '../shared/contact.js';
   import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT,
-    priceEdit, validateEdit, seedPricing, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX } from '../shared/rules.js';
+    priceEdit, validateEdit, seedPricing, cleanLabel, EXTRA_PRICE_MAX, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
   var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {} };
   // The owner email's button opens /admin/?request=<event id>&ref=<reference>: that request is shown
@@ -2015,7 +2015,10 @@
     ['extraNights', 'adults', 'participants', 'discountPct', 'manualPrice'].forEach(function (k) { copy[k] = String(copy[k] === null || copy[k] === undefined ? '' : copy[k]); });
     // A cleared discount is no discount: not a change.
     ['discountPct', 'extraNights', 'participants'].forEach(function (k) { if (copy[k] === '') copy[k] = '0'; });
-    copy.extras = copy.extras.map(function (x) { return { label: String(x.label), price: String(x.price) }; });
+    // Text as the rules read it: trimmed, line breaks as \n.
+    var text = function (v) { return String(v === null || v === undefined ? '' : v).replace(/\r\n?/g, '\n').trim(); };
+    ['name', 'phone', 'email', 'notes'].forEach(function (k) { copy[k] = text(copy[k]); });
+    copy.extras = copy.extras.map(function (x) { return { label: text(x.label), price: text(x.price) }; });
     return JSON.stringify(copy);
   }
 
@@ -2086,8 +2089,30 @@
     return out;
   }
 
+  /** Which parts of a service row are wrong: an empty description, or a price that is not whole shekels. */
+  function extraBad(x) {
+    var price = x.price === '' ? NaN : Number(x.price);
+    return { label: !cleanLabel(x.label, EXTRA_LABEL_MAX), price: !(price >= 0 && price <= EXTRA_PRICE_MAX && Math.floor(price) === price) };
+  }
+  /** aria-invalid and the error line on one control, or neither. */
+  function markEditInvalid(el, bad, errId) {
+    if (!el) return;
+    if (bad) { el.setAttribute('aria-invalid', 'true'); el.setAttribute('aria-describedby', errId); }
+    else { el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby'); }
+  }
+
   /** Writes the error lines in place, and aria-invalid only on fields that are invalid now. */
   function applyEditErrors(map) {
+    // The services' error points at the rows that cause it; the adults' at its buttons.
+    var ed = state.edit;
+    if (ed) ed.f.extras.forEach(function (x, i) {
+      var bad = map.extras ? extraBad(x) : { label: false, price: false };
+      markEditInvalid($('ef-xl-' + i), bad.label, 'ef-extras-err');
+      markEditInvalid($('ef-xp-' + i), bad.price, 'ef-extras-err');
+    });
+    document.querySelectorAll('#booking-card [data-ef-choice="adults"]').forEach(function (btn) {
+      if (map.adults) btn.setAttribute('aria-describedby', 'ef-adults-err'); else btn.removeAttribute('aria-describedby');
+    });
     EDIT_ERROR_FIELDS.forEach(function (k) {
       var box = $('ef-' + k + '-err');
       if (!box) return;
@@ -2165,13 +2190,15 @@
       '<label for="ef-notes">הערות האורח/ת</label><textarea id="ef-notes" data-ef="notes" maxlength="' + NOTES_MAX + '"' + (m.notes ? ' aria-invalid="true" aria-describedby="ef-notes-err"' : '') + '>' + esc(f.notes) + '</textarea>' + errorLine('notes', m.notes) +
       '<h4>השהייה</h4>' + editStayBlock(b, ed, m) +
       '<span class="label" id="ef-adults-l">מבוגרים</span><div class="choices" role="group" aria-labelledby="ef-adults-l">' +
-      [1, 2, 3].map(function (a) { return '<button type="button" data-ef-choice="adults" data-value="' + a + '" aria-pressed="' + (Number(f.adults) === a) + '"' + (b.started ? ' disabled' : '') + '>' + a + '</button>'; }).join('') + '</div>' +
+      [1, 2, 3].map(function (a) { return '<button type="button" data-ef-choice="adults" data-value="' + a + '" aria-pressed="' + (Number(f.adults) === a) + '"' + (m.adults ? ' aria-describedby="ef-adults-err"' : '') + (b.started ? ' disabled' : '') + '>' + a + '</button>'; }).join('') + '</div>' +
       errorLine('adults', m.adults) +
       (WEDDING[f.stayType] ? editField('participants', 'משתתפי יום, כולל הכלה (0 עד ' + MAX_DAY_PARTICIPANTS + ')', 'number', f.participants, m.participants, ' inputmode="numeric" min="0" max="' + MAX_DAY_PARTICIPANTS + '" step="1"' + (b.started ? ' disabled' : '')) : '') +
       '<h4>שירותים נוספים ומחיר</h4>' +
       f.extras.map(function (x, i) {
-        return '<div class="extra-row"><div><label for="ef-xl-' + i + '">שירות ' + (i + 1) + '</label><input id="ef-xl-' + i + '" type="text" data-ef-extra="label" data-i="' + i + '" maxlength="' + EXTRA_LABEL_MAX + '" value="' + esc(x.label) + '"></div>' +
-          '<div><label for="ef-xp-' + i + '">מחיר ₪</label><input id="ef-xp-' + i + '" type="number" inputmode="numeric" min="0" step="1" data-ef-extra="price" data-i="' + i + '" value="' + esc(x.price) + '"></div>' +
+        var bad = m.extras ? extraBad(x) : { label: false, price: false };
+        var inv = function (on) { return on ? ' aria-invalid="true" aria-describedby="ef-extras-err"' : ''; };
+        return '<div class="extra-row"><div><label for="ef-xl-' + i + '">שירות ' + (i + 1) + '</label><input id="ef-xl-' + i + '" type="text" data-ef-extra="label" data-i="' + i + '" maxlength="' + EXTRA_LABEL_MAX + '" value="' + esc(x.label) + '"' + inv(bad.label) + '></div>' +
+          '<div><label for="ef-xp-' + i + '">מחיר ₪</label><input id="ef-xp-' + i + '" type="number" inputmode="numeric" min="0" step="1" data-ef-extra="price" data-i="' + i + '" value="' + esc(x.price) + '"' + inv(bad.price) + '></div>' +
           '<button type="button" class="btn quiet" data-edit="remove-extra" data-i="' + i + '" aria-label="הסרת שירות ' + (i + 1) + '">הסרה</button></div>';
       }).join('') +
       errorLine('extras', m.extras) +
