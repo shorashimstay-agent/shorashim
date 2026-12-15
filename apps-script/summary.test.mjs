@@ -366,3 +366,17 @@ test('old summary markers expire; the test hook is armed for ten minutes only', 
   assert.throws(() => ctx.testFailRequestDeleteOnce_(), /test: request delete failed/);
   assert.doesNotThrow(() => ctx.testFailRequestDeleteOnce_(), 'once only');
 });
+
+test('the summary says "happy to confirm" only with an agreed price, says what prevails, and links the privacy policy', () => {
+  const ctx = load();
+  const base = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', adults: 2, name: 'א', ref: '1016', estimate: 900 };
+  const agreed = ctx.summaryContent_(base, { source: 'console' });
+  assert.match(agreed.subject, /^פרטי ההזמנה שלך בשורשים · מספר 1016$/);
+  assert.match(agreed.lines[1], /^שמחים לאשר/);
+  const site = ctx.summaryContent_(base, { source: 'website' });
+  assert.match(site.lines[1], /^ההזמנה שלך בשורשים אושרה מצדנו\..*ההזמנה נקבעת סופית לפי מה שנסכם איתך/);
+  for (const c of [agreed, site]) {
+    assert.ok(c.lines.some((l) => /קובע מה שסוכם/.test(l)));
+    assert.ok(c.rows.some((r) => r[0] === 'מדיניות הפרטיות' && r[1] === 'https://shorashimstay.com/privacy/'));
+  }
+});

@@ -13,6 +13,7 @@ var PROPERTY_MAX_CHARS = 1024;
 var SUMMARY_PENDING_PREFIX = 'summaryPending:';
 var SUMMARY_PENDING_DAYS = 14;
 var TERMS_URL = 'https://shorashimstay.com/terms/';
+var PRIVACY_URL = 'https://shorashimstay.com/privacy/';
 
 /**
  * The request stored on an event. Its guest notes are a separate property (`notes`) on events made
@@ -117,12 +118,19 @@ function summaryContent_(req, props) {
   rows.push(['כתובת', ADDRESS]);
   rows.push(['טלפון ו-WhatsApp', CONTACT_PHONE]);
   rows.push(['תנאי ההזמנה והביטול', TERMS_URL]);
+  rows.push(['מדיניות הפרטיות', PRIVACY_URL]);
+  // "We're happy to confirm" only with an agreed price; otherwise the email says the booking is approved
+  // on our side and is set by what is agreed with the guest (the terms: confirmed by both sides).
+  var agreed = summaryPriceRow_(req, props)[0] === 'מחיר כולל';
   return {
-    subject: 'סיכום ההזמנה שלך בשורשים · מספר ' + req.ref,
+    subject: 'פרטי ההזמנה שלך בשורשים · מספר ' + req.ref,
     // guestEmail_ puts the lines first and the table after them, so everything said in prose comes first.
     lines: [
       'שלום ' + req.name + ',',
-      'שמחים לאשר את ההזמנה שלך בשורשים. הפרטים מופיעים למטה.',
+      agreed
+        ? 'שמחים לאשר את ההזמנה שלך בשורשים. הפרטים מופיעים למטה.'
+        : 'ההזמנה שלך בשורשים אושרה מצדנו. הפרטים מופיעים למטה; ההזמנה נקבעת סופית לפי מה שנסכם איתך (כולל המחיר ותנאי הביטול), בדרך כלל ב-WhatsApp.',
+      'אם משהו בסיכום שונה ממה שסיכמנו איתך, קובע מה שסוכם. כתבו לנו ונתקן.',
       'לשינויים או לשאלות אפשר להשיב למייל הזה או לכתוב לנו ב-WhatsApp למספר ' + CONTACT_PHONE + '. מחכים לך!',
     ],
     rows: rows,

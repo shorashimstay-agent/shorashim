@@ -43,7 +43,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'בקשת הזמנה',
           body: [
             `טופס ההזמנה באתר שולח בקשה, ואינו הזמנה מחייבת. לאחר השליחה התאריכים שביקשתם מוחזקים עבורכם באופן זמני למשך ${HOLD_HOURS} שעות, עד שנבדוק את הבקשה.`,
-            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל עם האישור גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
+            `התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם, בדרך כלל ב-WhatsApp, הכולל את המסלול, התאריך, המחיר ותנאי הביטול. מי שמסר כתובת דוא"ל מקבל לאחר האישור גם סיכום הזמנה בדוא"ל וזימון ליומן. הסיכום נשלח לנוחותכם; אם יש הבדל בינו לבין מה שסוכם איתכם באישור (למשל במחיר), קובע מה שסוכם, ונתקן את הסיכום. אם הבקשה לא אושרה תוך ${HOLD_HOURS} שעות, התאריכים נפתחים שוב להזמנה.`,
             'אנחנו רשאים לדחות בקשה, למשל כשהתאריכים אינם פנויים. הודעה על דחייה תימסר לכם בטלפון או ב-WhatsApp.',
           ],
         },
@@ -126,7 +126,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           heading: 'Booking requests',
           body: [
             `The booking form sends a request, not a binding reservation. After you send it, the dates you asked for are held for you temporarily, for ${HOLD_HOURS} hours, while we check the request.`,
-            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, you also receive a booking summary by email (in Hebrew) and a calendar invitation with the confirmation. The summary is sent for your convenience; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
+            `A date is reserved only after explicit confirmation by us and by you, usually on WhatsApp, stating the package, date, price and cancellation terms. If you gave an email address, after the confirmation you also receive a booking summary by email (in Hebrew) and a calendar invitation. The summary is sent for your convenience; if it differs from what was agreed with you in the confirmation (for example the price), what was agreed prevails, and we will correct the summary. If a request is not confirmed within ${HOLD_HOURS} hours, its dates become available again.`,
             'We may decline a request, for example when the dates are not available. We will tell you by phone or WhatsApp.',
           ],
         },
@@ -206,7 +206,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
       title: 'מדיניות פרטיות',
       updated: UPDATED_PRIVACY.he,
       intro:
-        'מדיניות זו מסבירה איזה מידע אנחנו אוספים באתר shorashimstay.com, למה, איפה הוא נשמר ומה הזכויות שלכם לגביו. האחראית על המידע היא "שורשים" – בית בוטיק לאירוח, משק פויזנר, זכרון יעקב.',
+        'מדיניות זו מסבירה איזה מידע אנחנו אוספים באתר shorashimstay.com ובהזמנות שמתקבלות בטלפון או ב-WhatsApp, למה, איפה הוא נשמר ומה הזכויות שלכם לגביו. האחראית על המידע היא "שורשים" – בית בוטיק לאירוח, משק פויזנר, זכרון יעקב.',
       sections: [
         {
           heading: 'המידע שאנחנו אוספים',
@@ -232,7 +232,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
               'כדי לדעת אילו מהקמפיינים שלנו מביאים פניות',
             ],
             'לא נשלח לכם הודעות שיווקיות בדוא"ל, ב-SMS או בטלפון, ולא נמכור את המידע.',
-            'לתושבי האיחוד האירופי: הבסיס החוקי לכלי השיווק והפרסום הוא הסכמתכם; לטיפול בבקשת ההזמנה – צעדים לקראת ההזמנה לבקשתכם וביצועה, וחובות לפי דין; למניעת ספאם – האינטרס הלגיטימי שלנו בהגנה על הטופס; למזהי הקמפיין – האינטרס הלגיטימי שלנו לדעת אילו קמפיינים מביאים פניות.',
+            'לתושבי האיחוד האירופי: הבסיס החוקי לכלי השיווק והפרסום הוא הסכמתכם; לטיפול בבקשת ההזמנה, כולל התזכורת, סיכום ההזמנה והזימון ליומן – צעדים לקראת ההזמנה לבקשתכם וביצועה, וחובות לפי דין; למניעת ספאם – האינטרס הלגיטימי שלנו בהגנה על הטופס; למזהי הקמפיין – האינטרס הלגיטימי שלנו לדעת אילו קמפיינים מביאים פניות.',
           ],
         },
         {
@@ -250,7 +250,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'כמה זמן המידע נשמר',
           body: [
-            'בקשה שנדחתה נמחקת מהיומן מיד עם הדחייה. בקשה שאושרה הופכת להזמנה ביומן, ונשמרת כל עוד היא נדרשת לניהול האירוח ולחובותינו לפי דין, למשל לצורכי הנהלת חשבונות.',
+            'בקשה שנדחתה נמחקת מהיומן מיד עם הדחייה. בקשה שאושרה הופכת להזמנה ביומן, ונשמרת כל עוד היא נדרשת לניהול האירוח ולחובותינו לפי דין, למשל לצורכי הנהלת חשבונות. עותק של סיכום ההזמנה שנשלח בדוא"ל נשמר בתיבת הדוא"ל שלנו כמו ההזמנה עצמה.',
             'לצורך מניעת ספאם, מספר הטלפון נשמר זמנית במערכת עד 6 שעות לאחר שליחת הבקשה. פרטי ההחלטה על בקשה (שם, טלפון, תאריכים ומקור הקמפיין) מוצגים בגיליון הניהול שלנו עד 3 ימים.',
             'תקופות השמירה של כלי השיווק והפרסום מפורטות בסעיף שלהם.',
           ],
@@ -318,7 +318,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
       title: 'Privacy Policy',
       updated: UPDATED_PRIVACY.en,
       intro:
-        'This policy explains what information we collect on shorashimstay.com, why, where it is kept and what your rights are. The data controller is Shorashim, a boutique guesthouse at the Poisner Farm, Zichron Ya’akov, Israel. The Hebrew version of this policy prevails.',
+        'This policy explains what information we collect on shorashimstay.com and for bookings made by phone or WhatsApp, why, where it is kept and what your rights are. The data controller is Shorashim, a boutique guesthouse at the Poisner Farm, Zichron Ya’akov, Israel. The Hebrew version of this policy prevails.',
       sections: [
         {
           heading: 'What we collect',
@@ -344,7 +344,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
               'To know which of our campaigns bring enquiries',
             ],
             'We will not send you marketing messages by email, SMS or phone, and we will not sell your information.',
-            'For EU residents: the legal basis for the marketing and advertising tools is your consent; for handling a booking request – taking steps at your request before a booking and performing it (contract), and our legal obligations; for spam prevention – our legitimate interest in protecting the form; for the campaign identifiers – our legitimate interest in knowing which campaigns bring enquiries.',
+            'For EU residents: the legal basis for the marketing and advertising tools is your consent; for handling a booking request, including the reminder, the booking summary and the calendar invitation – taking steps at your request before a booking and performing it (contract), and our legal obligations; for spam prevention – our legitimate interest in protecting the form; for the campaign identifiers – our legitimate interest in knowing which campaigns bring enquiries.',
           ],
         },
         {
@@ -362,7 +362,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'How long we keep it',
           body: [
-            'A declined request is deleted from our calendar as soon as it is declined. An approved request becomes a booking in our calendar and is kept for as long as we need it to manage the stay and to meet our legal obligations, such as accounting.',
+            'A declined request is deleted from our calendar as soon as it is declined. An approved request becomes a booking in our calendar and is kept for as long as we need it to manage the stay and to meet our legal obligations, such as accounting. The copy of the booking summary sent by email is kept in our mailbox for as long as the booking itself.',
             'To prevent spam, your phone number is kept temporarily for up to 6 hours after you send a request. The details of a decision on a request (name, phone, dates and campaign source) are shown in our admin sheet for up to 3 days.',
             'How long the marketing and advertising tools keep information is set out in their section.',
           ],
