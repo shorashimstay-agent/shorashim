@@ -519,3 +519,12 @@ test('with no email quota left the summary says so without trying', () => {
   assert.equal(tried, 0);
   assert.equal(props.map.size, 0, 'no marker left behind');
 });
+
+test('staging sends the owner no notification for the suite\'s requests unless they ask for one', () => {
+  const ctx = load({ CONFIG: { testHooks: true } });
+  assert.equal(ctx.quietTestRequest_({ name: 'E2E-ABC אורחת' }), true);
+  assert.equal(ctx.quietTestRequest_({ name: 'E2E-ABC אורחת א דואר' }), false);
+  assert.equal(ctx.quietTestRequest_({ name: 'דנה' }), false, 'a real-looking name is notified');
+  const prod = load({ CONFIG: { testHooks: false } });
+  assert.equal(prod.quietTestRequest_({ name: 'E2E-ABC אורחת' }), false, 'production always notifies');
+});
