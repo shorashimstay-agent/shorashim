@@ -1806,6 +1806,9 @@
         var ed = state.noteEdit;
         ed.busy = true; ed.error = '';
         renderCard();
+        // The same requestId only for the same text (a retry after an unclear answer); edited text is a new save.
+        if (ed.sentText !== undefined && ed.sentText !== ed.text) ed.requestId = requestId();
+        ed.sentText = ed.text;
         call('saveNote', { id: b.id, args: { ref: b.ref, note: ed.text, shown: ed.shown, requestId: ed.requestId } })
           .then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; })
           .then(function (res) {
@@ -1816,10 +1819,10 @@
               renderCard(); announce('ההערה נשמרה.'); focusFirst('#booking-card [data-note="edit"]'); loadHistory(b); load(true);
               return;
             }
-            if (res.error === 'stale') { ed.error = 'ההערה שונתה בינתיים במכשיר אחר. ההערה הנוכחית: "' + (res.note || '') + '". אפשר לערוך אותה ולשמור שוב.'; ed.shown = res.note || ''; ed.requestId = requestId(); }
-            else if (res.error === 'invalid') ed.error = 'ההערה ארוכה מדי (עד 450 תווים).';
+            if (res.error === 'stale') { ed.error = 'ההערה שונתה בינתיים במכשיר אחר. ההערה הנוכחית: "' + (res.note || '') + '". אפשר לערוך אותה ולשמור שוב.'; ed.shown = res.note || ''; ed.requestId = requestId(); ed.sentText = undefined; }
+            else if (res.error === 'invalid') { ed.error = 'ההערה ארוכה מדי (עד 450 תווים).'; ed.requestId = requestId(); ed.sentText = undefined; }
             else if (res.error === 'network' || res.error === 'in_progress') ed.error = 'לא ידוע אם נשמר. בדקו בעוד רגע.';
-            else { ed.error = 'לא הצלחנו לשמור. נסו שוב.'; ed.requestId = requestId(); }
+            else { ed.error = 'לא הצלחנו לשמור. נסו שוב.'; ed.requestId = requestId(); ed.sentText = undefined; }
             renderCard(); announce(ed.error); focusFirst('#note-text');
           });
         return;

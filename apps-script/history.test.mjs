@@ -246,3 +246,20 @@ test('pruning by the suite\'s tag also finds declined and cancelled requests, th
   assert.equal(r.removed, 2);
   assert.deepEqual(t.rows.map((x) => x[0]), ['h', 'c'], 'the real guest\'s row stays');
 });
+
+test('a note saved on a booking whose approval is half done reaches its leftover request too; closings and holds are refused', () => {
+  const { ctx } = load();
+  const bkEv = { id: 'b5', iCalUID: 'bk5', extendedProperties: { private: { request: JSON.stringify({ ref: '1095' }), ref: '1095', internalNote: 'A', fromRequestId: 'req5' } } };
+  const hold = { id: 'h1', iCalUID: 'hold1', extendedProperties: { shared: { source: 'console', kind: 'hold', note: 'שמירה לדנה' } } };
+  const patches = [];
+  ctx.calendarRequest_ = (cal, method, p, q, body) => ({ cal, p, body });
+  ctx.calendarCall_ = (r) => { patches.push(r); return {}; };
+  ctx.findRequest_ = (id) => (id === 'req5' ? { id: 'r5', iCalUID: 'req5' } : null);
+  ctx.findBooking_ = (id) => ({ bk5: bkEv, hold1: hold })[id] ?? null;
+  ctx.findBookingByRef_ = () => null;
+  assert.equal(ctx.saveNote_({ id: 'bk5', note: 'B', shown: 'A' }).ok, true);
+  assert.deepEqual(patches.map((r) => [r.cal, r.p]), [['bookings', '/b5'], ['requests', '/r5']]);
+  assert.equal(patches[1].body.extendedProperties.shared.internalNote, 'B');
+  assert.equal(ctx.saveNote_({ id: 'hold1', note: 'x', shown: '' }).error, 'not_a_booking');
+  assert.equal(patches.length, 2);
+});
