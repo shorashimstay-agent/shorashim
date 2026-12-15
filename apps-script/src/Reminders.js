@@ -143,12 +143,10 @@ function reminderRecord_(id) {
   var item = (page.items || []).filter(function (it) { return it.status !== 'cancelled'; })[0];
   if (!item) return null;
   var shared = (item.extendedProperties || {}).shared || {};
-  var req;
-  try {
-    req = JSON.parse(shared.request || '{}');
-  } catch (err) {
-    return null;
-  }
+  // requestOf_ (Summary.js) reads the request with its notes kept apart, and never throws: an
+  // unreadable request comes back empty and counts as gone, as before.
+  var req = requestOf_(shared);
+  if (!req.stayType) return null;
   var live = shared.status === 'pending' && isHoldActive(shared.createdAt, Date.now());
   return { req: req, createdAt: shared.createdAt, live: live };
 }
