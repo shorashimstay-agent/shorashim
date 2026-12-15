@@ -99,13 +99,6 @@ function invitedEmailOf_(props) {
   return v === '-' ? '' : v.toLowerCase();
 }
 
-/** The attendee emails of an event, lower case. */
-function attendeeEmails_(item) {
-  return (item.attendees || []).map(function (a) {
-    return String(a.email || '').toLowerCase();
-  });
-}
-
 /**
  * Everything an edit will do, computed from the event as read (before the lock, and again under
  * it): the validated target (validateEdit, priceEdit), whether the event already equals it (a retry
@@ -172,10 +165,18 @@ function editPatch_(cur, plan, args) {
   // A title the owner edited in Google Calendar is kept unless the name changes.
   if (normText_(plan.req.name) !== normText_(cur.req.name)) patch.summary = 'שורשים · ' + plan.req.name;
   if (KEEP_DESCRIPTION_SHAPES.indexOf(cur.shape) === -1) patch.description = guestDescription_(plan.req, plan.range);
-  else if (normText_(plan.req.notes) !== normText_(cur.req.notes)) {
-    patch.description = notesInDescription_(cur.item.description, cur.req.notes, plan.req.notes, function () {
+  else {
+    // A shape the form can't express keeps its description; only the lines of what changed (the
+    // guest's notes, guests, day participants) are written in it, as stayLines_ words them.
+    var rebuild = function () {
       return guestDescription_(plan.req, plan.range);
-    });
+    };
+    var desc = String(cur.item.description || '');
+    var kept = desc;
+    if (normText_(plan.req.notes) !== normText_(cur.req.notes)) desc = notesInDescription_(desc, normText_(cur.req.notes), normText_(plan.req.notes), rebuild);
+    if (Number(plan.req.adults) !== Number(cur.req.adults)) desc = lineInDescription_(desc, 'מספר אורחים:', cur.req.adults, plan.req.adults, rebuild);
+    if (Number(plan.req.participants || 0) !== Number(cur.req.participants || 0)) desc = lineInDescription_(desc, 'משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע):', cur.req.participants || '', plan.req.participants || '', rebuild);
+    if (desc !== kept) patch.description = desc;
   }
   // An email change removes the old address quietly (it never gets a cancellation); the new one is
   // invited by a second PATCH after this one.
@@ -193,26 +194,29 @@ function editPatch_(cur, plan, args) {
 }
 
 /**
- * The description of a shape the form can't express (kept as it is) with only its "הערות:" line
- * changed: replaced, removed when the notes are cleared, or added before the address. A description
- * edited in Google Calendar's web page is HTML, its lines broken by <br> and its text escaped, so the
- * old line is also looked for in its escaped forms. When the old line can't be found at all, the
- * description is rebuilt (`rebuild`) rather than left with two notes lines or the old one.
+ * The description of a shape the form can't express (kept as it is) with one of its lines changed:
+ * the line `label + oldValue` replaced by `label + newValue`, removed when the new value is empty, or
+ * added before the address. A description edited in Google Calendar's web page is HTML, its lines
+ * broken by <br> and its text escaped, so the old line is also looked for in its escaped forms. When
+ * the old line can't be found at all, the description is rebuilt (`rebuild`) rather than left with
+ * two such lines or the old one.
  */
-function notesInDescription_(description, oldNotes, newNotes, rebuild) {
+function lineInDescription_(description, label, oldValue, newValue, rebuild) {
   var text = String(description || '');
   var html = /<[a-z][^>]*>/i.test(text);
   var br = html ? '<br>' : '\n';
   var asHtml = function (v) {
     return esc_(v).replace(/\n/g, '<br>');
   };
-  var line = newNotes ? 'הערות: ' + (html ? asHtml(newNotes) : newNotes) : '';
-  if (oldNotes) {
-    var forms = [oldNotes, oldNotes.replace(/\n/g, '<br>'), asHtml(oldNotes), asHtml(oldNotes).replace(/'/g, '&#39;'), asHtml(oldNotes).replace(/'/g, '&#039;')];
+  oldValue = oldValue === undefined || oldValue === null ? '' : String(oldValue);
+  newValue = newValue === undefined || newValue === null ? '' : String(newValue);
+  var line = newValue ? label + ' ' + (html ? asHtml(newValue) : newValue) : '';
+  if (oldValue) {
+    var forms = [oldValue, oldValue.replace(/\n/g, '<br>'), asHtml(oldValue), asHtml(oldValue).replace(/'/g, '&#39;'), asHtml(oldValue).replace(/'/g, '&#039;')];
     var old = '';
     forms.forEach(function (form) {
-      ['הערות: ', 'הערות:&nbsp;'].forEach(function (label) {
-        if (!old && text.indexOf(label + form) >= 0) old = label + form;
+      [label + ' ', label + '&nbsp;'].forEach(function (start) {
+        if (!old && text.indexOf(start + form) >= 0) old = start + form;
       });
     });
     if (!old) return rebuild ? rebuild() : text;
@@ -225,6 +229,11 @@ function notesInDescription_(description, oldNotes, newNotes, rebuild) {
   var address = text.indexOf(br + br + 'כתובת:');
   if (address >= 0) return text.slice(0, address) + br + line + text.slice(address);
   return text ? text + br + line : line;
+}
+
+/** The guest's notes line (lineInDescription_). */
+function notesInDescription_(description, oldNotes, newNotes, rebuild) {
+  return lineInDescription_(description, 'הערות:', oldNotes, newNotes, rebuild);
 }
 
 /**
@@ -562,14 +571,13 @@ function updateRequest_(id, args) {
     });
     var parts = splitRequest_(next);
     var shared = { request: parts.request, notes: parts.notes || null, agreedPrice: agreedNext ? String(agreedNext) : null };
-    // The leading marker as read: pending, or expired (still approvable, so still editable).
-    var marked = /^(⏳\s*|⌛ פג תוקף · )/.exec(String(item.summary || ''));
-    var prefix = marked ? marked[1] : '';
     var patch = {
-      summary: prefix + next.name + ' · ' + STAY_TYPES[next.stayType].label,
       description: ownerLines_(next, campaignOf_(props.campaign)).join('\n'),
       extendedProperties: { shared: shared },
     };
+    // The title only when the name changes, with the mark of the request's state (as createRequestOnce_
+    // and markExpired_ write it): pending, or expired (still approvable, so still editable).
+    if (changed.indexOf('name') >= 0) patch.summary = (props.status === 'expired' ? '⌛ פג תוקף · ' : '⏳ ') + next.name + ' · ' + STAY_TYPES[next.stayType].label;
     assertEventFits_(patch);
     calendarCall_(calendarRequest_('requests', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, patch));
     if (changed.indexOf('email') >= 0 || changed.indexOf('phone') >= 0) {

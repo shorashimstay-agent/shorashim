@@ -717,6 +717,9 @@
 
   // ---- Requests
 
+  /** What a number field says when the browser could not read what was typed. */
+  var BAD_NUMBER = 'מספר שלם בלבד, בלי פסיקים, רווחים או אותיות.';
+
   function holdText(r) {
     if (!r.holding) return '<span class="pill bad">פג תוקף השמירה</span>';
     var hours = Math.max(1, Math.round((Date.parse(r.holdUntil) - Date.now()) / 3600000));
@@ -800,7 +803,7 @@
       html += '<div class="actions"><button type="button" class="btn primary" data-action="approve"' + (conflict ? ' disabled' : '') + '>✓ אישור</button>' +
         '<button type="button" class="btn danger" data-action="decline">דחייה</button>' +
         (r.whatsapp ? '<a class="btn wa icon" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(r.name) + '">' + waIcon() + '</a>' : '<span></span>') + '</div>' +
-        (r.hash && (!r.status || r.status === 'pending' || r.status === 'expired') ? '<button type="button" class="btn quiet" data-action="edit" style="margin-top:8px" aria-label="עריכת הפרטים של ' + esc(r.name) + '">עריכת פרטים</button>' : '');
+        (r.hash && (!r.status || r.status === 'pending' || r.status === 'expired') ? '<button type="button" class="btn quiet" data-action="edit" style="margin-top:8px" aria-label="עריכת פרטים של ' + esc(r.name) + '">עריכת פרטים</button>' : '');
     }
     return html + '</article>';
   }
@@ -833,11 +836,15 @@
 
   function saveRequestEdit(r) {
     var e = state.reqEdit, f = e.f, errors = {};
+    // A number the browser could not read ("1,500", letters) reads as empty: refused, never taken as none.
+    document.querySelectorAll('[data-request-id="' + CSS.escape(r.id) + '"] input[data-rq]').forEach(function (el) {
+      if (el.validity && el.validity.badInput) errors[el.getAttribute('data-rq')] = BAD_NUMBER;
+    });
     if (f.name.trim().length < 2) errors.name = 'צריך שם (לפחות 2 אותיות).';
     if (f.phone.replace(/\D/g, '').length < 9) errors.phone = 'צריך מספר טלפון.';
     if (f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) errors.email = 'המייל לא נראה תקין.';
     var price = f.agreedPrice === '' ? 0 : Number(f.agreedPrice);
-    if (f.agreedPrice !== '' && !(price >= 1 && price <= PHONE_PRICE_MAX && Math.floor(price) === price)) errors.agreedPrice = 'מחיר בשקלים שלמים, בין 1 ל-' + PHONE_PRICE_MAX.toLocaleString('en-US') + ' (או להשאיר ריק).';
+    if (!errors.agreedPrice && f.agreedPrice !== '' && !(price >= 1 && price <= PHONE_PRICE_MAX && Math.floor(price) === price)) errors.agreedPrice = 'מחיר בשקלים שלמים, בין 1 ל-' + PHONE_PRICE_MAX.toLocaleString('en-US') + ' (או להשאיר ריק).';
     e.errors = errors;
     e.error = '';
     if (Object.keys(errors).length) { renderRequests(); focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [aria-invalid="true"]'); return; }
@@ -1030,7 +1037,7 @@
 
   $('screen-requests').addEventListener('input', function (e) {
     var rq = e.target.getAttribute('data-rq');
-    if (rq && state.reqEdit) { state.reqEdit.f[rq] = e.target.value; return; }
+    if (rq && state.reqEdit) { state.reqEdit.f[rq] = e.target.value; return; } // badInput is read on save
     if (e.target.hasAttribute('data-agreed') && state.confirming) {
       state.confirming.agreed = e.target.value;
       state.confirming.agreedBad = e.target.validity && e.target.validity.badInput;
@@ -2041,7 +2048,8 @@
     var p = priceEdit(state.data.priceList || state.data.prices || null, editCurrent(b), v.ok ? { req: v.req, range: v.range } : null, ch.extras, ch.discountPct, ch.manualPrice, { choice: ch.manualChoice });
     var nights = null;
     if (v.ok) nights = WEDDING[v.req.stayType] ? stayNights(v.req.stayType, '', '') + (Number(ed.f.extraNights) || 0) : daysBetweenDates(v.range.start, v.range.end);
-    return { ch: ch, v: v, p: p, nights: nights, dirty: editSnapshot(ed.f) !== ed.start };
+    // A number the browser could not read counts as a change, so saving says what is wrong.
+    return { ch: ch, v: v, p: p, nights: nights, dirty: editSnapshot(ed.f) !== ed.start || Object.keys(ed.bad || {}).length > 0 };
   }
 
   var EDIT_FIELD_ERRORS = { required: 'צריך שם (לפחות 2 אותיות).', invalid: 'הערך לא תקין.', too_long: 'ארוך מדי.', past: 'התאריך עבר.', too_far: 'רחוק מדי (מעבר לשנה).', started: 'השהייה כבר התחילה: אפשר לשנות רק את סופה (ואת התוספות והמחיר).', ended: 'השהייה הסתיימה: אפשר לשנות רק תוספות ומחיר.', too_many: 'עד ' + EXTRAS_MAX + ' שירותים.', too_high: 'הסכום גבוה מ-' + PHONE_PRICE_MAX.toLocaleString('en-US') + '.' };
@@ -2085,14 +2093,27 @@
     if (perr.discountPct) out.discountPct = 'אחוזים שלמים, 0 עד 100.';
     if (perr.manualPrice) out.manualPrice = 'מחיר בשקלים שלמים, 1 עד ' + PHONE_PRICE_MAX.toLocaleString('en-US') + '.';
     else if (perr.final) out.manualPrice = EDIT_FIELD_ERRORS.too_high;
-    if (perr.extras && (ed.extrasTouched || ed.saveTried)) out.extras = perr.extras === 'invalid' ? 'לכל שירות צריך תיאור ומחיר בשקלים שלמים (0 ומעלה).' : perr.extras === 'too_long' ? 'פירוט המחיר ארוך מדי לשמירה. לקצר את התיאורים.' : say(perr.extras);
+    // Numbers the browser could not read (badInput) read as empty: an error of their own.
+    var bad = ed.bad || {};
+    ['discountPct', 'manualPrice', 'extraNights', 'participants'].forEach(function (k) { if (bad[k]) out[k] = BAD_NUMBER; });
+    if (Object.keys(bad).some(function (k) { return /^xp-/.test(k) && bad[k]; })) out.extras = 'מחיר של שירות: ' + BAD_NUMBER;
+    else if (perr.extras && (ed.extrasTouched || ed.saveTried)) out.extras = perr.extras === 'invalid' ? 'לכל שירות צריך תיאור ומחיר בשקלים שלמים (0 ומעלה).' : perr.extras === 'too_long' ? 'פירוט המחיר ארוך מדי לשמירה. לקצר את התיאורים.' : say(perr.extras);
     return out;
   }
 
   /** Which parts of a service row are wrong: an empty description, or a price that is not whole shekels. */
-  function extraBad(x) {
+  function extraBad(x, i) {
     var price = x.price === '' ? NaN : Number(x.price);
-    return { label: !cleanLabel(x.label, EXTRA_LABEL_MAX), price: !(price >= 0 && price <= EXTRA_PRICE_MAX && Math.floor(price) === price) };
+    var unread = !!(state.edit && state.edit.bad && state.edit.bad['xp-' + i]);
+    return { label: !cleanLabel(x.label, EXTRA_LABEL_MAX), price: unread || !(price >= 0 && price <= EXTRA_PRICE_MAX && Math.floor(price) === price) };
+  }
+  /** Reads which number fields hold what the browser could not read (badInput). */
+  function readBadNumbers(ed) {
+    ed.bad = {};
+    document.querySelectorAll('#booking-card input[type=number][data-ef], #booking-card input[data-ef-extra="price"]').forEach(function (el) {
+      if (!(el.validity && el.validity.badInput)) return;
+      ed.bad[el.getAttribute('data-ef') || 'xp-' + el.getAttribute('data-i')] = true;
+    });
   }
   /** aria-invalid and the error line on one control, or neither. */
   function markEditInvalid(el, bad, errId) {
@@ -2106,7 +2127,7 @@
     // The services' error points at the rows that cause it; the adults' at its buttons.
     var ed = state.edit;
     if (ed) ed.f.extras.forEach(function (x, i) {
-      var bad = map.extras ? extraBad(x) : { label: false, price: false };
+      var bad = map.extras ? extraBad(x, i) : { label: false, price: false };
       markEditInvalid($('ef-xl-' + i), bad.label, 'ef-extras-err');
       markEditInvalid($('ef-xp-' + i), bad.price, 'ef-extras-err');
     });
@@ -2195,11 +2216,11 @@
       (WEDDING[f.stayType] ? editField('participants', 'משתתפי יום, כולל הכלה (0 עד ' + MAX_DAY_PARTICIPANTS + ')', 'number', f.participants, m.participants, ' inputmode="numeric" min="0" max="' + MAX_DAY_PARTICIPANTS + '" step="1"' + (b.started ? ' disabled' : '')) : '') +
       '<h4>שירותים נוספים ומחיר</h4>' +
       f.extras.map(function (x, i) {
-        var bad = m.extras ? extraBad(x) : { label: false, price: false };
+        var bad = m.extras ? extraBad(x, i) : { label: false, price: false };
         var inv = function (on) { return on ? ' aria-invalid="true" aria-describedby="ef-extras-err"' : ''; };
         return '<div class="extra-row"><div><label for="ef-xl-' + i + '">שירות ' + (i + 1) + '</label><input id="ef-xl-' + i + '" type="text" data-ef-extra="label" data-i="' + i + '" maxlength="' + EXTRA_LABEL_MAX + '" value="' + esc(x.label) + '"' + inv(bad.label) + '></div>' +
           '<div><label for="ef-xp-' + i + '">מחיר ₪</label><input id="ef-xp-' + i + '" type="number" inputmode="numeric" min="0" step="1" data-ef-extra="price" data-i="' + i + '" value="' + esc(x.price) + '"' + inv(bad.price) + '></div>' +
-          '<button type="button" class="btn quiet" data-edit="remove-extra" data-i="' + i + '" aria-label="הסרת שירות ' + (i + 1) + '">הסרה</button></div>';
+          '<button type="button" class="btn quiet" data-edit="remove-extra" data-i="' + i + '" aria-label="הסרה של שירות ' + (i + 1) + '">הסרה</button></div>';
       }).join('') +
       errorLine('extras', m.extras) +
       (f.extras.length < EXTRAS_MAX ? '<button type="button" class="btn quiet" data-edit="add-extra" style="margin-top:8px">＋ שירות נוסף</button>' : '') +
@@ -2228,7 +2249,8 @@
     if (seed.manualPrice !== null && (pv.p.needs === 'manual_choice' || f.manualChoice === 'add' || f.manualChoice === 'keep')) {
       var adds = manualAdditions(b, pv);
       html += '<span class="label" id="ef-mc-l">המחיר הידני אחרי השינוי</span><div class="choices" role="group" aria-labelledby="ef-mc-l">' +
-        '<button type="button" data-edit="manual-add" data-add="' + adds + '" aria-pressed="' + (f.manualChoice === 'add') + '">להוסיף את התוספות למחיר הידני (' + money0(seed.manualPrice + adds) + ')</button>' +
+        // A shorter stay or fewer services take off what they added: "update by the change".
+        '<button type="button" data-edit="manual-add" data-add="' + adds + '" aria-pressed="' + (f.manualChoice === 'add') + '">' + (adds < 0 ? 'לעדכן לפי השינוי (−' + money0(-adds) + ')' : 'להוסיף את התוספות למחיר הידני (' + money0(seed.manualPrice + adds) + ')') + '</button>' +
         '<button type="button" data-edit="manual-keep" aria-pressed="' + (f.manualChoice === 'keep') + '">להשאיר ' + money0(seed.manualPrice) + '</button></div>';
     }
     if (pv.p.needs === 'price_needed') {
@@ -2288,7 +2310,14 @@
     var b = state.card, ed = state.edit;
     if (!b || !ed) return;
     var pv = editPreview(b, ed), box = $('edit-preview'), choices = $('edit-choices');
-    if (box) box.innerHTML = editPreviewInner(b, ed, pv);
+    // The live region is redrawn a little after the typing stops, not announced per keystroke.
+    if (box) {
+      clearTimeout(ed.previewTimer);
+      ed.previewTimer = setTimeout(function () {
+        var now = $('edit-preview');
+        if (state.edit === ed && state.card === b && now) now.innerHTML = editPreviewInner(b, ed, editPreview(b, ed));
+      }, 300);
+    }
     applyEditErrors(editErrors(ed, pv));
     if (choices && !choices.contains(document.activeElement)) choices.outerHTML = editChoicesBlock(b, ed, pv);
     var save = document.querySelector('#booking-card [data-edit="save"]');
@@ -2343,7 +2372,8 @@
     var b = state.card, ed = state.edit;
     var pv = editPreview(b, ed);
     ed.saveTried = true;
-    if (!pv.v.ok || !pv.p.ok) { ed.error = 'יש שדות לתקן.'; renderCard(); focusFirst('#booking-card [aria-invalid="true"], #ef-error'); return; }
+    readBadNumbers(ed);
+    if (!pv.v.ok || !pv.p.ok || Object.keys(ed.bad).length) { ed.error = 'יש שדות לתקן.'; renderCard(); focusFirst('#booking-card [aria-invalid="true"], #ef-error'); return; }
     if (pv.p.needs === 'price_needed' || pv.p.needs === 'manual_choice') { ed.error = EDIT_ERRORS[pv.p.needs]; renderCard(); focusFirst('#ef-error'); return; }
     var email = !!ed.f.email.trim();
     var args = { hash: b.hash, changes: pv.ch, final: pv.p.pricing.final, notifyGuest: email && ed.notifyGuest, sendSummary: email && ed.sendSummary, requestId: requestId() };
@@ -2426,6 +2456,7 @@
       ed.f.extras[Number(t.getAttribute('data-i'))][x] = t.value;
       ed.extrasTouched = true;
     } else return;
+    readBadNumbers(ed);
     if (x === 'price' || ['checkIn', 'checkOut', 'extraNights'].indexOf(k) >= 0) priceInputsChanged(state.card, ed);
     refreshEditPreview();
     if (k !== 'discountPct' && k !== 'manualPrice' && !x) scheduleEditCheck();
@@ -2485,6 +2516,8 @@
     }
     if (act === 'remove-extra') {
       ed.f.extras.splice(Number(btn.getAttribute('data-i')), 1);
+      // The rows move up: what the browser could not read is read again after the redraw.
+      Object.keys(ed.bad || {}).forEach(function (k) { if (/^xp-/.test(k)) delete ed.bad[k]; });
       priceInputsChanged(b, ed);
       renderCard();
       focusFirst(ed.f.extras.length ? '#ef-xl-0' : '#booking-card [data-edit="add-extra"]');

@@ -670,3 +670,30 @@ test('stored text with spaces or CRLF is not a change: no title, notes or histor
   assert.equal(p.body.summary, undefined);
   assert.deepEqual(h.seen.history.map((x) => x.field), ['אורחים', 'מחיר סופי']);
 });
+
+test('a request\'s title is rewritten only for a new name, with the mark of its state from its status', () => {
+  const req = couple({ ref: '1085' });
+  const { notes, ...rest } = req;
+  const ev = { id: 'e-q5', iCalUID: 'q5', status: 'confirmed', summary: 'כותרת שהמארחת שינתה', start: { date: '2027-03-09' }, end: { date: '2027-03-11' }, extendedProperties: { shared: { request: JSON.stringify(rest), ref: '1085', status: 'pending', createdAt: new Date().toISOString() } } };
+  const h = harness({ requests: [ev] });
+  const first = h.ctx.updateRequest_('q5', { hash: h.ctx.requestHash_(ev.extendedProperties.shared), changes: { phone: '0509999999' } });
+  assert.equal(first.ok, true);
+  assert.equal(h.seen.patches.at(-1).body.summary, undefined, 'no new name: the title is left alone');
+  const second = h.ctx.updateRequest_('q5', { hash: first.hash, changes: { name: 'דנה לוי' } });
+  assert.equal(h.reqCal.get('q5').summary, '⏳ דנה לוי · אירוח זוגי בוטיק', 'the pending mark from the status');
+  h.reqCal.get('q5').extendedProperties.shared.status = 'expired';
+  h.ctx.updateRequest_('q5', { hash: second.hash, changes: { name: 'דנה כהן' } });
+  assert.equal(h.reqCal.get('q5').summary, '⌛ פג תוקף · דנה כהן · אירוח זוגי בוטיק', 'the expired mark from the status');
+});
+
+test('read-only shapes: a guests or participants change replaces only those lines of the description', () => {
+  const desc = 'סוג האירוח: x\nשורה שהמארחת כתבה\nמספר אורחים: 2\nמשתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): 4\n\nכתובת: משק\nמספר הזמנה: 1002';
+  const ev = { ...booking('s1', bride('bride_combined'), ['2027-03-07', '2027-03-10']), description: desc };
+  const h = harness({ events: [ev] });
+  edit(h, 's1', { adults: 3, participants: 5 });
+  assert.equal(h.event('s1').description, desc.replace('מספר אורחים: 2', 'מספר אורחים: 3').replace('מקצוע): 4', 'מקצוע): 5'));
+  edit(h, 's1', { participants: 0 });
+  assert.equal(h.event('s1').description, 'סוג האירוח: x\nשורה שהמארחת כתבה\nמספר אורחים: 3\n\nכתובת: משק\nמספר הזמנה: 1002', 'no participants: the line goes');
+  edit(h, 's1', { name: 'שם' });
+  assert.equal(h.seen.patches.at(-1).body.description, undefined, 'a name edit leaves it alone');
+});
