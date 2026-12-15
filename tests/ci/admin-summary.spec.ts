@@ -28,7 +28,7 @@ function booking(extra: Record<string, unknown> = {}) {
 type Fake = {
   bookings?: unknown[]; summary?: Array<Record<string, unknown>>; decide?: Record<string, unknown>; found?: unknown[]; note?: Array<Record<string, unknown>>; history?: unknown; name?: string;
   // P5: the overview's pending requests, the edit's answers (each may replace the card that is read back), the preview's and the request edit's.
-  requests?: unknown[]; update?: Array<{ answer: Record<string, unknown>; card?: Record<string, unknown> }>; check?: Record<string, unknown>; requestEdit?: Array<Record<string, unknown>>; block?: Record<string, unknown>;
+  requests?: unknown[] | (() => unknown[]); update?: Array<{ answer: Record<string, unknown>; card?: Record<string, unknown> }>; check?: Record<string, unknown>; requestEdit?: Array<Record<string, unknown>>; block?: Record<string, unknown>;
 };
 
 async function fakeConsole(page: Page, opts: Fake = {}) {
@@ -51,7 +51,7 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
       const priceList = buildPriceList(BASE, [], TODAY, false);
       return route.fulfill({ json: {
         ok: true, today: TODAY, generatedAt: new Date().toISOString(), holdHours: 24, blockReasons: ['אחר'], holdChoices: [24],
-        prices: BASE, priceList, requests: calls.some((c) => c.op === 'decide') ? [] : opts.requests ?? [REQUEST], decisions: [], bookings: opts.bookings ?? [], channels: [],
+        prices: BASE, priceList, requests: calls.some((c) => c.op === 'decide') ? [] : typeof opts.requests === 'function' ? opts.requests() : opts.requests ?? [REQUEST], decisions: [], bookings: opts.bookings ?? [], channels: [],
         health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [] },
       } });
     }
@@ -616,9 +616,9 @@ test('manual creation: the origin, a discount on the list\'s quote, the number; 
   expect(calls.find((c) => c.op === 'block')!.args).toMatchObject({ kind: 'phone', origin: 'whatsapp', originNote: 'קבוצת כלות', discountPct: 10, useListPrice: true, price: 2100 });
 });
 
-test('a pending request: its details and an agreed price are edited; the approval starts from that price, and clearing it stores none', async ({ page }) => {
-  const r = { ...REQUEST, hash: 'rh1', agreedPrice: 0 };
-  const calls = await fakeConsole(page, { requests: [r], requestEdit: [{ ok: false, error: 'stale' }, { ok: true, ref: '1001', hash: 'rh2' }] });
+test('a pending request: its details and an agreed price are edited; the stale check uses the request as the form opened it', async ({ page }) => {
+  let hash = 'rh1';
+  const calls = await fakeConsole(page, { requests: () => [{ ...REQUEST, hash, agreedPrice: 0 }], requestEdit: [{ ok: false, error: 'stale' }, { ok: true, ref: '1001', hash: 'rh3' }] });
   await page.goto('/admin/');
   const card = page.locator('[data-request-id="req-1"]');
   await card.getByRole('button', { name: 'עריכת הפרטים של דנה בדיקה' }).click();
@@ -626,13 +626,58 @@ test('a pending request: its details and an agreed price are edited; the approva
   await card.getByLabel('שם').fill('דנה לוי');
   await card.getByLabel('מחיר מוסכם ב-₪ (לא חובה; ממלא מראש את האישור)').fill('1900');
   await axe(page);
+  // The request changes elsewhere while the form is open, and the list refreshes under it.
+  hash = 'rh2';
+  await Promise.all([
+    page.waitForResponse((r) => r.url().startsWith(FAKE) && (r.request().postData() ?? '').includes('"op":"overview"')),
+    page.locator('#refresh-btn').click(),
+  ]);
+  await expect(card.getByLabel('שם'), 'the refresh keeps the open form and what was typed').toHaveValue('דנה לוי');
   await card.getByRole('button', { name: 'שמירת הפרטים' }).click();
   await expect(card.getByRole('alert')).toContainText('הבקשה השתנתה בינתיים');
+  await expect(card.getByLabel('שם'), 'the form shows the request as it is now').toHaveValue('דנה בדיקה');
+  await card.getByLabel('שם').fill('דנה לוי');
   await card.getByRole('button', { name: 'שמירת הפרטים' }).click();
   await expect(card.getByRole('button', { name: 'עריכת הפרטים של דנה בדיקה' })).toBeVisible();
   const edits = calls.filter((c) => c.op === 'updateRequest');
   expect(edits[0].args).toMatchObject({ hash: 'rh1', changes: { name: 'דנה לוי', phone: '0501234567', email: 'dana@example.com', agreedPrice: 1900 } });
+  expect(edits[1].args).toMatchObject({ hash: 'rh2', changes: { name: 'דנה לוי' } });
   expect(edits[1].args.requestId).not.toBe(edits[0].args.requestId);
+});
+
+test('a manual total with "add" follows every later change: a night, then a service, saves manual + all the additions', async ({ page }) => {
+  const manual = coupleCard({ id: 'bk-3', ref: '1012', name: 'ידני בדיקה', pricing: { base: 2100, addedNights: 0, extras: [], discountPct: 0, manualPrice: 2000, final: 2000, agreed: true }, priceNow: 2000, hash: 'c2' });
+  const calls = await fakeConsole(page, { found: [manual], update: [{ answer: { ok: true, ref: '1012', hash: 'c4' } }] });
+  const card = await openCard(page, 'ידני', /ידני בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  await form.getByLabel('עזיבה').fill('2027-03-12');
+  await form.getByRole('button', { name: /להוסיף את התוספות למחיר הידני \(₪3,200\)/ }).click();
+  await expect(form.getByLabel('מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)')).toHaveValue('3200');
+  await form.getByRole('button', { name: '＋ שירות נוסף' }).click();
+  await form.getByLabel('שירות 1', { exact: true }).fill('יין');
+  await form.getByLabel('מחיר ₪').fill('300');
+  await expect(form.getByLabel('מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)')).toHaveValue('3500');
+  await expect(form.locator('#edit-preview')).toContainText('₪3,500');
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
+  expect(calls.find((c) => c.op === 'updateBooking')!.args).toMatchObject({ final: 3500, changes: { manualPrice: 3500, manualChoice: 'add', extras: [{ label: 'יין', price: 300 }] } });
+});
+
+test('a manual total kept as it is is asked about again after a later change', async ({ page }) => {
+  const manual = coupleCard({ id: 'bk-3', ref: '1012', name: 'ידני בדיקה', pricing: { base: 2100, addedNights: 0, extras: [], discountPct: 0, manualPrice: 2000, final: 2000, agreed: true }, priceNow: 2000, hash: 'c2' });
+  const calls = await fakeConsole(page, { found: [manual] });
+  const card = await openCard(page, 'ידני', /ידני בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  await form.getByLabel('עזיבה').fill('2027-03-12');
+  await form.getByRole('button', { name: 'להשאיר ₪2,000' }).click();
+  await expect(form.getByRole('button', { name: 'להשאיר ₪2,000' })).toHaveAttribute('aria-pressed', 'true');
+  await form.getByLabel('עזיבה').fill('2027-03-13');
+  await expect(form.getByRole('button', { name: 'להשאיר ₪2,000' })).toHaveAttribute('aria-pressed', 'false');
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(form).toContainText('יש מחיר ידני: צריך לבחור');
+  expect(calls.filter((c) => c.op === 'updateBooking')).toHaveLength(0);
 });
 
 test('approval with a price agreed on the request: the card is filled with it, and cleared it is sent as "none"', async ({ page }) => {

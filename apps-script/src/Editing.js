@@ -117,7 +117,11 @@ function editPlan_(cur, args, list) {
     emailChanged: oldEmail.toLowerCase() !== newEmail.toLowerCase(),
     oldEmail: oldEmail,
     newEmail: newEmail,
-    attendeesMatch: !newEmail || attendeeEmails_(cur.item).indexOf(newEmail.toLowerCase()) >= 0,
+    // The invitation a changed address still waits for: `invitedEmail` (private) is written by an
+    // email change (the old address, invited when the booking was made) and moves to the new address
+    // once it is invited. A booking whose email never changed has none, so a retried save never
+    // re-adds a guest the owner removed in Google Calendar.
+    attendeesMatch: !newEmail || cur.props.invitedEmail === undefined || String(cur.props.invitedEmail).toLowerCase() === newEmail.toLowerCase(),
     oldSpan: storedSpan(cur.req, cur.range.start, cur.range.end),
     newSpan: storedSpan(req, v.range.start, v.range.end),
   };
@@ -150,9 +154,12 @@ function editPatch_(cur, plan, args) {
   // A title the owner edited in Google Calendar is kept unless the name changes.
   if (String(plan.req.name) !== String(cur.req.name || '')) patch.summary = 'שורשים · ' + plan.req.name;
   if (KEEP_DESCRIPTION_SHAPES.indexOf(cur.shape) === -1) patch.description = guestDescription_(plan.req, plan.range);
+  else if (String(plan.req.notes || '') !== String(cur.req.notes || '')) patch.description = notesInDescription_(cur.item.description, cur.req.notes, plan.req.notes);
   // An email change removes the old address quietly (it never gets a cancellation); the new one is
   // invited by a second PATCH after this one.
   if (plan.emailChanged) {
+    // Until the new address is invited, the last one invited (inviteGuest_ moves it on).
+    if (cur.props.invitedEmail === undefined) priv.invitedEmail = plan.oldEmail;
     patch.attendees = (cur.item.attendees || [])
       .filter(function (a) {
         return String(a.email || '').toLowerCase() !== plan.oldEmail.toLowerCase();
@@ -165,7 +172,33 @@ function editPatch_(cur, plan, args) {
   return { body: patch, query: { sendUpdates: notify ? 'all' : 'none', fields: EDIT_PATCH_FIELDS }, notified: notify };
 }
 
-/** Invites the booking's (new) email address: Google emails only that address. Never throws. */
+/**
+ * The description of a shape the form can't express (kept as it is) with only its "הערות:" line
+ * changed: replaced, removed when the notes are cleared, or added before the address. A description
+ * edited in Google Calendar's web page is HTML, its lines broken by <br>.
+ */
+function notesInDescription_(description, oldNotes, newNotes) {
+  var text = String(description || '');
+  var html = /<[a-z][^>]*>/i.test(text);
+  var br = html ? '<br>' : '\n';
+  var line = newNotes ? 'הערות: ' + (html ? esc_(newNotes).replace(/\n/g, '<br>') : newNotes) : '';
+  var old = oldNotes ? 'הערות: ' + (html ? esc_(oldNotes).replace(/\n/g, '<br>') : oldNotes) : '';
+  if (old && text.indexOf(old) >= 0) {
+    if (line) return text.replace(old, function () { return line; });
+    var at = text.indexOf(old);
+    var after = text.slice(at + old.length);
+    return text.slice(0, at) + (after.indexOf(br) === 0 ? after.slice(br.length) : after);
+  }
+  if (!line) return text;
+  var address = text.indexOf(br + br + 'כתובת:');
+  if (address >= 0) return text.slice(0, address) + br + line + text.slice(address);
+  return text ? text + br + line : line;
+}
+
+/**
+ * Invites the booking's (new) email address: Google emails only that address, and the booking
+ * remembers it was invited (`invitedEmail`). Never throws.
+ */
 function inviteGuest_(item, email) {
   try {
     var keep = (item.attendees || []).filter(function (a) {
@@ -173,7 +206,7 @@ function inviteGuest_(item, email) {
     }).map(function (a) {
       return { email: a.email };
     });
-    calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'all', fields: 'id' }, { attendees: keep.concat([{ email: email }]) }));
+    calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'all', fields: 'id' }, { attendees: keep.concat([{ email: email }]), extendedProperties: { private: { invitedEmail: email } } }));
     return true;
   } catch (err) {
     console.error('the new guest address was not invited', err);
