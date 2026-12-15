@@ -225,13 +225,14 @@ function sendBookingSummaryOnce_(item, actor) {
   }
   // A consumer Gmail account sends to about 100 recipients a day; when they are used up, say so
   // rather than fail with a generic error (staging met this on 15.12.2026).
-  var left = -1;
+  // Over the quota Google reports a negative number (-1 measured on staging, 15.12.2026).
+  var left = null;
   try {
     left = MailApp.getRemainingDailyQuota();
   } catch (quotaErr) {
-    left = -1;
+    left = null;
   }
-  if (left === 0) {
+  if (typeof left === 'number' && left <= 0) {
     try {
       store.deleteProperty(marker);
     } catch (e) {
