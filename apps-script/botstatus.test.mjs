@@ -27,16 +27,29 @@ function load({ secret = SECRET, now = 1700000000000 } = {}) {
     getScriptProperties: () => ({
       getProperty: (key) => (props.has(key) ? props.get(key) : null),
       setProperties: (values) => Object.entries(values).forEach(([key, value]) => props.set(key, String(value))),
+      setProperty: (key, value) => props.set(key, String(value)),
+      deleteProperty: (key) => props.delete(key),
     }),
   };
   const LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) };
-  const ctx = vm.createContext({ console, Utilities, PropertiesService, LockService, CONFIG: { botStatusSecret: secret }, Date: class extends Date {
-    static now() { return now; }
+  const mails = [];
+  const triggers = [];
+  const cache = new Map();
+  const MailApp = { sendEmail: (to, subject, body) => mails.push({ to, subject, body }) };
+  const ScriptApp = {
+    getProjectTriggers: () => triggers.map((name) => ({ getHandlerFunction: () => name })),
+    newTrigger: (name) => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => triggers.push(name) }) }) }),
+  };
+  const CacheService = { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v) }) };
+  const clock = { now };
+  const ctx = vm.createContext({ console, Utilities, PropertiesService, LockService, MailApp, ScriptApp, CacheService, CONSOLE_URL: 'https://x/admin/',
+    CONFIG: { botStatusSecret: secret, ownerEmail: 'owner@example.com' }, Date: class extends Date {
+    static now() { return clock.now; }
   } });
   vm.runInContext(fs.readFileSync(path.join(here, 'src/BotStatus.js'), 'utf8'), ctx);
   ctx.logEvent_ = (type, fields) => logged.push({ type, ...fields });
   ctx.countLogNoise_ = (name) => noise.push(name);
-  return { ctx, props, logged, noise };
+  return { ctx, props, logged, noise, mails, triggers, clock };
 }
 
 const sign = (t, status, secret = SECRET) => createHmac('sha256', secret).update(`botStatus:${t}:${status}`, 'utf8').digest('base64url');
@@ -91,4 +104,26 @@ test('a report of the maximum size with many quotes still fits a Script Property
   const t = 1700000005000;
   assert.equal(ctx.receiveBotStatus_({ action: 'botStatus', v: 1, t, status, sig: sign(t, status) }).ok, true);
   for (const value of props.values()) assert.ok(Buffer.byteLength(value, 'utf8') < 9 * 1024, 'each property under 9 KB');
+});
+
+test('the watch emails the owner once when the bot goes quiet or WhatsApp stays down, and once on recovery', () => {
+  const { ctx, mails, triggers, clock } = load();
+  assert.equal(ctx.receiveBotStatus_(report(1700000000000)).ok, true);
+  assert.deepEqual(triggers, ['botWatch'], 'the trigger installs itself');
+  clock.now += 30 * 60000;
+  ctx.botWatch();
+  assert.equal(mails.length, 0, 'half an hour quiet is fine (report backoff)');
+  clock.now += 31 * 60000;
+  ctx.botWatch();
+  ctx.botWatch();
+  assert.equal(mails.length, 1, 'one email per incident');
+  assert.match(mails[0].subject, /אין דיווח/);
+  const t = clock.now;
+  assert.equal(ctx.receiveBotStatus_(report(t, { whatsapp: 'sync', whatsappSince: t })).ok, true);
+  ctx.botWatch();
+  assert.equal(mails.length, 2, 'recovered from silence');
+  clock.now += 16 * 60000;
+  ctx.botWatch();
+  assert.equal(mails.length, 3);
+  assert.match(mails[2].subject, /וואטסאפ לא מחובר/);
 });

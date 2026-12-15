@@ -765,6 +765,8 @@ function setup() {
   });
   var minutes = calendarTriggers === 3 ? 10 : 5;
   ScriptApp.newTrigger('onSnapshotTimer').timeBased().everyMinutes(minutes).create();
+  // The WhatsApp bot's watch: emails the owner when the bot goes quiet (BotStatus.js).
+  ScriptApp.newTrigger('botWatch').timeBased().everyMinutes(15).create();
   console.log('3/5 calendar triggers: ' + calendarTriggers + ' of 3; timer every ' + minutes + ' minutes');
 
   // The prices spreadsheet: locale and time zone, the updates table, the published tab, warning-only

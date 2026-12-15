@@ -157,6 +157,11 @@ A page for the owner, made for the phone, at **https://shorashimstay.com/admin**
   drafting problem. Nothing here calls the bot: the panel's buttons open WhatsApp with an owner
   command (`#כבה`, `#טיוטות`, `#פעיל`, `#מצב`) typed in, to be sent from an owner number.
   `apps-script/botstatus.test.mjs` checks the signature against the same test vector as the bot.
+  A `botWatch` time trigger (every 15 minutes; it installs itself on the first report, and `setup`
+  creates it too) emails the owner once when the bot should be on but has not reported for an hour,
+  or reports WhatsApp not ready for more than 15 minutes, and once more when it recovers. It uses
+  MailApp, so no new scope. The console's "בוט" tab (sixth in the bottom bar) shows the panel and the
+  bot's event log; the header's bot dot opens it.
 - **Set or change the password** (forgotten, leaked, or routine):
   ```
   python3 apps-script/deploy.py --set-console-password     # asks without echo; stores only the hash

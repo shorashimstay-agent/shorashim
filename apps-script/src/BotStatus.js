@@ -61,13 +61,61 @@ function storeBotStatus_(t, status, parsed) {
   var previous = botStatusMeta_(props);
   if (previous && previous.t >= t) return { ok: false, error: 'stale' };
   var mode = ['OFF', 'SHADOW', 'LIVE'].indexOf(parsed.mode) >= 0 ? parsed.mode : '';
-  var meta = { t: t, receivedAt: new Date().toISOString(), mode: mode, by: String(parsed.modeSetBy || '').slice(0, 40) };
+  var meta = { t: t, receivedAt: new Date(Date.now()).toISOString(), mode: mode, by: String(parsed.modeSetBy || '').slice(0, 40) };
   var values = {};
   values[BOT_STATUS_KEY] = status;
   values[BOT_STATUS_META_KEY] = JSON.stringify(meta);
   props.setProperties(values);
   if (!previous || previous.mode !== mode) logEvent_('bot.mode', { result: mode, by: meta.by });
+  ensureBotWatch_();
   return { ok: true, stored: t };
+}
+
+// ---- The owner is emailed when the bot goes quiet, without relying on WhatsApp.
+var BOT_WATCH_STATE_KEY = 'botWatchState';
+var BOT_SILENT_MS = 60 * 60000;        // allows for the bot's report backoff (up to 20 minutes)
+var BOT_WHATSAPP_MS = 15 * 60000;
+
+/** Every 15 minutes (time trigger): one email per incident, and one when it is over. */
+function botWatch() {
+  var props = PropertiesService.getScriptProperties();
+  var meta = botStatusMeta_(props);
+  var raw = props.getProperty(BOT_STATUS_KEY);
+  if (!meta || !raw) return;
+  var status;
+  try { status = JSON.parse(raw); } catch (err) { return; }
+  var now = Date.now();
+  var problem = '';
+  if (meta.mode && meta.mode !== 'OFF' && now - Date.parse(meta.receivedAt) > BOT_SILENT_MS) problem = 'silent';
+  else if (status.mode !== 'OFF' && status.whatsapp && status.whatsapp !== 'ready' && Number(status.whatsappSince) &&
+    now - Number(status.whatsappSince) > BOT_WHATSAPP_MS) problem = 'whatsapp';
+  var state = props.getProperty(BOT_WATCH_STATE_KEY) || '';
+  if (problem === state) return;
+  var to = CONFIG.notifyEmail || CONFIG.ownerEmail;
+  if (problem) {
+    var text = problem === 'silent'
+      ? 'בוט הוואטסאפ של שורשים לא דיווח מעל שעה, אף שהוא אמור לפעול. כדאי לבדוק שהמחשב דולק ושהבוט רץ.'
+      : 'הוואטסאפ של הבוט לא מחובר מעל רבע שעה (' + String(status.whatsapp) + '). כדאי לפתוח את וואטסאפ בטלפון העסקי.';
+    if (to) MailApp.sendEmail(to, 'בוט שורשים: ' + (problem === 'silent' ? 'אין דיווח' : 'וואטסאפ לא מחובר'), text + '\n\n' + CONSOLE_URL);
+    props.setProperty(BOT_WATCH_STATE_KEY, problem);
+  } else {
+    if (to) MailApp.sendEmail(to, 'בוט שורשים: חזר לפעול', 'הבוט מדווח שוב כרגיל.\n\n' + CONSOLE_URL);
+    props.deleteProperty(BOT_WATCH_STATE_KEY);
+  }
+  logEvent_('bot.watch', { result: problem || 'recovered' });
+}
+
+/** The 15-minute trigger exists (checked at most every 6 hours); setup creates it too. */
+function ensureBotWatch_() {
+  var cache = CacheService.getScriptCache();
+  if (cache.get('botWatchChecked')) return;
+  try {
+    var exists = ScriptApp.getProjectTriggers().some(function (trigger) { return trigger.getHandlerFunction() === 'botWatch'; });
+    if (!exists) ScriptApp.newTrigger('botWatch').timeBased().everyMinutes(15).create();
+    cache.put('botWatchChecked', '1', 21600);
+  } catch (err) {
+    console.error(err && err.stack ? err.stack : err);
+  }
 }
 
 function botStatusMeta_(props) {
