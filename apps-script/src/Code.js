@@ -2018,7 +2018,7 @@ function createRequestOnce_(body) {
   scheduleMirrorRefresh_();
   mark('scheduleRefresh');
   try {
-    notifyOwner_(eventId, req, check.campaign, priceNote);
+    if (!quietTestRequest_(req)) notifyOwner_(eventId, req, check.campaign, priceNote);
   } catch (err) {
     console.error('owner notification failed', err);
   }

@@ -364,6 +364,15 @@ function hoursReport_() {
   return { ok: true, today: today, rows: rows, changed: rows.filter(function (r) { return r.changes; }), clashes: clashes, overlapping: overlapping };
 }
 
+/**
+ * Staging only: the suite's requests (names starting "E2E-") send the owner no notification unless
+ * the name says "דואר", which only the scenarios that check that email use. The staging account sends
+ * about 100 emails a day, and a full run would otherwise spend ~25 of them on unread notifications.
+ */
+function quietTestRequest_(req) {
+  return CONFIG.testHooks === true && /^E2E-/.test(String(req.name || '')) && String(req.name).indexOf('דואר') < 0;
+}
+
 /** The props, checked against the property limit (throws rather than letting Google cut a value). */
 function fittedProps_(props) {
   assertPropsFit_(props);

@@ -130,7 +130,8 @@ test('A + G1: a manual block shows in the web app, the snapshot and the date pic
 });
 
 test('R + E: guest books on the site, owner is emailed and approves from the email', async ({ page }) => {
-  const name = guestName('אורחת א');
+  // 'דואר': the staging backend notifies the owner only for test requests named so (quietTestRequest_).
+  const name = guestName('אורחת א דואר');
   const [checkIn, checkOut] = [slot(1), addDays(slot(1), 2)];
   const stay = nights(checkIn, checkOut);
   let ref = '';
@@ -229,7 +230,7 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
 });
 
 test('C1: a request from an ad keeps its campaign tag apart, shows it to the owner, and the booking keeps guest data private', async ({ page }) => {
-  const name = guestName('קמפיין');
+  const name = guestName('קמפיין דואר');
   const [checkIn, checkOut] = [slot(15), addDays(slot(15), 1)];
   await openBooking(page);
   const campaign = { source: 'meta', medium: 'paid', campaign: 'כלות אוקטובר', content: 'וידאו' };
@@ -257,7 +258,7 @@ test('C1: a request from an ad keeps its campaign tag apart, shows it to the own
 });
 
 test('D: owner declines from the email; the nights open again and the guest gets nothing', async ({ page }) => {
-  const name = guestName('אורח ב');
+  const name = guestName('אורח ב דואר');
   const [checkIn, checkOut] = [slot(2), addDays(slot(2), 1)];
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'couple', checkIn, checkOut, adults: 1, name, phone: randomPhone(), email: e2e.guestB.email });
@@ -807,18 +808,17 @@ test('M: the approved guest gets the booking summary; a half-done approval is fi
     expect(mail.text).toContain('051-500-6613');
     expect(mail.text).not.toContain(notes.slice(0, 40));
   });
-  await test.step('M4: the owner resends it twice; each click is one email', async () => {
+  await test.step('M4: the owner resends it; a retried click is not another email', async () => {
     const booking = (await bookingEvents(cfg, name))[0];
-    for (const n of [1, 2]) {
-      expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-${n}-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
-    }
+    // One resend (the staging account's daily email budget is small), then the same click retried.
+    expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
     // A retried click (same requestId) is not another email.
-    expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-2-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
+    expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
     if (guestA) {
-      await summaries(3);
+      await summaries(2);
       // Settle, then count again: a fourth email from a broken retry would arrive a little later.
       await new Promise((r) => setTimeout(r, 60_000));
-      expect(await guestA.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true })).toHaveLength(3);
+      expect(await guestA.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true })).toHaveLength(2);
     }
   });
   await test.step('M5: a phone booking sends a summary only when the owner ticks it', async () => {
