@@ -123,10 +123,12 @@ test('a failed send says why, clears its marker, and throws nothing', () => {
 
 test('a summary that never finished shows as pending', () => {
   const props = memoryProps();
-  props.setProperty('summaryPending:1005', '2026-12-16T10:00:00Z');
+  const tenMinutesAgo = new Date(Date.now() - 600000).toISOString();
+  props.setProperty('summaryPending:1005', tenMinutesAgo);
+  props.setProperty('summaryPending:1099', new Date().toISOString());
   props.setProperty('other', 'x');
   const ctx = load({ PropertiesService: { getScriptProperties: () => props } });
-  assert.deepEqual({ ...ctx.pendingSummaries_() }, { 1005: '2026-12-16T10:00:00Z' });
+  assert.deepEqual({ ...ctx.pendingSummaries_() }, { 1005: tenMinutesAgo }, 'a marker under two minutes old is a send still running');
 });
 
 /** decideAndRecord_ with decideOnce_ and the summary stubbed: what is sent and what is cached. */
@@ -201,7 +203,7 @@ function retryHarness() {
   const seen = { deleted: 0, posted: 0, forgot: 0, recorded: [] };
   ctx.requestIsLive_ = () => true;
   ctx.calendar_ = () => ({ getEventById: () => ({ getTag: (k) => (k === 'request' ? JSON.stringify(req) : null), deleteEvent: () => seen.deleted++ }) });
-  ctx.findBookingByRef_ = (ref) => (ref === '1010' ? { iCalUID: 'existing' } : null);
+  ctx.findBookingByRef_ = (ref) => (ref === '1010' ? { iCalUID: 'existing', extendedProperties: { private: { request: JSON.stringify(req) } } } : null);
   ctx.conflictsFor_ = () => ['2027-09-02'];
   ctx.calendarCall_ = () => { seen.posted++; return {}; };
   ctx.forgetReminder_ = () => seen.forgot++;
@@ -356,7 +358,7 @@ test('the summary sender never throws, even on a broken event', () => {
 test('old summary markers expire; the test hook is armed for ten minutes only', () => {
   const props = memoryProps();
   props.setProperty('summaryPending:1014', new Date(Date.now() - 20 * 86400000).toISOString());
-  props.setProperty('summaryPending:1015', new Date().toISOString());
+  props.setProperty('summaryPending:1015', new Date(Date.now() - 600000).toISOString());
   const ctx = load({ PropertiesService: { getScriptProperties: () => props }, CONFIG: { testHooks: true } });
   assert.deepEqual(Object.keys(ctx.pendingSummaries_()), ['1015']);
   assert.equal(props.getProperty('summaryPending:1014'), null);
@@ -401,4 +403,42 @@ test('a request made since P1 is looked up by its index only; a failed lookup fa
   const r = ctx.decideOnce_('decline', 'req3', 0);
   assert.equal(r.ok, true, 'the decline still goes through');
   assert.deepEqual(seen.map((x) => [...x]), [['', '']], 'no dated scan for an indexed request');
+});
+
+test('a booking found by ref that is another guest\'s stay is not taken as this approval', () => {
+  const { ctx, seen } = retryHarness();
+  ctx.findBookingByRef_ = () => ({ iCalUID: 'someone-else', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', start: '2028-01-01', end: '2028-01-02', phone: '0500000000', name: 'אחר', ref: '1010' }) } } });
+  const r = ctx.decideOnce_('approve', 'req1', 0);
+  assert.deepEqual({ ...r }.error, 'unavailable', 'the normal path runs, and its conflict check answers');
+  assert.equal(seen.deleted, 0);
+});
+
+test('the summary uses the event\'s current dates; a moved bride package is not summarised', () => {
+  const sent = [];
+  const props = memoryProps();
+  const ctx = load({ MailApp: { sendEmail: (o) => sent.push(o) }, PropertiesService: { getScriptProperties: () => props } });
+  ctx.logEvent_ = () => {};
+  const couple = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-04', adults: 2, name: 'א', email: 'g@example.com', ref: '1030' };
+  const moved = { start: { date: '2027-09-10' }, end: { date: '2027-09-13' }, extendedProperties: { private: { request: JSON.stringify(couple) } } };
+  assert.equal(ctx.sendBookingSummary_(moved, 'console').emailed, true);
+  assert.match(sent[0].body, /10\.09\.2027/);
+  assert.match(sent[0].body, /13\.09\.2027/);
+  assert.match(sent[0].body, /3 לילות/);
+  const bride = { stayType: 'bride_combined', checkIn: '2027-06-09', checkOut: '2027-06-10', adults: 2, name: 'ב', email: 'g@example.com', ref: '1031' };
+  const asBooked = { start: { date: '2027-06-08' }, end: { date: '2027-06-10' }, extendedProperties: { private: { request: JSON.stringify(bride) } } };
+  assert.equal(ctx.sendBookingSummary_(asBooked, 'console').emailed, true);
+  const movedBride = { start: { date: '2027-06-15' }, end: { date: '2027-06-17' }, extendedProperties: { private: { request: JSON.stringify(bride) } } };
+  assert.deepEqual({ ...ctx.sendBookingSummary_(movedBride, 'console') }, { ok: false, emailed: false, error: 'dates_changed' });
+});
+
+test('a decline that finished a half-done approval is logged as the approval, and the mirrors refresh', () => {
+  const { ctx } = decideHarness({ ok: false, error: 'already_approved', ref: '1032' }, { ok: true, emailed: true });
+  const logged = [];
+  let refreshed = 0;
+  ctx.logEvent_ = (type, fields) => logged.push([type, fields.why || '']);
+  ctx.scheduleMirrorRefresh_ = () => refreshed++;
+  const r = ctx.decideAndRecord_('decline', 'r10', false, 'email');
+  assert.equal(r.error, 'already_approved');
+  assert.deepEqual(logged.map((x) => [...x]), [['request.approved', 'finished on a decline']]);
+  assert.equal(refreshed, 1);
 });

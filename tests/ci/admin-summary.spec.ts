@@ -124,6 +124,7 @@ test('a phone booking sends the summary flag only while the box is ticked and th
   };
   await (await day('2026-12-20')).click();
   await (await day('2026-12-21')).click();
+  await page.locator('[data-block="continue"]').click();
   await page.locator('[data-choice="kind"][data-value="phone"]').click();
   const box = page.getByLabel('לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)');
   await expect(box).toBeChecked();
@@ -146,6 +147,7 @@ async function phoneForm(page: Page, from: string, to: string) {
     for (let i = 0; i < 14 && !(await cell.count()); i++) await page.getByRole('button', { name: 'החודש הבא' }).click();
     await cell.click();
   }
+  await page.locator('[data-block="continue"]').click();
   await page.locator('[data-choice="kind"][data-value="phone"]').click();
   await page.locator('#bf-name').fill('טל בדיקה');
   await page.locator('#bf-phone').fill('0501111111');
@@ -180,7 +182,7 @@ test('an agreed price that is not a whole positive number is refused before appr
   await card.getByRole('button', { name: '✓ אישור' }).click();
   await card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)').fill('1500.5');
   await card.getByRole('button', { name: 'כן, לאשר' }).click();
-  await expect(card).toContainText('מחיר בשקלים שלמים, גדול מאפס');
+  await expect(card).toContainText('מחיר בשקלים שלמים, בין 1 ל-100,000');
   await expect(card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)')).toHaveAttribute('aria-invalid', 'true');
   expect(calls.filter((c) => c.op === 'decide')).toHaveLength(0);
 });
