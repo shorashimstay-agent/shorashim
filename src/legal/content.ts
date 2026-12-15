@@ -242,6 +242,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
             'בקשות ההזמנה וההזמנות נשמרות בחשבון Google של שורשים: ביומן Google, בגיליון Google פרטי ובתיבת הדוא"ל שלנו, שם אנחנו מקבלים הודעה על כל בקשה. Google מספקת לנו את השירותים האלה ומעבדת בהם את המידע, לפי תנאי Google ומדיניות הפרטיות שלה. הודעות הדוא"ל לאורחים (תזכורת וסיכום הזמנה) נשלחות מחשבון Gmail של שורשים (shorashimstay@gmail.com), ועותק שלהן נשמר בו.',
             'לצורך הגנה מפני ספאם, הטופס משתמש ב-Google reCAPTCHA, שאוסף מידע על המכשיר והדפדפן לפי מדיניות הפרטיות של Google: https://policies.google.com/privacy',
             'האתר מאוחסן אצל ספק אחסון, והגופנים נטענים מ-Google Fonts; כמו כל שרת אתרים, הם מקבלים את כתובת ה-IP של הדפדפן.',
+            'כשאנחנו מתכתבים איתכם ב-WhatsApp (למשל אישור ההזמנה, או הזמנה שנעשתה ב-WhatsApp), מספר הטלפון ותוכן ההודעות עוברים דרך WhatsApp (של Meta), לפי תנאי WhatsApp ומדיניות הפרטיות שלה, ונשמרים בחשבון WhatsApp של שורשים.',
             'לחיצה על קישור WhatsApp, אינסטגרם או טלפון מעבירה אתכם לשירות החיצוני, והמידע שתמסרו שם כפוף למדיניות שלו.',
             'בהסכמתכם בלבד, מידע מועבר גם לפלטפורמות פרסום (ראו "שיווק ופרסום").',
             'חלק מהמידע עשוי להיות מעובד מחוץ לישראל, כולל בארה"ב, על בסיס החלטות הלימות (כגון EU-U.S. Data Privacy Framework) או סעיפים חוזיים תקניים; לעותק פנו אלינו.',
@@ -251,7 +252,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'כמה זמן המידע נשמר',
           body: [
-            'בקשה שנדחתה נמחקת מהיומן מיד עם הדחייה. בקשה שאושרה הופכת להזמנה ביומן, ונשמרת כל עוד היא נדרשת לניהול האירוח ולחובותינו לפי דין, למשל לצורכי הנהלת חשבונות. עותקים של הודעות הדוא"ל שנשלחו לאורחים (תזכורות וסיכומי הזמנה) נשמרים בתיבת הדוא"ל שלנו, גם אם הבקשה נדחתה או ההזמנה בוטלה, ואינם נמחקים אוטומטית. אפשר לבקש מאיתנו למחוק אותם, כמתואר בסעיף הזכויות.',
+            'בקשה שנדחתה נמחקת מהיומן מיד עם הדחייה. בקשה שאושרה הופכת להזמנה ביומן, ונשמרת כל עוד היא נדרשת לניהול האירוח ולחובותינו לפי דין, למשל לצורכי הנהלת חשבונות. עותקים של הודעות הדוא"ל שנשלחו לאורחים (תזכורות וסיכומי הזמנה) נשמרים בתיבת הדוא"ל שלנו, גם אם הבקשה נדחתה או ההזמנה בוטלה, ואינם נמחקים אוטומטית. אפשר לבקש מאיתנו למחוק אותם, כמתואר בסעיף הזכויות. גם התכתבויות WhatsApp איתכם נשמרות בחשבון WhatsApp שלנו ואינן נמחקות אוטומטית; אפשר לבקש מאיתנו למחוק אותן.',
             'לצורך מניעת ספאם, מספר הטלפון נשמר זמנית במערכת עד 6 שעות לאחר שליחת הבקשה. פרטי ההחלטה על בקשה (שם, טלפון, תאריכים ומקור הקמפיין) מוצגים בגיליון הניהול שלנו עד 3 ימים.',
             'תקופות השמירה של כלי השיווק והפרסום מפורטות בסעיף שלהם.',
           ],
@@ -355,6 +356,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
             'Booking requests and bookings are kept in Shorashim’s Google account: in Google Calendar, in a private Google Sheet and in our email inbox, where we are notified of each request. Google provides these services to us and processes the information in them under Google’s terms and privacy policy. Emails to guests (reminders and booking summaries) are sent from Shorashim’s Gmail account (shorashimstay@gmail.com), which keeps a copy of them.',
             'To protect against spam, the form uses Google reCAPTCHA, which collects device and browser information under Google’s privacy policy: https://policies.google.com/privacy',
             'The site is hosted by a hosting provider, and fonts are loaded from Google Fonts; like any web server, they receive your browser’s IP address.',
+            'When we message you on WhatsApp (for example the booking confirmation, or a booking made on WhatsApp), your phone number and the messages pass through WhatsApp (Meta), under WhatsApp’s terms and privacy policy, and are kept in Shorashim’s WhatsApp account.',
             'Clicking a WhatsApp, Instagram or phone link takes you to that external service, whose own policy covers what you share there.',
             'Only with your consent, information also goes to advertising platforms (see "Marketing and advertising").',
             'Some information may be processed outside Israel, including in the United States, on the basis of adequacy decisions (such as the EU-U.S. Data Privacy Framework) or standard contractual clauses; contact us for a copy.',
@@ -364,7 +366,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'How long we keep it',
           body: [
-            'A declined request is deleted from our calendar as soon as it is declined. An approved request becomes a booking in our calendar and is kept for as long as we need it to manage the stay and to meet our legal obligations, such as accounting. Copies of emails sent to guests (reminders and booking summaries) are kept in our mailbox, including when a request is declined or a booking is cancelled, and are not deleted automatically. You can ask us to delete them, as described in the rights section.',
+            'A declined request is deleted from our calendar as soon as it is declined. An approved request becomes a booking in our calendar and is kept for as long as we need it to manage the stay and to meet our legal obligations, such as accounting. Copies of emails sent to guests (reminders and booking summaries) are kept in our mailbox, including when a request is declined or a booking is cancelled, and are not deleted automatically. You can ask us to delete them, as described in the rights section. WhatsApp conversations with you are also kept in our WhatsApp account and are not deleted automatically; you can ask us to delete them.',
             'To prevent spam, your phone number is kept temporarily for up to 6 hours after you send a request. The details of a decision on a request (name, phone, dates and campaign source) are shown in our admin sheet for up to 3 days.',
             'How long the marketing and advertising tools keep information is set out in their section.',
           ],

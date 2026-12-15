@@ -1635,8 +1635,8 @@ function closeDates_(args) {
     // With a price, the booking is set: the text states it and links the terms (cancellation) and the
     // privacy policy. Without one, the dates are held until the price and terms are agreed.
     result.whatsapp = waLink_(c.phone, Number(c.price) > 0
-      ? 'שלום ' + c.name + ', כפי שסיכמנו, ההזמנה שלכם בשורשים נקבעה (' + phoneDates + '), במחיר כולל של ' + shekels_(c.price) + '. ' + cancelShort_() + ' התנאים המלאים: ' + TERMS_URL + ' · השמירה והשימוש במידע שלכם: ' + PRIVACY_URL + ' · אם משהו לא מדויק, כתבו לנו. מחכים לכם!'
-      : 'שלום ' + c.name + ', שמרנו עבורכם את התאריכים בשורשים (' + phoneDates + '). ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול; עד אז אפשר לוותר ללא חיוב. פרטים על השמירה והשימוש במידע שלכם: ' + PRIVACY_URL);
+      ? 'שלום ' + c.name + ', כפי שסיכמנו, ההזמנה שלכם בשורשים נקבעה (' + phoneDates + '), במחיר כולל של ' + shekels_(c.price) + '. ' + cancelShort_() + ' התנאים המלאים: ' + TERMS_URL + ' · השמירה והשימוש במידע שלכם: ' + PRIVACY_URL + ' · נשמח לאישור קצר בהודעה חוזרת; אם משהו לא מדויק, כתבו לנו. מחכים לכם!'
+      : 'שלום ' + c.name + ', שמרנו עבורכם את התאריכים בשורשים (' + phoneDates + '). ההזמנה תיקבע סופית כשנסכם על המחיר ותנאי הביטול; עד אז כל צד רשאי לוותר ללא חיוב. פרטים על השמירה והשימוש במידע שלכם: ' + PRIVACY_URL);
     // The summary only when the owner ticked it; an older console page sends no flag and gets none.
     if (c.email && args.sendSummary === true) {
       // From the event body just written: a re-read that fails must not turn a saved booking into an error.
