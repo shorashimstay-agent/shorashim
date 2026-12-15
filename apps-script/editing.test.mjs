@@ -533,3 +533,19 @@ test('the console routes the edit ops: the preview read-only, the edits once per
   assert.equal(h.ctx.consoleCall_({ op: 'updateRequest', id: 'q1', args: { requestId: 'abcdefgh2' } }).ok, true);
   assert.deepEqual(once, ['updateBooking', 'updateRequest']);
 });
+
+test('the console overview: the price now and its fee preview from the stored pricing, the origin; a request\'s agreed price and hash', () => {
+  const pricing = { base: 2100, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: 1500, agreed: true };
+  const phone = booking('b1', couple(), ['2027-03-09', '2027-03-11'], { pricing, priv: { origin: 'whatsapp' } });
+  const site = booking('w1', couple({ ref: '1003' }), ['2027-03-20', '2027-03-22'], { website: true });
+  const req = couple({ ref: '1004' });
+  const { notes, ...rest } = req;
+  const pending = { id: 'e-q1', iCalUID: 'q1', summary: '⏳ x', start: { date: '2027-04-01' }, end: { date: '2027-04-03' }, extendedProperties: { shared: { request: JSON.stringify(rest), ref: '1004', status: 'pending', createdAt: new Date().toISOString(), agreedPrice: '1900' } } };
+  const h = harness({ events: [phone, site], now: '2027-03-05T10:00', today: '2027-03-05' });
+  h.ctx.listEvents_ = () => ({ bookings: [clone(phone), clone(site)], requests: [clone(pending)], channels: [] });
+  const d = h.ctx.adminData_();
+  const [a, b] = d.bookings;
+  assert.deepEqual([a.priceNow, a.priceAgreed, a.agreedPrice, a.origin, a.cancelFees.guest.fee], [1500, true, 1500, 'whatsapp', 1500], 'under 7 days: 100% of the price now');
+  assert.deepEqual([b.priceNow, b.priceAgreed, b.agreedPrice, b.origin], [2100, false, 0, '']);
+  assert.deepEqual([d.requests[0].agreedPrice, d.requests[0].hash], [1900, h.ctx.requestHash_(pending.extendedProperties.shared)]);
+});

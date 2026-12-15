@@ -114,6 +114,8 @@
   .blockform label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; letter-spacing: 0; color: var(--ink); min-height: 44px; }
   .actions { display: grid; grid-template-columns: 1fr 1fr 52px; gap: 8px; }
   .actions.two { grid-template-columns: 1fr 1fr; }
+  .actions.wrap { display: flex; flex-wrap: wrap; }
+  .actions.wrap .btn:not(.icon) { flex: 1 1 auto; }
 
   /* Buttons: square corners and letter-spacing, as on the site. */
   button, .btn { font: inherit; font-size: 14px; letter-spacing: .04em; min-height: 46px; padding: 0 14px; border: 1px solid rgba(30,29,26,.35); border-radius: 2px; background: transparent; color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; transition: background-color .2s, color .2s, border-color .2s; }
@@ -177,6 +179,20 @@
   .blockform label, .blockform .label { display: block; font-size: 11px; letter-spacing: .16em; color: var(--accent); margin: 14px 0 6px; }
   .blockform input[type=text], .blockform input[type=tel], .blockform input[type=email], .blockform input[type=number], .blockform textarea { width: 100%; min-height: 44px; padding: 9px 10px; font: inherit; font-size: 16px; border: 1px solid #CFC4B4; border-radius: 2px; background: #fff; color: var(--ink); }
   .blockform textarea { min-height: 70px; resize: vertical; }
+  .blockform input[type=date] { width: 100%; max-width: 260px; min-height: 44px; padding: 9px 10px; font: inherit; font-size: 16px; border: 1px solid #CFC4B4; border-radius: 2px; background: #fff; color: var(--ink); }
+  .blockform input:disabled { background: var(--bg); color: #6B6459; }
+  /* Editing a booking (P5): the sections, the extra services' rows and the price preview. */
+  .panel.editform { background: var(--paper); }
+  .editform h4 { font-family: var(--serif); font-weight: 400; font-size: 17px; margin: 20px 0 2px; }
+  .extra-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px auto; gap: 6px; align-items: end; }
+  .extra-row label { margin-top: 8px; }
+  .extra-row .btn { min-height: 44px; }
+  dl.lines { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 10px 0; font-size: 14px; }
+  dl.lines dt { color: var(--muted); }
+  dl.lines dd { margin: 0; text-align: end; }
+  dl.lines .total { font-weight: 600; color: var(--ink); }
+  .editform details { margin: 10px 0; font-size: 14px; }
+  .editform summary { cursor: pointer; min-height: 32px; }
   .choices { display: flex; flex-wrap: wrap; gap: 6px; }
   .choices button { min-height: 40px; font-size: 14px; letter-spacing: 0; border-color: var(--line); background: var(--bg); padding: 0 12px; }
   .choices button[aria-pressed="true"] { background: var(--ink); color: var(--ivory); border-color: var(--ink); }
@@ -400,7 +416,8 @@
   // Built by Vite (vite.config.ts), so the console prices with the same shared rules as the website
   // and the web app: one place for the price logic.
   import { WHATSAPP_NUMBER } from '../shared/contact.js';
-  import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT } from '../shared/rules.js';
+  import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT,
+    priceEdit, validateEdit, seedPricing, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
   var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {} };
   // The owner email's button opens /admin/?request=<event id>&ref=<reference>: that request is shown
@@ -426,6 +443,8 @@
   // browser lays the two dates out left to right, and the range reads backwards.
   function range(a, b) { return heFull(a) + ' \u200F–\u200F ' + heFull(b); }
   function money(n) { return n ? '₪' + Number(n).toLocaleString('en-US') : '—'; }
+  /** A price that may be 0 (a 100% discount): "₪0", not a dash. */
+  function money0(n) { return n === null || n === undefined || n === '' || isNaN(Number(n)) ? '—' : '₪' + Number(n).toLocaleString('en-US'); }
   function nightsText(n) { return n === 0 ? 'ללא לינה' : n === 1 ? 'לילה אחד' : n + ' לילות'; }
   // A stored stay's own hours (x.stay, from the backend), so a bride package shows when the guest
   // comes rather than the night before its event keeps free; its event's dates otherwise.
@@ -455,7 +474,7 @@
     attempt = attempt || 1;
     var controller = new AbortController();
     // A decision, closing or cancellation can take a while (the lock, the calendar, the sheets); other calls answer faster.
-    var timer = setTimeout(function () { controller.abort(); }, body.op === 'decide' || body.op === 'block' || body.op === 'cancelBooking' || body.op === 'sendSummary' ? 60000 : 30000);
+    var timer = setTimeout(function () { controller.abort(); }, body.op === 'decide' || body.op === 'block' || body.op === 'cancelBooking' || body.op === 'sendSummary' || body.op === 'updateBooking' || body.op === 'updateRequest' ? 60000 : 30000);
     return fetch(API, { method: 'POST', body: JSON.stringify(body), signal: controller.signal })
       .then(function (res) { return res.json(); })
       .then(function (data) {
@@ -757,6 +776,7 @@
       '<dl class="meta">' + datesMeta(r) +
       '<div><dt>אורחים</dt><dd>' + [adultsText(r.adults), participantsText(r.participants), nightsText(r.nights)].filter(Boolean).join(' · ') + '</dd></div>' +
       '<div><dt>הערכת מחיר</dt><dd>' + money(r.estimate) + '</dd></div>' +
+      (r.agreedPrice ? '<div><dt>מחיר מוסכם</dt><dd>' + money(r.agreedPrice) + '</dd></div>' : '') +
       '<div><dt>טלפון</dt><dd><a href="tel:' + esc(r.phone) + '" dir="ltr">' + esc(r.phone) + '</a></dd></div>' +
       '<div><dt>אימייל</dt><dd dir="ltr">' + (r.email ? esc(r.email) : '—') + '</dd></div>' +
       (r.campaign ? '<div><dt>מקור</dt><dd>' + esc(r.campaign) + '</dd></div>' : '') + '</dl>' +
@@ -764,6 +784,7 @@
       (r.internalNote ? '<div class="note">הערה פנימית: ' + esc(r.internalNote) + '</div>' : '') +
       (conflict ? '<p class="warnline">⚠ הלילות ' + r.conflicts.map(heFull).join(', ') + ' כבר תפוסים. אפשר רק לדחות.</p>' : '') +
       '<div class="row" style="margin-bottom:10px">' + holdText(r) + '</div>';
+    if (state.reqEdit && state.reqEdit.id === r.id) return html + requestEditForm(r, index) + '</article>';
     if (confirming) {
       var approve = confirming === 'approve';
       html += '<div class="confirm" role="group" aria-label="אישור הפעולה"><p>' + (approve ? 'לאשר' : 'לדחות') + ' את הבקשה של ' + esc(r.name) + '?</p>' +
@@ -778,9 +799,66 @@
     } else {
       html += '<div class="actions"><button type="button" class="btn primary" data-action="approve"' + (conflict ? ' disabled' : '') + '>✓ אישור</button>' +
         '<button type="button" class="btn danger" data-action="decline">דחייה</button>' +
-        (r.whatsapp ? '<a class="btn wa icon" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(r.name) + '">' + waIcon() + '</a>' : '<span></span>') + '</div>';
+        (r.whatsapp ? '<a class="btn wa icon" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(r.name) + '">' + waIcon() + '</a>' : '<span></span>') + '</div>' +
+        (r.hash ? '<button type="button" class="btn quiet" data-action="edit" style="margin-top:8px" aria-label="עריכת הפרטים של ' + esc(r.name) + '">עריכת פרטים</button>' : '');
     }
     return html + '</article>';
+  }
+
+  // A pending request's limited edit (backend updateRequest_, apps-script/src/Editing.js): the guest's
+  // details and a price agreed on the phone. Dates are not edited here: decline and rebook.
+  function requestEditForm(r, index) {
+    var e = state.reqEdit, f = e.f, err = e.errors || {}, busy = e.busy;
+    var field = function (key, label, type, attrs) {
+      var id = 'rq-' + key + '-' + index;
+      return '<label for="' + id + '">' + label + '</label><input id="' + id + '" data-rq="' + key + '" type="' + type + '" value="' + esc(f[key]) + '"' + (attrs || '') + (busy ? ' readonly' : '') +
+        (err[key] ? ' aria-invalid="true" aria-describedby="' + id + '-err"' : '') + '>' + (err[key] ? '<p class="fielderr" id="' + id + '-err">' + esc(err[key]) + '</p>' : '');
+    };
+    return '<div class="blockform" role="group" aria-label="עריכת פרטי הבקשה">' +
+      field('name', 'שם', 'text', ' maxlength="80" autocomplete="off"') +
+      field('phone', 'טלפון', 'tel', ' dir="ltr" autocomplete="off"') +
+      field('email', 'מייל (לא חובה)', 'email', ' dir="ltr" autocomplete="off"') +
+      '<label for="rq-notes-' + index + '">הערות האורח/ת</label><textarea id="rq-notes-' + index + '" data-rq="notes" maxlength="' + NOTES_MAX + '"' + (busy ? ' readonly' : '') + '>' + esc(f.notes) + '</textarea>' +
+      field('agreedPrice', 'מחיר מוסכם ב-₪ (לא חובה; ממלא מראש את האישור)', 'number', ' inputmode="numeric" min="1" step="1"') +
+      '<p class="hint">התאריכים לא משתנים כאן: לשינוי תאריכים דוחים את הבקשה ומזמינים מחדש. ההיסטוריה רושמת אילו שדות השתנו, בלי הערכים.</p>' +
+      (e.error ? '<p class="warnline" role="alert">' + esc(e.error) + '</p>' : '') +
+      '<div class="actions two"><button type="button" class="btn primary" data-action="edit-save"' + (busy ? ' aria-disabled="true"' : '') + '>' + (busy ? 'שומרים…' : 'שמירת הפרטים') + '</button>' +
+      '<button type="button" class="btn quiet" data-action="edit-cancel"' + (busy ? ' aria-disabled="true"' : '') + '>ביטול</button></div></div>';
+  }
+
+  function saveRequestEdit(r) {
+    var e = state.reqEdit, f = e.f, errors = {};
+    if (f.name.trim().length < 2) errors.name = 'צריך שם (לפחות 2 אותיות).';
+    if (f.phone.replace(/\D/g, '').length < 9) errors.phone = 'צריך מספר טלפון.';
+    if (f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) errors.email = 'המייל לא נראה תקין.';
+    var price = f.agreedPrice === '' ? 0 : Number(f.agreedPrice);
+    if (f.agreedPrice !== '' && !(price >= 1 && price <= PHONE_PRICE_MAX && Math.floor(price) === price)) errors.agreedPrice = 'מחיר בשקלים שלמים, בין 1 ל-' + PHONE_PRICE_MAX.toLocaleString('en-US') + ' (או להשאיר ריק).';
+    e.errors = errors;
+    e.error = '';
+    if (Object.keys(errors).length) { renderRequests(); focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [aria-invalid="true"]'); return; }
+    e.busy = true;
+    renderRequests();
+    // A new requestId for every attempt: consoleOnce_ keeps an answer for an hour.
+    call('updateRequest', { id: r.id, args: { hash: r.hash, changes: { name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim(), notes: f.notes.trim(), agreedPrice: price || null }, requestId: requestId() } })
+      .then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; })
+      .then(function (res) {
+        if (state.reqEdit !== e) return;
+        e.busy = false;
+        if (res.ok) {
+          state.reqEdit = null;
+          announce('פרטי הבקשה נשמרו');
+          return load(true).then(function () { focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [data-action="edit"]'); });
+        }
+        if (res.error === 'invalid') {
+          Object.keys(res.fields || {}).forEach(function (k) { e.errors[k] = 'הערך לא תקין.'; });
+          e.error = 'חלק מהערכים לא תקינים.';
+        } else if (res.error === 'stale') e.error = 'הבקשה השתנתה בינתיים (או כבר לא ממתינה). הרשימה מתרעננת; פתחו את העריכה שוב.';
+        else if (res.error === 'not_found') e.error = 'הבקשה כבר לא ביומן: היא טופלה.';
+        else e.error = 'לא ידוע אם נשמר. הרשימה מתרעננת; בדקו לפני שמנסים שוב.';
+        renderRequests();
+        focusFirst('[data-request-id="' + CSS.escape(r.id) + '"] [role="alert"]');
+        if (res.error !== 'invalid') load(true);
+      });
   }
 
   function waIcon() {
@@ -890,10 +968,12 @@
     $('linked-note').innerHTML = '<div class="banner info" role="status">' + esc(text) + '</div>';
   }
 
-  function decide(id, decision, agreed) {
+  function decide(id, decision, agreed, prefilled) {
     var r = state.data.requests.filter(function (x) { return x.id === id; })[0];
     var price = Number(agreed);
     var args = decision === 'approve' && price > 0 && Math.floor(price) === price ? { agreedPrice: price } : undefined;
+    // A price agreed on the request fills the card; cleared there, none is stored (not even that one).
+    if (decision === 'approve' && !args && prefilled && (agreed === '' || agreed === undefined)) args = { agreedPrice: 'none' };
     state.busy[id] = true;
     renderRequests();
     announce('שומרים…');
@@ -933,6 +1013,8 @@
   }
 
   $('screen-requests').addEventListener('input', function (e) {
+    var rq = e.target.getAttribute('data-rq');
+    if (rq && state.reqEdit) { state.reqEdit.f[rq] = e.target.value; return; }
     if (e.target.hasAttribute('data-agreed') && state.confirming) {
       state.confirming.agreed = e.target.value;
       state.confirming.agreedBad = e.target.validity && e.target.validity.badInput;
@@ -965,7 +1047,24 @@
     if (!card) return;
     var id = card.getAttribute('data-request-id');
     var action = btn.getAttribute('data-action');
-    if (action === 'approve' || action === 'decline') state.confirming = { id: id, decision: action };
+    var req = state.data.requests.filter(function (x) { return x.id === id; })[0];
+    if (action === 'edit' && req) {
+      state.confirming = null;
+      state.reqEdit = { id: id, f: { name: req.name || '', phone: req.phone || '', email: req.email || '', notes: req.notes || '', agreedPrice: req.agreedPrice ? String(req.agreedPrice) : '' }, errors: {} };
+      renderRequests();
+      return focusFirst('[data-request-id="' + CSS.escape(id) + '"] [data-rq="name"]');
+    }
+    if (action === 'edit-cancel') {
+      if (state.reqEdit && state.reqEdit.busy) return;
+      state.reqEdit = null;
+      renderRequests();
+      return focusFirst('[data-request-id="' + CSS.escape(id) + '"] [data-action="edit"]');
+    }
+    if (action === 'edit-save') {
+      if (state.reqEdit && !state.reqEdit.busy && req) saveRequestEdit(req);
+      return;
+    }
+    if (action === 'approve' || action === 'decline') state.confirming = { id: id, decision: action, agreed: action === 'approve' && req && req.agreedPrice ? String(req.agreedPrice) : '', prefilled: action === 'approve' && req ? req.agreedPrice || 0 : 0 };
     else if (action === 'cancel') state.confirming = null;
     else if (action === 'confirm') {
       var agreed = state.confirming.agreed;
@@ -979,7 +1078,7 @@
         announce(state.confirming.agreedError);
         return;
       }
-      return decide(id, state.confirming.decision, agreed);
+      return decide(id, state.confirming.decision, agreed, state.confirming.prefilled);
     }
     else return;
     renderRequests();
@@ -995,7 +1094,7 @@
   var KIND_CLASS = { website: 'booked', phone: 'booked', manual: 'block', block: 'block', hold: 'tent' };
   function bookingLabel(b) {
     if (b.kind === 'website') return 'הזמנה · ' + (b.name || b.title) + ' · ' + nightsText(b.nights);
-    if (b.kind === 'phone') return 'הזמנה טלפונית · ' + b.name + ' · ' + nightsText(b.nights);
+    if (b.kind === 'phone') return (ORIGINS[b.origin] && b.origin !== 'phone' ? 'הזמנה ידנית (' + ORIGINS[b.origin] + ')' : 'הזמנה טלפונית') + ' · ' + b.name + ' · ' + nightsText(b.nights);
     if (b.kind === 'block') return 'סגור · ' + b.reason + ' · ' + nightsText(b.nights);
     if (b.kind === 'hold') return 'שמירה זמנית' + (b.holder ? ' · ' + b.holder : '') + ' · ' + holdLeft(b.expiresAt);
     return 'ידני · ' + b.title + ' · ' + nightsText(b.nights);
@@ -1153,11 +1252,12 @@
 
   // ---- Closing dates (backend: closeDates_ in apps-script/src/Code.js; rules: validateBlock)
 
-  var KIND_TEXT = { block: ['סגירה', 'עד שאפתח'], phone: ['הזמנה טלפונית', 'אורח סגור'], hold: ['שמירה זמנית', 'נפתחת לבד'] };
+  // "phone" is the manual booking (P5: by phone, WhatsApp or another source); the kind keeps its name.
+  var KIND_TEXT = { block: ['סגירה', 'עד שאפתח'], phone: ['הזמנה ידנית', 'טלפון, WhatsApp ועוד'], hold: ['שמירה זמנית', 'נפתחת לבד'] };
   var STAY_CHOICES = [['couple', 'חופשה זוגית'], ['wedding_night', 'ליל כלולות'], ['bride_night_day', 'לילה לפני + יום כלה'], ['bride_day', 'יום כלה'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות'], ['bride_combined', 'המסלול המשולב']];
 
   function newForm(kind, extra) {
-    var f = { kind: kind, reason: (state.data.blockReasons || [])[0] || '', hours: 48, note: '', name: '', phone: '', email: '', stayType: 'couple', adults: 2, price: '', sendSummary: true, errors: {} };
+    var f = { kind: kind, reason: (state.data.blockReasons || [])[0] || '', hours: 48, note: '', name: '', phone: '', email: '', stayType: 'couple', adults: 2, price: '', sendSummary: true, origin: 'phone', originNote: '', participants: '', discountPct: '', errors: {} };
     Object.keys(extra || {}).forEach(function (k) { f[k] = extra[k]; });
     return f;
   }
@@ -1263,7 +1363,12 @@
         input('name', 'למי (לא חובה)', 'text', f.name, e.name, ' maxlength="80" autocomplete="off"');
     } else {
       var suggested = suggestPrice(f, b.start, b.end);
-      html += input('name', 'שם האורח', 'text', f.name, e.name, ' maxlength="80" autocomplete="off"') +
+      var basePrice = f.price === '' ? suggested : Number(f.price);
+      var total = createPricing(basePrice, f.discountPct === '' ? 0 : Number(f.discountPct)).final;
+      html += '<span class="label" id="bf-origin-l">מאיפה ההזמנה</span><div class="choices" role="group" aria-labelledby="bf-origin-l">' +
+        Object.keys(ORIGINS).map(function (o) { return choice('origin', o, f.origin, esc(ORIGINS[o])); }).join('') + '</div>' +
+        (f.origin !== 'phone' ? input('originNote', 'פרט קצר על המקור (לא חובה, פנימי)', 'text', f.originNote, e.originNote, ' maxlength="' + ORIGIN_NOTE_MAX + '" autocomplete="off"') : '') +
+        input('name', 'שם האורח', 'text', f.name, e.name, ' maxlength="80" autocomplete="off"') +
         input('phone', 'טלפון', 'tel', f.phone, e.phone, ' dir="ltr" autocomplete="off"') +
         '<span class="label" id="bf-stay-l">מסלול</span><div class="choices" role="group" aria-labelledby="bf-stay-l">' +
         // Over nights shown as held, the combined package never fits (it arrives at 15:30 and takes both
@@ -1272,7 +1377,10 @@
         (e.stayType ? '<p class="fielderr" id="bf-stay-err" role="alert">' + esc(e.stayType) + '</p>' : '') +
         '<span class="label" id="bf-adults-l">מבוגרים</span><div class="choices" role="group" aria-labelledby="bf-adults-l">' +
         [1, 2, 3].map(function (a) { return choice('adults', a, f.adults, String(a)); }).join('') + '</div>' +
+        (WEDDING[f.stayType] ? input('participants', 'משתתפי יום, כולל הכלה (לא חובה, עד ' + MAX_DAY_PARTICIPANTS + ')', 'number', f.participants, e.participants, ' inputmode="numeric" min="1" max="' + MAX_DAY_PARTICIPANTS + '" step="1"') : '') +
         input('price', 'מחיר מוסכם ב-₪' + (suggested ? ' (מחושב: ' + money(suggested) + ')' : ''), 'number', f.price === '' ? (suggested || '') : f.price, e.price, ' inputmode="numeric" min="0" step="1"') +
+        input('discountPct', 'הנחה ב-% (לא חובה)', 'number', f.discountPct, e.discountPct, ' inputmode="numeric" min="0" max="100" step="1"') +
+        '<p class="hint" id="bf-total">' + (total === null ? 'בלי מחיר: ההזמנה נשמרת והתאריכים שמורים; את המחיר קובעים אחר כך מכרטיס ההזמנה.' : 'סה"כ שיישמר: ' + money0(total) + (f.price === '' && suggested ? ' (לפי המחירון)' : '') + '. המחיר מופיע רק כאן ובכרטיס, לא בהודעות לאורח/ת.') + '</p>' +
         input('email', 'מייל (לא חובה): לזימון ליומן ולסיכום ההזמנה', 'email', f.email, e.email, ' dir="ltr" autocomplete="off"') +
         '<label class="check"><input type="checkbox" id="bf-summary" data-check="sendSummary"' + (f.sendSummary ? ' checked' : '') + '> לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)</label>';
     }
@@ -1296,7 +1404,7 @@
     return 'סגירת ' + nightsText(n);
   }
   function confirmText(f, b, n) {
-    if (f.kind === 'phone') return 'לשמור הזמנה של ' + esc(f.name) + ' ל-' + range(b.start, b.end) + '?';
+    if (f.kind === 'phone') return 'לשמור הזמנה ידנית של ' + esc(f.name) + ' ל-' + range(b.start, b.end) + '?';
     if (f.kind === 'hold') return 'לשמור את ' + range(b.start, b.end) + ' ל-' + f.hours + ' שעות?';
     return 'לסגור את ' + range(b.start, b.end) + ' (' + nightsText(n) + ')?';
   }
@@ -1307,6 +1415,7 @@
       '<ul class="prop"><li>יומן ההזמנות של Google<span class="pill ok">נשמר</span></li>' +
       '<li>האתר<span class="pill ' + (r.snapshot ? 'ok">מעודכן' : 'warn">יתעדכן תוך כמה דקות') + '</span></li></ul>';
     if (r.kind === 'hold') html += '<p>' + holdLeft(r.expiresAt) + ', אם לא תהפכי אותה להזמנה קודם.</p>';
+    if (r.kind === 'phone' && r.ref) html += '<p>מספר הזמנה: <b dir="ltr">' + esc(r.ref) + '</b></p>';
     if (r.kind === 'phone') html += '<p>' + (r.invited ? 'נשלחה הזמנה ליומן אל ' + esc(r.email) + '.' : 'לא נשלחה הזמנה ליומן: לא נמסר מייל.') + '</p>' + (r.summaryAsked ? summaryLine(r.emailed, r.emailError) : '') +
       (r.whatsapp ? '<a class="btn wa primary" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener">' + waIcon() + 'שליחת אישור ב-WhatsApp</a><p class="hint">ההודעה לא כוללת מחיר ותנאי ביטול; אותם מסכמים עם האורח/ת בשיחה.</p>' : '');
     html += '<div class="actions two" style="margin-top:10px">' + (r.kind !== 'phone' ? '<button type="button" class="btn quiet" data-block="undo"' + (r.undoing ? ' disabled' : '') + '>' + (r.undoing ? 'פותחים…' : 'ביטול הסגירה') + '</button>' : '<span></span>') +
@@ -1328,6 +1437,8 @@
       if (f.phone.replace(/\D/g, '').length < 9) e.phone = 'צריך מספר טלפון.';
       if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'המייל לא נראה תקין.';
       if (f.price !== '' && !(Number(f.price) >= 0 && Math.floor(Number(f.price)) === Number(f.price))) e.price = 'מחיר בשקלים שלמים.';
+      if (f.discountPct !== '' && !(Number(f.discountPct) >= 0 && Number(f.discountPct) <= 100 && Math.floor(Number(f.discountPct)) === Number(f.discountPct))) e.discountPct = 'הנחה באחוזים שלמים, 0 עד 100.';
+      if (WEDDING[f.stayType] && f.participants !== '' && !(Number(f.participants) >= 1 && Number(f.participants) <= MAX_DAY_PARTICIPANTS && Math.floor(Number(f.participants)) === Number(f.participants))) e.participants = 'בין 1 ל-' + MAX_DAY_PARTICIPANTS + '.';
     }
     return e;
   }
@@ -1341,6 +1452,15 @@
       var price = f.price === '' ? suggestPrice(f, b.start, b.end) : Number(f.price);
       args.name = f.name.trim(); args.phone = f.phone.trim(); args.email = f.email.trim(); args.stayType = f.stayType; args.adults = Number(f.adults); args.price = price || 0;
       if (args.email && f.sendSummary) args.sendSummary = true;
+      // The list's quote, untouched, is sent as such: the web app quotes it itself (no price_changed).
+      if (f.price === '' && price > 0) args.useListPrice = true;
+      args.origin = f.origin;
+      if (f.origin !== 'phone' && f.originNote.trim()) args.originNote = f.originNote.trim();
+      if (f.discountPct !== '' && Number(f.discountPct) > 0) args.discountPct = Number(f.discountPct);
+      if (WEDDING[f.stayType]) {
+        args.weddingDate = addDays(b.end, -1);
+        if (f.participants !== '') args.participants = Number(f.participants);
+      }
     }
     if (b.replaceId) args.replaceId = b.replaceId;
     b.step = 'busy';
@@ -1351,7 +1471,7 @@
       .then(function (res) {
         if (res.ok) {
           b.step = 'result';
-          b.result = { kind: res.kind, id: res.id, start: res.start, end: res.end, stay: res.stay, nights: res.nights, snapshot: res.snapshot, expiresAt: res.expiresAt, invited: res.invited, summaryAsked: !!args.sendSummary, emailed: res.emailed, emailError: res.emailError, whatsapp: res.whatsapp, name: f.name.trim(), email: f.email.trim(), reason: f.kind === 'block' ? f.reason : '' };
+          b.result = { kind: res.kind, id: res.id, ref: res.ref, start: res.start, end: res.end, stay: res.stay, nights: res.nights, snapshot: res.snapshot, expiresAt: res.expiresAt, invited: res.invited, summaryAsked: !!args.sendSummary, emailed: res.emailed, emailError: res.emailError, whatsapp: res.whatsapp, name: f.name.trim(), email: f.email.trim(), reason: f.kind === 'block' ? f.reason : '' };
           renderCalendar();
           var t = document.querySelector('#block-result .title');
           if (t) { t.setAttribute('tabindex', '-1'); t.focus(); announce(t.textContent); }
@@ -1366,7 +1486,7 @@
         }
         b.step = 'form';
         if (res.error === 'invalid') {
-          var map = { name: 'name', phone: 'phone', email: 'email', price: 'price' };
+          var map = { name: 'name', phone: 'phone', email: 'email', price: 'price', discountPct: 'discountPct', participants: 'participants', originNote: 'originNote' };
           f.errors = {};
           Object.keys(res.fields || {}).forEach(function (k) { if (map[k]) f.errors[k] = 'הערך לא תקין.'; });
           b.error = Object.keys(f.errors).length ? '' : 'התאריכים או הפרטים לא תקינים. בדקי ונסי שוב.';
@@ -1380,6 +1500,13 @@
   $('block-panel').addEventListener('input', function (e) {
     var field = e.target.getAttribute('data-field');
     if (field && state.block && state.block.form) state.block.form[field] = e.target.value;
+    // The manual booking's total follows the price and the discount as they are typed (in place: no
+    // re-render while typing).
+    if ((field === 'price' || field === 'discountPct') && $('bf-total')) {
+      var b = state.block, f = b.form, suggested = suggestPrice(f, b.start, b.end);
+      var total = createPricing(f.price === '' ? suggested : Number(f.price), f.discountPct === '' ? 0 : Number(f.discountPct)).final;
+      $('bf-total').textContent = total === null ? 'בלי מחיר: ההזמנה נשמרת והתאריכים שמורים; את המחיר קובעים אחר כך מכרטיס ההזמנה.' : 'סה"כ שיישמר: ' + money0(total) + '. המחיר מופיע רק כאן ובכרטיס, לא בהודעות לאורח/ת.';
+    }
   });
   $('block-panel').addEventListener('change', function (e) {
     var check = e.target.getAttribute('data-check');
@@ -1409,6 +1536,7 @@
     if (group && b.step === 'form') {
       var v = btn.getAttribute('data-value');
       b.form[group] = group === 'hours' || group === 'adults' ? Number(v) : v;
+      if (group === 'stayType' && !WEDDING[v]) b.form.participants = '';
       if (group === 'kind') b.form.errors = {};
       if (group === 'stayType' || group === 'adults') b.form.price = '';
       renderCalendar();
@@ -1482,8 +1610,9 @@
   function bookingItem(b) {
     var guest = b.kind === 'website' || b.kind === 'phone';
     // Manual events (made in Google Calendar) stay here: they may be a guest's stay.
-    var what = [stayText(b), nightsText(b.nights), b.stayLabel, adultsText(b.adults), participantsText(b.participants), b.kind === 'phone' && b.estimate ? money(b.estimate) : b.agreedPrice ? 'מחיר מוסכם ' + money(b.agreedPrice) : ''].filter(Boolean).join(' · ');
+    var what = [stayText(b), nightsText(b.nights), b.stayLabel, adultsText(b.adults), participantsText(b.participants), priceText(b)].filter(Boolean).join(' · ');
     var pill = KIND_PILL[b.kind] || KIND_PILL.manual;
+    if (b.kind === 'phone' && b.origin && ORIGINS[b.origin]) pill = ['plain', ORIGINS[b.origin]];
     return '<li class="item" data-booking-ref="' + esc(b.ref) + '">' + dateTile(b.stay ? b.stay.start.slice(0, 10) : b.start) +
       '<div><p class="who">' + (guest && b.ref ? '<button type="button" class="linkish" data-open-ref="' + esc(b.ref) + '" data-open-id="' + esc(b.id) + '">' + esc(b.name || b.title) + '</button>' : esc(guest ? b.name || b.title : b.title)) + '</p><p class="what">' + esc(what) + '</p>' +
       (b.phone ? '<p class="what"><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a>' + (b.email ? ' · <span dir="ltr">' + esc(b.email) + '</span>' : '') + '</p>' : '') +
@@ -1496,6 +1625,19 @@
       (b.whatsapp ? '<a class="btn wa icon" href="' + esc(b.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(b.name) + '">' + waIcon() + '</a>' : '') +
       (guest && b.email && b.ref ? '<button type="button" class="btn quiet" data-summary="' + esc(b.id) + '" aria-label="שליחת סיכום הזמנה במייל ל' + esc(b.name) + '"' + (state.summary[b.id] && state.summary[b.id].busy ? ' aria-disabled="true"' : '') + '>שליחת סיכום</button>' : '') +
       (b.cancellable ? '<button type="button" class="btn quiet" data-cancel="open" data-id="' + esc(b.id) + '" aria-label="ביטול ההזמנה של ' + esc(b.name) + '">ביטול</button>' : '') + '</div></li>';
+  }
+
+  /**
+   * A booking's price for the list: the price now (P5's priceNow, agreed or the site's estimate), or
+   * from an older web app the phone booking's price and the agreed one.
+   */
+  function priceText(b) {
+    if (b.priceNow !== undefined) return b.priceNow === null ? '' : (b.priceAgreed ? 'מחיר מוסכם ' : 'הערכה ') + money0(b.priceNow);
+    return b.kind === 'phone' && b.estimate ? money(b.estimate) : b.agreedPrice ? 'מחיר מוסכם ' + money(b.agreedPrice) : '';
+  }
+  /** Whether a booking's price is only the site's estimate (the cancellation fee then says so). */
+  function priceEstimated(b) {
+    return b.priceNow !== undefined ? b.priceNow !== null && !b.priceAgreed : b.kind === 'website';
   }
 
   // ---- Cancelling a booking (backend: cancelBooking_ in apps-script/src/Code.js; fees: cancellationFee
@@ -1537,10 +1679,11 @@
     var busy = c.step === 'busy';
     var ready = c.by && (!b.email || c.notify !== null);
     var html = '<div class="panel blockform" id="cancel-form" role="group" aria-labelledby="cf-title"><h3 id="cf-title">ביטול ההזמנה של ' + esc(b.name || b.title) + '</h3>' +
-      '<p class="what">' + stayText(b) + ' · ' + nightsText(b.nights) + (b.stayLabel ? ' · ' + esc(b.stayLabel) : '') + (b.estimate ? ' · ' + money(b.estimate) + (b.kind === 'website' ? ' (הערכה)' : '') : '') + (b.ref ? ' · ' + esc(b.ref) : '') + '</p>' +
+      '<p class="what">' + stayText(b) + ' · ' + nightsText(b.nights) + (b.stayLabel ? ' · ' + esc(b.stayLabel) : '') +
+        (b.priceNow !== undefined ? (b.priceNow !== null ? ' · ' + money0(b.priceNow) + (b.priceAgreed ? '' : ' (הערכה)') : '') : b.estimate ? ' · ' + money(b.estimate) + (b.kind === 'website' ? ' (הערכה)' : '') : '') + (b.ref ? ' · ' + esc(b.ref) : '') + '</p>' +
       '<span class="label" id="cf-by-l">מי ביקש לבטל</span><div class="choices" role="group" aria-labelledby="cf-by-l">' +
       choice('by', 'guest', c.by, 'האורח') + choice('by', 'us', c.by, 'אנחנו') + '</div>';
-    if (c.by && b.cancelFees) html += '<p class="where" id="cf-fee"><b>דמי ביטול לפי התנאים:</b> ' + esc(feeLine(b.cancelFees[c.by], b.kind === 'website')) + ' לידיעה בלבד: המערכת לא גובה תשלום. מחושב לשעת טעינת הרשימה; הביטול מחשב שוב לפי שעת הביצוע.</p>';
+    if (c.by && b.cancelFees) html += '<p class="where" id="cf-fee"><b>דמי ביטול לפי התנאים:</b> ' + esc(feeLine(b.cancelFees[c.by], priceEstimated(b))) + ' לידיעה בלבד: המערכת לא גובה תשלום. מחושב לשעת טעינת הרשימה; הביטול מחשב שוב לפי שעת הביצוע.</p>';
     if (b.email) {
       html += '<span class="label" id="cf-notify-l">לשלוח לאורח מייל ביטול מיומן Google אל <span dir="ltr">' + esc(b.email) + '</span>?</span><div class="choices" role="group" aria-labelledby="cf-notify-l">' +
         choice('notify', 'yes', c.notify === true ? 'yes' : c.notify === false ? 'no' : '', 'כן, לשלוח') + choice('notify', 'no', c.notify === true ? 'yes' : c.notify === false ? 'no' : '', 'לא לשלוח') + '</div>';
@@ -1709,6 +1852,8 @@
     var seq = state.cardSeq = (state.cardSeq || 0) + 1;
     state.cardOpener = opener || null;
     state.card = null; // answers for the previous card no longer apply
+    state.edit = null;
+    state.editResult = null;
     $('booking-card').innerHTML = '<div class="panel"><p class="what">טוענים…</p></div>';
     call('getBooking', { id: id, args: { ref: ref } }).then(function (res) {
       if (seq !== state.cardSeq) return; // a newer card was asked for
@@ -1732,18 +1877,23 @@
       (b.stayLabel ? '<div><dt>מסלול</dt><dd>' + esc(b.stayLabel) + '</dd></div>' : '') +
       '<div><dt>תאריכים</dt><dd>' + datesOf(b) + (b.nights ? ' · ' + nightsText(Number(b.nights)) : '') + '</dd></div>' +
       (b.adults ? '<div><dt>אורחים</dt><dd>' + [adultsText(b.adults), participantsText(b.participants)].filter(Boolean).join(' · ') + '</dd></div>' : '') +
-      (b.agreedPrice ? '<div><dt>מחיר מוסכם</dt><dd>' + money(b.agreedPrice) + '</dd></div>' : b.estimate ? '<div><dt>' + (b.source === 'console' ? 'מחיר' : 'הערכת מחיר') + '</dt><dd>' + money(b.estimate) + '</dd></div>' : '') +
+      cardPrice(b) +
       (b.price ? '<div><dt>מחיר</dt><dd>' + esc(b.price) + '</dd></div>' : '') +
       (b.phone ? '<div><dt>טלפון</dt><dd><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a></dd></div>' : '') +
       (b.email ? '<div><dt>אימייל</dt><dd dir="ltr">' + esc(b.email) + '</dd></div>' : '') +
       (b.cancelledAt ? '<div><dt>בוטלה</dt><dd>' + esc(b.cancelledAt) + (b.cancelledBy ? ' · ביוזמת ' + esc(b.cancelledBy) : '') + '</dd></div>' : '') +
-      '</dl>' +
+      (b.origin && ORIGINS[b.origin] ? '<div><dt>מקור</dt><dd>' + esc(ORIGINS[b.origin]) + '</dd></div>' : '') +
+      '</dl>' + priceBreakdown(b) +
       (b.notes ? '<div class="note">' + esc(b.notes) + '</div>' : '') +
+      (state.editResult && state.editResult.id === b.id ? editResultBlock(b) : '') +
+      (state.edit && state.edit.id === b.id ? editFormBlock(b) : '') +
       (b.kind === 'cancelled' ? '' : noteBlock(b)) +
       '<div id="card-history">' + historyBlock() + '</div>' +
       (b.summaryPending ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה.</p>' : '') +
       (state.cardNote ? '<p class="what">' + esc(state.cardNote) + '</p>' : '') +
-      '<div class="actions">' +
+      '<div class="actions wrap">' +
+      (b.kind === 'booking' && b.editable && !(state.edit && state.edit.id === b.id) ? '<button type="button" class="btn" data-card="edit">עריכת ההזמנה</button>' : '') +
+      (b.kind === 'booking' && b.email && b.ref ? '<button type="button" class="btn quiet" data-card="summary"' + (state.cardSummaryBusy ? ' aria-disabled="true"' : '') + '>שליחת סיכום</button>' : '') +
       (b.kind === 'booking' && !b.numbered ? '<button type="button" class="btn quiet" data-card="number"' + (state.cardBusy ? ' aria-disabled="true"' : '') + '>הקצאת מספר</button>' : '') +
       (b.whatsapp ? '<a class="btn wa icon" href="' + esc(b.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(b.name) + '">' + waIcon() + '</a>' : '') +
       '<button type="button" class="btn quiet" data-card="close">סגירה</button></div></div>';
@@ -1792,6 +1942,441 @@
     var box = $('card-history');
     if (box) box.innerHTML = historyBlock();
   }
+  // ---- Editing a booking (backend: updateBooking_ and checkEdit_ in apps-script/src/Editing.js; the
+  // price and the rules: priceEdit and validateEdit in shared/rules.js, the same functions the backend
+  // runs). `changes` is the target state; every save attempt has its own requestId.
+
+  /** The card's price: the price now (agreed, an estimate, or none yet); an older web app's keys otherwise. */
+  function cardPrice(b) {
+    if (b.kind === 'cancelled') return '';
+    if (b.priceNow !== undefined) {
+      if (b.priceNow === null) return '<div><dt>מחיר</dt><dd>טרם נקבע מחיר</dd></div>';
+      return '<div><dt>' + (b.priceAgreed ? 'מחיר מוסכם' : 'הערכת מחיר') + '</dt><dd>' + money0(b.priceNow) + '</dd></div>';
+    }
+    return b.agreedPrice ? '<div><dt>מחיר מוסכם</dt><dd>' + money(b.agreedPrice) + '</dd></div>' : b.estimate ? '<div><dt>' + (b.source === 'console' ? 'מחיר' : 'הערכת מחיר') + '</dt><dd>' + money(b.estimate) + '</dd></div>' : '';
+  }
+
+  /** What the price is made of, once the booking has P5's pricing: the nights added, services, discount, a manual total. */
+  function priceBreakdown(b) {
+    var p = b.pricing;
+    if (!p || typeof p !== 'object' || !Object.prototype.hasOwnProperty.call(p, 'addedNights')) return '';
+    var rows = [];
+    if (p.base !== null && p.base !== undefined) rows.push(['מחיר בסיס', money0(p.base)]);
+    if (p.addedNights) rows.push(['תוספת לילות', money0(p.addedNights)]);
+    (p.extras || []).forEach(function (x) { rows.push([x.label, money0(x.price)]); });
+    if (p.discountPct) rows.push(['הנחה', p.discountPct + '%']);
+    if (p.manualPrice !== null && p.manualPrice !== undefined) rows.push(['מחיר ידני', money0(p.manualPrice)]);
+    if (rows.length < 2 && !(p.extras || []).length) return '';
+    return '<dl class="lines" aria-label="פירוט המחיר">' + rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') +
+      '<dt class="total">סה"כ</dt><dd class="total">' + (p.final === null ? 'טרם נקבע מחיר' : money0(p.final)) + '</dd></dl>';
+  }
+
+  /** Israel's local time now, as the rules compare it ('YYYY-MM-DDTHH:mm'). */
+  function localNow() {
+    try { return new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Jerusalem' }).replace(' ', 'T').slice(0, 16); } catch (e) { return state.data.today + 'T12:00'; }
+  }
+
+  function editCurrent(b) {
+    return { req: b.request, range: b.range, pricing: b.pricing || null, estimate: Number(b.estimate) || 0, consoleBooking: b.source === 'console' };
+  }
+
+  /** The form's state for a card: its target state now, extras, discount and manual price from the stored pricing as seeded. */
+  function editStart(b) {
+    var e = b.edit, p = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+    return {
+      stayType: e.stayType, checkIn: e.checkIn, checkOut: e.checkOut, extraNights: e.extraNights, adults: e.adults, participants: e.participants,
+      name: e.name, phone: e.phone, email: e.email, notes: e.notes,
+      extras: p.extras.map(function (x) { return { label: x.label, price: String(x.price) }; }),
+      discountPct: String(p.discountPct || 0), manualPrice: p.manualPrice === null ? '' : String(p.manualPrice), manualChoice: '',
+    };
+  }
+  /** The form as compared for "anything changed": numbers as text, so a typed "0" equals 0. */
+  function editSnapshot(f) {
+    var copy = JSON.parse(JSON.stringify(f));
+    delete copy.manualChoice;
+    ['extraNights', 'adults', 'participants', 'discountPct', 'manualPrice'].forEach(function (k) { copy[k] = String(copy[k] === null || copy[k] === undefined ? '' : copy[k]); });
+    copy.extras = copy.extras.map(function (x) { return { label: String(x.label), price: String(x.price) }; });
+    return JSON.stringify(copy);
+  }
+
+  /** The `changes` the form stands for (the target state). */
+  function editChanges(f) {
+    return {
+      stayType: f.stayType, checkIn: f.checkIn, checkOut: f.checkOut, extraNights: Number(f.extraNights) || 0, adults: Number(f.adults), participants: Number(f.participants) || 0,
+      name: f.name, phone: f.phone, email: f.email, notes: f.notes,
+      extras: f.extras.map(function (x) { return { label: x.label, price: x.price === '' ? NaN : Number(x.price) }; }),
+      discountPct: f.discountPct === '' ? 0 : Number(f.discountPct),
+      manualPrice: f.manualPrice === '' ? null : Number(f.manualPrice),
+      manualChoice: f.manualChoice || undefined,
+    };
+  }
+
+  /** The preview: the rules' answer for the form as it is (validateEdit, then priceEdit with the console's list). */
+  function editPreview(b, ed) {
+    var ch = editChanges(ed.f);
+    var v = validateEdit({ req: b.request, range: b.range, shape: b.stayShape || '' }, ch, { today: state.data.today, now: localNow() });
+    var p = priceEdit(state.data.priceList || state.data.prices || null, editCurrent(b), v.ok ? { req: v.req, range: v.range } : null, ch.extras, ch.discountPct, ch.manualPrice, { choice: ch.manualChoice });
+    var nights = null;
+    if (v.ok) nights = WEDDING[v.req.stayType] ? stayNights(v.req.stayType, '', '') + (Number(ed.f.extraNights) || 0) : daysBetweenDates(v.range.start, v.range.end);
+    return { ch: ch, v: v, p: p, nights: nights, dirty: editSnapshot(ed.f) !== ed.start };
+  }
+
+  var EDIT_FIELD_ERRORS = { required: 'צריך שם (לפחות 2 אותיות).', invalid: 'הערך לא תקין.', too_long: 'ארוך מדי.', past: 'התאריך עבר.', too_far: 'רחוק מדי (מעבר לשנה).', started: 'השהייה כבר התחילה: אפשר לשנות רק את סופה (ואת התוספות והמחיר).', ended: 'השהייה הסתיימה: אפשר לשנות רק תוספות ומחיר.', too_many: 'עד ' + EXTRAS_MAX + ' שירותים.', too_high: 'הסכום גבוה מ-' + PHONE_PRICE_MAX.toLocaleString('en-US') + '.' };
+  var EDIT_ERRORS = {
+    stale: 'ההזמנה השתנתה בינתיים (ביומן Google או במכשיר אחר), ולא נשמר דבר. טענו אותה מחדש ועדכנו שוב.',
+    not_editable: 'את ההזמנה הזו משנים ביומן Google: היא לא נוצרה מהאתר או מהמסוף.',
+    stay_not_editable: 'את התאריכים של ההזמנה הזו אפשר לשנות רק ביומן Google, או לבטל ולהזמין מחדש.',
+    price_needed: 'למסלול החדש אין מחיר במחירון: צריך לבחור מחיר (להשאיר את הקודם, או להקליד מחיר ידני).',
+    manual_choice: 'יש מחיר ידני: צריך לבחור אם להוסיף אליו את התוספות או להשאיר אותו.',
+    not_found: 'ההזמנה כבר לא ביומן.',
+    invalid: 'חלק מהערכים לא תקינים. לא נשמר דבר.',
+  };
+  var WARNINGS = {
+    added_over_list: 'תוספת הלילות גבוהה ממחיר הלילות שנוספו לפי המחירון (מבצע של שני לילות כבר לא חל). כדאי לבדוק.',
+    below_minimum: 'במחירון יש מינימום לילות לתאריכים האלה. זו אזהרה בלבד.',
+  };
+
+  function editField(id, label, type, value, err, attrs) {
+    return '<label for="ef-' + id + '">' + label + '</label><input id="ef-' + id + '" data-ef="' + id + '" type="' + type + '" value="' + esc(value) + '"' + (attrs || '') +
+      (err ? ' aria-invalid="true" aria-describedby="ef-' + id + '-err"' : '') + '>' + (err ? '<p class="fielderr" id="ef-' + id + '-err">' + esc(err) + '</p>' : '');
+  }
+
+  /** The stay part of the form: dates, or the wedding date with the night before / after and extra nights. */
+  function editStayBlock(b, ed, errs) {
+    var f = ed.f;
+    var said = function (k) { return errs[k] ? EDIT_FIELD_ERRORS[errs[k]] || 'הערך לא תקין.' : ''; };
+    if (b.stayShape) return '<p class="where">את התאריכים של ההזמנה הזו (שהשתנו ביומן Google) אי אפשר לערוך כאן: לשנות ביומן Google, או לבטל ולהזמין מחדש.</p>';
+    if (b.ended) return '<p class="where">השהייה הסתיימה: אפשר לשנות רק את התוספות והמחיר.</p>';
+    var started = !!b.started, ro = started ? ' disabled' : '';
+    var html = '';
+    if (WEDDING[f.stayType]) {
+      var before = NIGHT_BEFORE_PACKAGES.indexOf(f.stayType) >= 0, after = WEDDING_NIGHT_PACKAGES.indexOf(f.stayType) >= 0;
+      html += editField('checkIn', 'תאריך החתונה', 'date', f.checkIn, said('checkIn'), ro) +
+        '<label class="check"><input type="checkbox" id="ef-nightBefore" data-ef-check="nightBefore"' + (before ? ' checked' : '') + ro + '> לילה לפני החתונה (בחבילה)</label>' +
+        '<label class="check"><input type="checkbox" id="ef-nightAfter" data-ef-check="nightAfter"' + (after ? ' checked' : '') + '> ליל החתונה (לילה אחרי ההתארגנות)</label>' +
+        (after ? editField('extraNights', 'לילות נוספים אחרי ליל החתונה', 'number', f.extraNights, said('extraNights'), ' inputmode="numeric" min="0" max="' + (MAX_NIGHTS - stayNights(f.stayType, '', '')) + '" step="1"') : '') +
+        '<p class="hint">לילה נוסף לפני חבילה שכבר כוללת לילה לפני: הזמנה נפרדת.' + (started ? ' השהייה התחילה: אפשר רק להוסיף לילות אחרי.' : '') + '</p>';
+      if (b.edit.stayType === 'bride_night_day' && f.stayType === 'bride_combined') {
+        html += '<p class="where">' + (started ? 'האורחת כבר הגיעה ב-' + NIGHT_BEFORE_CHECK_IN + ': החבילה תהפוך למשולבת והשעה בהודעות תישאר ' + NIGHT_BEFORE_CHECK_IN + '.' : 'החבילה המשולבת מגיעה ב-' + COMBINED_CHECK_IN + ' ביום שלפני החתונה, במקום ' + NIGHT_BEFORE_CHECK_IN + '. אם באותו יום יש יום התארגנות של כלה אחרת, השמירה לא תתאפשר.') + '</p>';
+      }
+    } else {
+      html += editField('checkIn', 'הגעה', 'date', f.checkIn, said('checkIn'), ro) + editField('checkOut', 'עזיבה', 'date', f.checkOut, said('checkOut'), '');
+      if (started) html += '<p class="hint">השהייה התחילה: אפשר לשנות רק את יום העזיבה.</p>';
+    }
+    if (errs.stay) html += '<p class="fielderr" role="alert">' + esc(EDIT_FIELD_ERRORS[errs.stay] || errs.stay) + '</p>';
+    if (errs.stayType) html += '<p class="fielderr">החלפת מסלול: רק בין מסלולי הכלה. אחרת מבטלים ומזמינים מחדש.</p>';
+    return html;
+  }
+
+  /** The preview's lines: nights, price, availability, and the guest summary's rows. */
+  function editPreviewBlock(b, ed, pv) {
+    var l = pv.p.lines, p = pv.p, rows = [];
+    rows.push(['לילות', pv.nights === null ? '—' : nightsText(pv.nights)]);
+    if (l.base !== null) rows.push(['מחיר בסיס', money0(l.base)]);
+    if (l.addedTotal) rows.push(['תוספת לילות', money0(l.addedTotal)]);
+    if (l.extrasTotal) rows.push(['שירותים נוספים', money0(l.extrasTotal)]);
+    if (l.discountPct) rows.push(['הנחה ' + l.discountPct + '%', l.discount ? '−' + money0(l.discount) : '—']);
+    if (l.manualPrice !== null) rows.push(['מחיר ידני', money0(l.manualPrice)]);
+    var html = '<div id="edit-preview" aria-live="polite"><h4>תצוגה מקדימה</h4><dl class="lines">' + rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') +
+      '<dt class="total">סה"כ</dt><dd class="total">' + (l.final === null ? 'צריך מחיר' : money0(l.final)) + '</dd></dl>';
+    p.warnings.forEach(function (w) { html += '<p class="warnline">⚠ ' + esc(WARNINGS[w] || w) + '</p>'; });
+    if (p.needs === 'price_missing') html += '<p class="hint">טרם נקבע מחיר: אפשר להקליד מחיר ידני (לא חובה).</p>';
+    var c = ed.check;
+    if (ed.checking) html += '<p class="hint">בודקים זמינות…</p>';
+    else if (c && c.ok && c.conflicts && c.conflicts.length) html += '<p class="warnline">⚠ ' + (c.reason === 'combined_arrival' ? 'החבילה המשולבת לא יכולה להתחיל אחרי יום התארגנות; להזמין לילת כלולות בנפרד. ' : '') + 'תפוס: ' + esc(c.conflicts.map(heFull).join(', ')) + '.</p>';
+    else if (c && c.ok && pv.v.ok && pv.v.stayChanged) html += '<p class="hint">התאריכים החדשים פנויים.</p>';
+    if (c && c.ok && c.rows && c.rows.length) {
+      html += '<details><summary>הסיכום שיישלח לאורח/ת (בלי מחיר)</summary><dl class="lines">' + c.rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') + '</dl></details>';
+    }
+    return html + '</div>';
+  }
+
+  function editFormBlock(b) {
+    var ed = state.edit, f = ed.f, pv = editPreview(b, ed), errs = pv.v.ok ? {} : pv.v.errors, perr = pv.p.errors || {};
+    var html = '<div class="panel blockform editform" role="group" aria-labelledby="ef-title"><h3 id="ef-title">עריכת ההזמנה</h3>' +
+      '<h4>פרטי האורח/ת</h4>' +
+      editField('name', 'שם', 'text', f.name, errs.name && EDIT_FIELD_ERRORS[errs.name], ' maxlength="80" autocomplete="off"') +
+      editField('phone', 'טלפון', 'tel', f.phone, errs.phone && EDIT_FIELD_ERRORS[errs.phone], ' dir="ltr" autocomplete="off"') +
+      editField('email', 'מייל (לא חובה)', 'email', f.email, errs.email && EDIT_FIELD_ERRORS[errs.email], ' dir="ltr" autocomplete="off"') +
+      '<label for="ef-notes">הערות האורח/ת</label><textarea id="ef-notes" data-ef="notes" maxlength="' + NOTES_MAX + '">' + esc(f.notes) + '</textarea>' +
+      '<h4>השהייה</h4>' + editStayBlock(b, ed, errs) +
+      '<span class="label" id="ef-adults-l">מבוגרים</span><div class="choices" role="group" aria-labelledby="ef-adults-l">' +
+      [1, 2, 3].map(function (a) { return '<button type="button" data-ef-choice="adults" data-value="' + a + '" aria-pressed="' + (Number(f.adults) === a) + '"' + (b.started ? ' disabled' : '') + '>' + a + '</button>'; }).join('') + '</div>' +
+      (errs.adults ? '<p class="fielderr">' + esc(EDIT_FIELD_ERRORS[errs.adults] || '') + '</p>' : '') +
+      (WEDDING[f.stayType] ? editField('participants', 'משתתפי יום, כולל הכלה (0 עד ' + MAX_DAY_PARTICIPANTS + ')', 'number', f.participants, errs.participants && EDIT_FIELD_ERRORS[errs.participants], ' inputmode="numeric" min="0" max="' + MAX_DAY_PARTICIPANTS + '" step="1"' + (b.started ? ' disabled' : '')) : '') +
+      '<h4>שירותים נוספים ומחיר</h4>' +
+      f.extras.map(function (x, i) {
+        return '<div class="extra-row"><div><label for="ef-xl-' + i + '">שירות ' + (i + 1) + '</label><input id="ef-xl-' + i + '" type="text" data-ef-extra="label" data-i="' + i + '" maxlength="' + EXTRA_LABEL_MAX + '" value="' + esc(x.label) + '"></div>' +
+          '<div><label for="ef-xp-' + i + '">מחיר ₪</label><input id="ef-xp-' + i + '" type="number" inputmode="numeric" min="0" step="1" data-ef-extra="price" data-i="' + i + '" value="' + esc(x.price) + '"></div>' +
+          '<button type="button" class="btn quiet" data-edit="remove-extra" data-i="' + i + '" aria-label="הסרת שירות ' + (i + 1) + '">הסרה</button></div>';
+      }).join('') +
+      (perr.extras ? '<p class="fielderr" role="alert">' + esc(perr.extras === 'invalid' ? 'לכל שירות צריך תיאור ומחיר בשקלים שלמים (0 ומעלה).' : perr.extras === 'too_long' ? 'פירוט המחיר ארוך מדי לשמירה. לקצר את התיאורים.' : EDIT_FIELD_ERRORS[perr.extras] || '') + '</p>' : '') +
+      (f.extras.length < EXTRAS_MAX ? '<button type="button" class="btn quiet" data-edit="add-extra" style="margin-top:8px">＋ שירות נוסף</button>' : '') +
+      editField('discountPct', 'הנחה ב-%', 'number', f.discountPct, perr.discountPct ? 'אחוזים שלמים, 0 עד 100.' : '', ' inputmode="numeric" min="0" max="100" step="1"') +
+      editField('manualPrice', 'מחיר ידני ב-₪ (מחליף את החישוב; לא חובה)', 'number', f.manualPrice, perr.manualPrice ? 'מחיר בשקלים שלמים, 1 עד ' + PHONE_PRICE_MAX.toLocaleString('en-US') + '.' : perr.final ? EDIT_FIELD_ERRORS.too_high : '', ' inputmode="numeric" min="1" step="1"');
+    html += editChoicesBlock(b, ed, pv);
+    html += editPreviewBlock(b, ed, pv) +
+      '<p class="where">שמירה כותבת מחדש את תיאור האירוע ביומן (בלי מחיר ובלי ההערה הפנימית).</p>' +
+      (f.email ? '<label class="check"><input type="checkbox" id="ef-notify" data-ef-flag="notifyGuest"' + (ed.notifyGuest ? ' checked' : '') + '> לשלוח לאורח/ת הודעת עדכון מ-Google</label>' +
+        '<label class="check"><input type="checkbox" id="ef-summary" data-ef-flag="sendSummary"' + (ed.sendSummary ? ' checked' : '') + '> לשלוח סיכום הזמנה במייל אחרי השמירה</label>' : '') +
+      (ed.error ? '<div class="warnbox" role="alert" tabindex="-1" id="ef-error">' + esc(ed.error) + (ed.reload ? ' <button type="button" class="btn quiet" data-edit="reload">טעינה מחדש</button>' : '') + '</div>' : '') +
+      (pv.dirty ? '' : '<p class="hint" id="ef-same">אין שינוי לשמור. לשליחת הסיכום בלבד: "שליחת סיכום" בכרטיס.</p>') +
+      '<div class="actions two"><button type="button" class="btn primary" data-edit="save"' + (!pv.dirty || ed.busy ? ' disabled' : '') + (pv.dirty ? '' : ' aria-describedby="ef-same"') + '>' + (ed.busy ? 'שומרים…' : 'שמירת השינויים') + '</button>' +
+      '<button type="button" class="btn quiet" data-edit="cancel"' + (ed.busy ? ' disabled' : '') + '>ביטול</button></div></div>';
+    return html;
+  }
+
+  /**
+   * What the price needs from the owner after a change: what a manual total does (add the additions,
+   * or keep it), or a price when the new package has none on the list. Redrawn with the preview.
+   */
+  function editChoicesBlock(b, ed, pv) {
+    var f = ed.f, html = '';
+    var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+    if (pv.p.needs === 'manual_choice' || f.manualChoice === 'add' || f.manualChoice === 'keep') {
+      var adds = (pv.p.pricing.addedNights - seed.addedNights) + (pv.p.lines.extrasTotal - seed.extras.reduce(function (s2, x) { return s2 + (Number(x.price) || 0); }, 0));
+      html += '<span class="label" id="ef-mc-l">המחיר הידני אחרי השינוי</span><div class="choices" role="group" aria-labelledby="ef-mc-l">' +
+        '<button type="button" data-edit="manual-add" data-add="' + adds + '" aria-pressed="' + (f.manualChoice === 'add') + '">להוסיף את התוספות למחיר הידני (' + money0(seed.manualPrice + adds) + ')</button>' +
+        '<button type="button" data-edit="manual-keep" aria-pressed="' + (f.manualChoice === 'keep') + '">להשאיר ' + money0(seed.manualPrice) + '</button></div>';
+    }
+    if (pv.p.needs === 'price_needed') {
+      // Not an alert: this part is redrawn while typing; the preview (a live region) says "צריך מחיר".
+      html += '<div class="warnbox">' + esc(EDIT_ERRORS.price_needed) + '</div>' +
+        '<button type="button" class="btn" data-edit="keep-price" data-price="' + esc(seed.final) + '">להשאיר את המחיר הקודם (' + money0(seed.final) + ')</button>';
+    }
+    return '<div id="edit-choices">' + html + '</div>';
+  }
+
+  /** After a save: what was done, the WhatsApp text, an invitation to send again, the summary's outcome. */
+  function editResultBlock(b) {
+    var r = state.editResult;
+    var html = '<div class="result ok" id="edit-result"><p class="title" tabindex="-1">✓ השינויים נשמרו' + (r.retried ? ' (כבר נשמרו קודם)' : '') + '</p>';
+    if (r.invited === false) html += '<p class="warnline">⚠ הזימון ליומן לכתובת החדשה לא נשלח.</p><button type="button" class="btn" data-edit="invite">לשלוח את הזימון שוב</button> ';
+    else if (r.invited) html += '<p>נשלח זימון ליומן לכתובת החדשה.</p>';
+    if (r.summaryAsked) html += summaryLine(r.emailed, r.emailError);
+    if (r.whatsapp) html += '<a class="btn wa primary" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener">' + waIcon() + 'שליחת עדכון ב-WhatsApp</a><p class="hint">ההודעה כוללת את פרטי השהייה בלבד: בלי מחיר ובלי תנאים.</p>';
+    return html + '<button type="button" class="btn quiet" data-edit="result-close">סגירה</button></div>';
+  }
+
+  /** Redraws the card and puts the focus back on the field it was in (by id), with its caret. */
+  function renderCardKeepFocus() {
+    var a = document.activeElement, id = a && a.id, pos = null;
+    try { pos = a && typeof a.selectionStart === 'number' ? a.selectionStart : null; } catch (e) { pos = null; }
+    renderCard();
+    if (id && $(id)) {
+      $(id).focus();
+      try { if (pos !== null) $(id).setSelectionRange(pos, pos); } catch (e) {}
+    }
+  }
+
+  /** Only the preview and the save button are redrawn while typing, so the caret and focus stay. */
+  function refreshEditPreview() {
+    var b = state.card, ed = state.edit;
+    if (!b || !ed) return;
+    var pv = editPreview(b, ed), box = $('edit-preview'), choices = $('edit-choices');
+    if (box) box.outerHTML = editPreviewBlock(b, ed, pv);
+    if (choices && !choices.contains(document.activeElement)) choices.outerHTML = editChoicesBlock(b, ed, pv);
+    var save = document.querySelector('#booking-card [data-edit="save"]');
+    if (save) {
+      save.disabled = !pv.dirty || !!ed.busy;
+      if (pv.dirty) save.removeAttribute('aria-describedby');
+    }
+    var same = $('ef-same');
+    if (same && pv.dirty) same.remove();
+  }
+
+  /** The live check (checkEdit): availability and the summary's rows, a little after the last change. */
+  function scheduleEditCheck() {
+    var ed = state.edit, b = state.card;
+    if (!ed || !b) return;
+    clearTimeout(ed.timer);
+    ed.checking = true;
+    ed.timer = setTimeout(function () {
+      var seq = ed.seq = (ed.seq || 0) + 1;
+      call('checkEdit', { id: b.id, args: { changes: editChanges(ed.f) } }).then(function (res) { return res; }, function () { return null; }).then(function (res) {
+        if (state.edit !== ed || seq !== ed.seq) return;
+        ed.checking = false;
+        ed.check = res && res.ok ? res : null;
+        refreshEditPreview();
+      });
+    }, 500);
+  }
+
+  function openEdit(b) {
+    state.editResult = null;
+    var start = editStart(b);
+    state.edit = { id: b.id, f: start, start: editSnapshot(start), notifyGuest: false, sendSummary: false, busy: false, error: '' };
+    renderCard();
+    focusFirst('#ef-title');
+    var t = $('ef-title');
+    if (t) { t.setAttribute('tabindex', '-1'); t.focus(); }
+    scheduleEditCheck();
+  }
+
+  /** Re-reads the card after a save (the new hash and state), keeping the result shown. */
+  function reloadCard(b, focusSel) {
+    return call('getBooking', { id: b.id, args: { ref: b.ref } }).then(function (res) {
+      if (state.card !== b) return;
+      if (res.ok) state.card = res.booking;
+      renderCard();
+      loadHistory(state.card);
+      if (focusSel) focusFirst(focusSel);
+    }, function () {});
+  }
+
+  function saveEdit() {
+    var b = state.card, ed = state.edit;
+    var pv = editPreview(b, ed);
+    if (!pv.v.ok || !pv.p.ok) { ed.error = 'יש שדות לתקן.'; renderCard(); focusFirst('#booking-card [aria-invalid="true"], #ef-error'); return; }
+    if (pv.p.needs === 'price_needed' || pv.p.needs === 'manual_choice') { ed.error = EDIT_ERRORS[pv.p.needs]; renderCard(); focusFirst('#ef-error'); return; }
+    var email = !!ed.f.email.trim();
+    var args = { hash: b.hash, changes: pv.ch, final: pv.p.pricing.final, notifyGuest: email && ed.notifyGuest, sendSummary: email && ed.sendSummary, requestId: requestId() };
+    ed.busy = true;
+    ed.error = '';
+    ed.reload = false;
+    renderCardKeepFocus();
+    announce('שומרים…');
+    call('updateBooking', { id: b.id, args: args })
+      .then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; })
+      .then(function (res) {
+        if (state.edit !== ed || state.card !== b) return;
+        ed.busy = false;
+        if (res.ok) {
+          state.edit = null;
+          state.editResult = { id: b.id, whatsapp: res.whatsapp, invited: res.invited, emailed: res.emailed, emailError: res.emailError, summaryAsked: !!args.sendSummary, retried: res.retried };
+          announce('השינויים נשמרו');
+          load(true);
+          return reloadCard(b, '#edit-result .title');
+        }
+        if (res.error === 'unavailable') ed.error = (res.reason === 'combined_arrival' ? 'החבילה המשולבת לא יכולה להתחיל אחרי יום התארגנות; להזמין לילת כלולות בנפרד. ' : '') + 'אי אפשר לשמור: ' + (res.nights || []).map(heFull).join(', ') + ' כבר תפוס. לא נשמר דבר.';
+        else if (res.error === 'price_changed') {
+          ed.error = 'המחירון השתנה מאז התצוגה: הסכום עכשיו ' + money0(res.final) + '. לא נשמר דבר; התצוגה מתעדכנת, בדקו ושמרו שוב.';
+          load(true).then(function () { refreshEditPreview(); });
+        } else if (res.error === 'invalid') {
+          ed.error = EDIT_ERRORS.invalid + ' (' + Object.keys(res.fields || {}).join(', ') + ')';
+        } else if (EDIT_ERRORS[res.error]) {
+          ed.error = EDIT_ERRORS[res.error];
+          ed.reload = res.error === 'stale';
+        } else {
+          ed.error = 'לא ידוע אם השינוי נשמר. טענו את הכרטיס מחדש ובדקו לפני שמנסים שוב.';
+          ed.reload = true;
+        }
+        renderCard();
+        announce(ed.error);
+        focusFirst('#ef-error');
+      });
+  }
+
+  /** "Invite again": the card's own state as the target, under a new requestId; the web app sees only the invitation missing. */
+  function inviteAgain(b) {
+    var f = editStart(b), r = state.editResult;
+    r.inviting = true;
+    call('updateBooking', { id: b.id, args: { hash: b.hash, changes: editChanges(f), requestId: requestId() } })
+      .then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; })
+      .then(function (res) {
+        if (state.card !== b) return;
+        r.inviting = false;
+        if (res.ok) r.invited = res.invited !== false;
+        state.cardNote = res.ok ? (r.invited ? 'הזימון נשלח.' : 'הזימון עדיין לא נשלח. נסו שוב מאוחר יותר.') : 'לא הצלחנו לשלוח את הזימון. טענו את הכרטיס מחדש ונסו שוב.';
+        announce(state.cardNote);
+        reloadCard(b, '#booking-card [data-card="close"]');
+      });
+  }
+
+  /** The card's own "send summary" (one requestId per click, as on the bookings list). */
+  function cardSummary(b) {
+    state.cardSummaryBusy = true;
+    state.cardNote = 'שולחים סיכום הזמנה…';
+    renderCardKeepFocus();
+    call('sendSummary', { id: b.id, args: { requestId: requestId() } }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+      state.cardSummaryBusy = false;
+      if (state.card !== b) return;
+      state.cardNote = res.emailed ? 'סיכום ההזמנה נשלח במייל.' : '⚠ הסיכום לא נשלח: ' + (SUMMARY_WHY[res.error] || 'שגיאה') + '.';
+      renderCardKeepFocus();
+      announce(state.cardNote);
+      loadHistory(b);
+    });
+  }
+
+  $('booking-card').addEventListener('input', function (e) {
+    var ed = state.edit;
+    if (!ed) return;
+    var t = e.target, k = t.getAttribute('data-ef'), x = t.getAttribute('data-ef-extra');
+    if (k) {
+      ed.f[k] = t.value;
+      // A total typed by hand is the owner's choice after a change.
+      if (k === 'manualPrice') ed.f.manualChoice = t.value === '' ? '' : 'typed';
+    } else if (x) ed.f.extras[Number(t.getAttribute('data-i'))][x] = t.value;
+    else return;
+    refreshEditPreview();
+    if (k !== 'discountPct' && k !== 'manualPrice' && !x) scheduleEditCheck();
+  });
+  $('booking-card').addEventListener('change', function (e) {
+    var ed = state.edit, t = e.target;
+    if (!ed) return;
+    var flag = t.getAttribute('data-ef-flag'), check = t.getAttribute('data-ef-check');
+    if (flag) { ed[flag] = t.checked; return; }
+    if (check) {
+      var f = ed.f, before = NIGHT_BEFORE_PACKAGES.indexOf(f.stayType) >= 0, after = WEDDING_NIGHT_PACKAGES.indexOf(f.stayType) >= 0;
+      if (check === 'nightBefore') before = t.checked; else after = t.checked;
+      f.stayType = bridePackage(before, after);
+      if (!after) f.extraNights = 0;
+      renderCardKeepFocus();
+      scheduleEditCheck();
+    }
+  });
+
+  $('booking-card').addEventListener('click', function (e) {
+    var b = state.card;
+    if (!b) return;
+    var cardBtn = e.target.closest('[data-card]');
+    if (cardBtn && cardBtn.getAttribute('data-card') === 'edit') { if (!state.edit) openEdit(b); return; }
+    if (cardBtn && cardBtn.getAttribute('data-card') === 'summary') { if (!state.cardSummaryBusy) cardSummary(b); return; }
+    var ed = state.edit;
+    var choice = e.target.closest('[data-ef-choice]');
+    if (choice && ed && !ed.busy) {
+      ed.f[choice.getAttribute('data-ef-choice')] = Number(choice.getAttribute('data-value'));
+      renderCard();
+      focusFirst('#booking-card [data-ef-choice="adults"][data-value="' + choice.getAttribute('data-value') + '"]');
+      scheduleEditCheck();
+      return;
+    }
+    var btn = e.target.closest('[data-edit]');
+    if (!btn) return;
+    var act = btn.getAttribute('data-edit');
+    if (act === 'result-close') { state.editResult = null; renderCard(); focusFirst('#booking-card [data-card="edit"]'); return; }
+    if (act === 'invite') { if (state.editResult && !state.editResult.inviting) inviteAgain(b); return; }
+    if (!ed) return;
+    if (act === 'reload') {
+      state.edit = null;
+      announce('טוענים את ההזמנה מחדש');
+      reloadCard(b, '#booking-card [data-card="edit"]');
+      return;
+    }
+    if (ed.busy) return;
+    if (act === 'cancel') { state.edit = null; renderCard(); focusFirst('#booking-card [data-card="edit"]'); return; }
+    if (act === 'save') return saveEdit();
+    if (act === 'add-extra' && ed.f.extras.length < EXTRAS_MAX) {
+      ed.f.extras.push({ label: '', price: '' });
+      renderCard();
+      focusFirst('#ef-xl-' + (ed.f.extras.length - 1));
+      return;
+    }
+    if (act === 'remove-extra') {
+      ed.f.extras.splice(Number(btn.getAttribute('data-i')), 1);
+      renderCard();
+      focusFirst(ed.f.extras.length ? '#ef-xl-0' : '#booking-card [data-edit="add-extra"]');
+      return;
+    }
+    var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+    if (act === 'manual-add') { ed.f.manualChoice = 'add'; ed.f.manualPrice = String(seed.manualPrice + Number(btn.getAttribute('data-add'))); }
+    else if (act === 'manual-keep') { ed.f.manualChoice = 'keep'; ed.f.manualPrice = String(seed.manualPrice); }
+    else if (act === 'keep-price') { ed.f.manualChoice = 'keep'; ed.f.manualPrice = String(btn.getAttribute('data-price')); }
+    else return;
+    renderCard();
+    focusFirst(act === 'keep-price' ? '#ef-manualPrice' : '#booking-card [data-edit="' + act + '"]');
+  });
+
   $('screen-bookings').addEventListener('input', function (e) {
     if (e.target.id === 'note-text' && state.noteEdit) {
       state.noteEdit.text = e.target.value;
@@ -1838,7 +2423,7 @@
     if (!act) return;
     if (act.getAttribute('data-card') === 'close') {
       var opener = state.cardOpener;
-      state.card = null; state.cardNote = ''; renderCard();
+      state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; renderCard();
       if (opener && document.body.contains(opener)) opener.focus(); else focusFirst('#search-q');
       return;
     }
