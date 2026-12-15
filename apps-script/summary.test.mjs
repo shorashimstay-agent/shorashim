@@ -569,3 +569,25 @@ test('a renumbered booking is found by its old number (refAlias) when the index 
   ctx.findBookingByRef_('1050', '', '');
   assert.deepEqual(calls.map((q) => q.privateExtendedProperty), ['ref=1050'], 'a numeric ref has no alias lookup');
 });
+
+test('a retried approval carries the request\'s latest internal note to the booking, a cleared one too', () => {
+  const cases = [
+    { onRequest: 'B', onBooking: 'A', sent: 'B' },
+    { onRequest: null, onBooking: 'A', sent: null },
+    { onRequest: 'A', onBooking: 'A', sent: undefined },
+    { onRequest: null, onBooking: undefined, sent: undefined },
+  ];
+  for (const c of cases) {
+    const { ctx } = retryHarness();
+    const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', ref: '1010' };
+    const patches = [];
+    ctx.calendar_ = () => ({ getEventById: () => ({ getTag: (k) => (k === 'request' ? JSON.stringify(req) : k === 'internalNote' ? c.onRequest : null), deleteEvent() {} }) });
+    ctx.findBookingByRef_ = () => ({ id: 'b1', iCalUID: 'existing', extendedProperties: { private: { request: JSON.stringify(req), ...(c.onBooking ? { internalNote: c.onBooking } : {}) } } });
+    ctx.calendarRequest_ = (cal, method, p, q, body) => ({ body });
+    ctx.calendarCall_ = (r) => { patches.push(r.body); return {}; };
+    assert.equal(ctx.decideOnce_('approve', 'req1', 0).ok, true);
+    const notes = patches.filter((b) => b && b.extendedProperties).map((b) => b.extendedProperties.private.internalNote);
+    if (c.sent === undefined) assert.deepEqual(notes, [], JSON.stringify(c));
+    else assert.deepEqual(notes, [c.sent], JSON.stringify(c));
+  }
+});

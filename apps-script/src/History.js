@@ -121,8 +121,9 @@ function flushHistory_() {
         known[r[0]] = true;
       });
     }
+    // A row that does not parse (no time) would stop every flush: it is dropped with the others.
     var fresh = rows.filter(function (r) {
-      return !known[r.id];
+      return !known[r.id] && r.ts && !isNaN(Date.parse(r.ts));
     });
     if (fresh.length) {
       sheet.getRange(last + 1, 1, fresh.length, HISTORY_COLUMNS.length).setValues(fresh.map(function (r) {
@@ -256,12 +257,31 @@ function testHistory_(op) {
   return { ok: true, pending: pendingHistory_().length };
 }
 
-/** Removes the suite's rows (by the refs and ids it created) from the tab and the pending keys. */
-function testPruneHistory_(keys) {
+/**
+ * Removes the suite's rows from the tab and the pending keys: by the refs and ids it gives, and, with a
+ * tag, by the refs of the decided requests and the cancellation lines whose name holds the tag (their
+ * events are gone). Run before those lists are pruned.
+ */
+function testPruneHistory_(keys, tag) {
   var want = {};
   (keys || []).forEach(function (k) {
     if (k) want[String(k)] = true;
   });
+  tag = String(tag || '');
+  if (tag.length >= 4) {
+    JSON.parse(PropertiesService.getScriptProperties().getProperty(DECISIONS_KEY) || '[]').forEach(function (d) {
+      if (d.ref && String(d.name || '').indexOf(tag) !== -1) want[d.ref] = true;
+    });
+    var cancelled = CONFIG.adminSheetId && SpreadsheetApp.openById(CONFIG.adminSheetId).getSheetByName(ADMIN_TABS.cancellations);
+    if (cancelled && cancelled.getLastRow() > 1) {
+      // Columns B (number), C (name) … P (event id).
+      cancelled.getRange(2, 2, cancelled.getLastRow() - 1, 15).getDisplayValues().forEach(function (row) {
+        if (row[1].indexOf(tag) === -1) return;
+        if (row[0]) want[row[0]] = true;
+        if (row[14]) want[row[14]] = true;
+      });
+    }
+  }
   var store = PropertiesService.getScriptProperties();
   var dropped = 0;
   pendingHistory_().forEach(function (r) {

@@ -1739,7 +1739,7 @@
       '</dl>' +
       (b.notes ? '<div class="note">' + esc(b.notes) + '</div>' : '') +
       (b.kind === 'cancelled' ? '' : noteBlock(b)) +
-      historyBlock() +
+      '<div id="card-history">' + historyBlock() + '</div>' +
       (b.summaryPending ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה.</p>' : '') +
       (state.cardNote ? '<p class="what">' + esc(state.cardNote) + '</p>' : '') +
       '<div class="actions">' +
@@ -1781,16 +1781,13 @@
     call('getHistory', { args: { keys: keys } }).then(function (res) {
       if (state.card !== b) return;
       state.cardHistory = res.ok ? res.history : { error: true };
-      keepFocus(renderCard);
-    }, function () { if (state.card === b) { state.cardHistory = { error: true }; keepFocus(renderCard); } });
+      showHistory();
+    }, function () { if (state.card === b) { state.cardHistory = { error: true }; showHistory(); } });
   }
-  // Re-renders the card without losing the owner's place: the focused element is found again by its id
-  // or its data-note / data-card action.
-  function keepFocus(render) {
-    var a = document.activeElement, inside = a && $('booking-card').contains(a);
-    var sel = !inside ? '' : a.id ? '#' + CSS.escape(a.id) : a.getAttribute('data-note') ? '#booking-card [data-note="' + a.getAttribute('data-note') + '"]' : a.getAttribute('data-card') ? '#booking-card [data-card="' + a.getAttribute('data-card') + '"]' : '';
-    render();
-    if (sel) focusFirst(sel);
+  // Only the history part is redrawn when it arrives: the owner's focus, caret and typing are untouched.
+  function showHistory() {
+    var box = $('card-history');
+    if (box) box.innerHTML = historyBlock();
   }
   $('screen-bookings').addEventListener('input', function (e) {
     if (e.target.id === 'note-text' && state.noteEdit) {
@@ -1847,12 +1844,12 @@
       call('assignNumber', { id: b.id, args: { requestId: requestId() } }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
         state.cardBusy = false;
         if (state.card !== b) { if (state.card) renderCard(); if (res.ok) load(true); return; } // another card is open now
-        if (res.ok) { b.refAlias = res.refAlias || b.ref; b.ref = res.ref; b.numbered = true; state.cardNote = 'הוקצה מספר ' + res.ref + '.'; if ($('search-q').value.trim().length >= 2) $('search-form').requestSubmit(); }
+        if (res.ok) { b.refAlias = res.refAlias || b.ref; b.ref = res.ref; b.numbered = true; b.historyKeys = (b.historyKeys || []).concat([res.ref]); state.cardNote = 'הוקצה מספר ' + res.ref + '.'; if ($('search-q').value.trim().length >= 2) $('search-form').requestSubmit(); }
         else state.cardNote = res.error === 'in_progress' ? 'ההקצאה עוד מתבצעת. רעננו בעוד רגע ובדקו.' : 'לא הצלחנו להקצות מספר. נסו שוב.';
         renderCard();
         announce(state.cardNote);
         focusFirst('#booking-card [data-card="close"]');
-        if (res.ok) load(true);
+        if (res.ok) { load(true); loadHistory(b); }
       });
     }
   });

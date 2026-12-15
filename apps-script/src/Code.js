@@ -89,7 +89,7 @@ function doPost(e) {
       return json_(testHistory_(String(body.op || '')));
     }
     if (body.action === 'testPruneHistory' && validTestSig_(body)) {
-      return json_(testPruneHistory_(body.keys || []));
+      return json_(testPruneHistory_(body.keys || [], body.tag));
     }
     if (body.action === 'testPruneCancellations' && validTestSig_(body)) {
       return json_(testPruneCancellations_(body.tag));
@@ -896,13 +896,13 @@ function prepareAdminSheet_() {
  * calendars, or (ביטולים) is a log only the web app writes.
  */
 function protectAdminTabs_(ss) {
-  [ADMIN_TABS.requests, ADMIN_TABS.bookings, ADMIN_TABS.channels, ADMIN_TABS.cancellations].forEach(function (name) {
+  [ADMIN_TABS.requests, ADMIN_TABS.bookings, ADMIN_TABS.channels, ADMIN_TABS.cancellations, HISTORY_TAB].forEach(function (name) {
     var sheet = ss.getSheetByName(name);
     if (!sheet) return; // not created yet (a log is created lazily)
     sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (protection) {
       protection.remove();
     });
-    var protection = sheet.protect().setDescription(name === ADMIN_TABS.cancellations ? CANCEL_LOG_PROTECTION : 'נכתב אוטומטית מהיומנים. אפשר לערוך רק פעולה וביצוע בלשונית בקשות.');
+    var protection = sheet.protect().setDescription(name === ADMIN_TABS.cancellations || name === HISTORY_TAB ? CANCEL_LOG_PROTECTION : 'נכתב אוטומטית מהיומנים. אפשר לערוך רק פעולה וביצוע בלשונית בקשות.');
     if (name === ADMIN_TABS.requests) {
       protection.setUnprotectedRanges([sheet.getRange(2, ACTION_COL, sheet.getMaxRows() - 1, CONFIRM_COL - ACTION_COL + 1)]);
     }
@@ -1350,7 +1350,11 @@ function consoleCall_(body) {
   if (body.op === 'saveNote') return consoleOnce_('saveNote', body.args && body.args.requestId, function () {
     return logConsole_('saveNote', body.id, saveNote_(Object.assign({ id: body.id }, body.args || {})));
   });
-  if (body.op === 'getHistory') return { ok: true, history: historyOf_((body.args && body.args.keys) || []) };
+  if (body.op === 'getHistory') {
+    var keys = body.args && body.args.keys;
+    if (!Array.isArray(keys) || keys.length > 6 || keys.some(function (k) { return typeof k !== 'string' || k.length > 120; })) return { ok: false, error: 'bad_request' };
+    return { ok: true, history: historyOf_(keys) };
+  }
   if (body.op === 'getBooking') return getBooking_(body.args && body.args.ref, body.id);
   if (body.op === 'assignNumber') return consoleOnce_('assignNumber', body.args && body.args.requestId, function () {
     return logConsole_('assignNumber', body.id, assignNumber_(String(body.id || '')));
@@ -2442,10 +2446,11 @@ function decideOnce_(action, id, agreedPrice) {
     // request's only when its stored stay and guest match too.
     if (existing && !sameStay_(requestOf_(eventProps_(existing)), req)) existing = null;
     if (existing) {
-      // A note saved on the request after the half-done approval goes with it to the booking.
-      var lateNote = ev.getTag('internalNote');
-      if (lateNote && !eventProps_(existing).internalNote) {
-        calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(existing.id), { sendUpdates: 'none', fields: 'id' }, { extendedProperties: { private: { internalNote: lateNote } } }));
+      // While the request exists the console edits its note, so it holds the latest one (cleared too):
+      // it goes to the booking whenever the two differ.
+      var lateNote = ev.getTag('internalNote') || '';
+      if (lateNote !== (eventProps_(existing).internalNote || '')) {
+        calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(existing.id), { sendUpdates: 'none', fields: 'id' }, { extendedProperties: { private: { internalNote: lateNote || null } } }));
       }
       ev.deleteEvent();
       forgetReminder_(id);

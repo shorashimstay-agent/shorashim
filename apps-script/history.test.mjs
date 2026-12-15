@@ -210,3 +210,39 @@ test('pruning the suite\'s rows takes them out of the tab and the pending keys',
   assert.deepEqual([r.removed, r.dropped], [1, 1]);
   assert.equal(t.rows.length, 2);
 });
+
+test('after approval a note saved from the old request card reaches the booking by its number', () => {
+  const { ctx } = load();
+  const bkEv = { id: 'b9', iCalUID: 'bk9', extendedProperties: { private: { request: JSON.stringify({ ref: '1090' }), ref: '1090', internalNote: 'א' } } };
+  const patches = [];
+  ctx.calendarRequest_ = (cal, method, p, q, body) => ({ cal, p, body });
+  ctx.calendarCall_ = (r) => { patches.push(r); return {}; };
+  ctx.findRequest_ = () => null;
+  ctx.findBooking_ = () => null;
+  ctx.findBookingByRef_ = (ref) => (ref === '1090' ? bkEv : null);
+  assert.equal(ctx.saveNote_({ id: 'req-gone', ref: '1090', note: 'ב', shown: 'א' }).ok, true);
+  assert.equal(patches[0].cal, 'bookings');
+  assert.equal(patches[0].p, '/b9');
+  assert.equal(patches[0].body.extendedProperties.private.internalNote, 'ב');
+});
+
+test('the flush creates the tab when it is missing', () => {
+  const { ctx, tabs } = load();
+  ctx.historyAdd_('1001', 'ev1', 'בקשה נשלחה מהאתר');
+  assert.equal(tabs.has('היסטוריה'), false);
+  assert.equal(ctx.flushHistory_().flushed, 1);
+  assert.equal(tabs.get('היסטוריה').rows.length, 2, 'header + the row');
+});
+
+test('pruning by the suite\'s tag also finds declined and cancelled requests, through the decisions and cancellation lines', () => {
+  const { ctx, props, tabs } = load();
+  props.setProperty('recentDecisions', JSON.stringify([{ ref: '900010', name: 'E2E-run7 דנה' }, { ref: '1010', name: 'אורחת אמיתית' }]));
+  const c = memorySheet('ביטולים'); tabs.set('ביטולים', c);
+  const line = Array(16).fill(''); line[1] = '900011'; line[2] = 'E2E-run7 רות'; line[15] = 'evC';
+  c.rows.push(Array(16).fill('h'), line);
+  const t = memorySheet('היסטוריה'); tabs.set('היסטוריה', t);
+  t.rows.push(['h'], ['a', '', '', '900010', 'x'], ['b', '', '', '', 'evC'], ['c', '', '', '1010', 'y']);
+  const r = ctx.testPruneHistory_([], 'E2E-run7');
+  assert.equal(r.removed, 2);
+  assert.deepEqual(t.rows.map((x) => x[0]), ['h', 'c'], 'the real guest\'s row stays');
+});

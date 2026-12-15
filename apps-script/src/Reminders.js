@@ -464,12 +464,14 @@ function reminderResult_(id, outcome, reason) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };
   var ref = '';
+  var changed = false;
   try {
     var props = PropertiesService.getScriptProperties();
     var map = readReminders_(props);
     if (map[id]) {
       var before = copyReminders_(map);
       ref = map[id].ref;
+      changed = map[id].whatsapp !== state;
       map[id].whatsapp = state;
       writeReminders_(props, map, before);
     }
@@ -477,7 +479,9 @@ function reminderResult_(id, outcome, reason) {
     lock.releaseLock();
   }
   logEvent_('hold.reminder_whatsapp', { ref: ref, id: id, result: outcome, why: reason.slice(0, 30) }, 'system');
-  historyAdd_(ref, id, 'תזכורת לפני סוף השמירה', 'WhatsApp', '', outcome === 'sent' ? 'נשלחה' : 'לא נשלחה (' + outcome + ')', 'מערכת');
+  // One row per change of the outcome, for a known request; a bot retry with the same outcome adds none.
+  var said = { sent: 'נשלחה', unconfirmed: 'לא ודאי שנשלחה', failed: 'נכשלה', not_sent: 'לא נשלחה' };
+  if (changed) historyAdd_(ref, id, 'תזכורת לפני סוף השמירה', 'WhatsApp', '', said[outcome] || 'לא נשלחה', 'מערכת');
   return { ok: true };
 }
 
