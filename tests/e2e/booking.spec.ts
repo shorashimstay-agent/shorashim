@@ -423,7 +423,7 @@ test('G4 + G5: invalid input is rejected field by field; the honeypot stores not
   const name = guestName('בוט');
   const trap = await api.post({ action: 'request', website: 'http://spam.example', stayType: 'couple', checkIn: slot(9), checkOut: addDays(slot(9), 1), adults: 1, name, phone: randomPhone() });
   expect(trap.ok).toBe(true);
-  expect(trap.ref).toMatch(/^SH-/);
+  expect(trap.ref, 'a plausible number, never stored').toMatch(/^\d{4}$/);
   expect(await requestEvents(cfg, name)).toHaveLength(0);
 });
 
@@ -846,4 +846,45 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
     expect(quiet.emailed).toBeUndefined();
     expect(await mailboxNow(cfg, quiet.ref, isSummary(quiet.ref)), 'not even recorded').toHaveLength(0);
   });
+});
+
+test('N: numbers are digits in order; search finds a booking by number and by a shared partial name; the card opens; public answers carry no names', async ({ page }) => {
+  // Nights 3 and 4 of slot 13 (G13 has nights 0-1). No email: no summary is spent on this scenario.
+  const first = guestName('נומרי אלון');
+  const second = guestName('נומרי אלונה');
+  await openBooking(page);
+  const a = await postRequest(page, { stayType: 'couple', checkIn: addDays(slot(13), 3), checkOut: addDays(slot(13), 4), adults: 2, name: first, phone: randomPhone() });
+  const b = await postRequest(page, { stayType: 'couple', checkIn: addDays(slot(13), 4), checkOut: addDays(slot(13), 5), adults: 2, name: second, phone: randomPhone() });
+  await test.step('N1: digits, as strings, from 900001 on staging, one after the other', async () => {
+    expect(typeof a.ref).toBe('string');
+    expect(a.ref).toMatch(/^9\d{5}$/);
+    expect(Number(b.ref)).toBeGreaterThan(Number(a.ref));
+  });
+  await test.step('N2: search by number is exact; a partial name both share finds both', async () => {
+    const byNumber = await api.console('searchBookings', { args: { q: a.ref } });
+    expect(byNumber.results.map((x: any) => x.ref)).toEqual([a.ref]);
+    const byName = await api.console('searchBookings', { args: { q: `${runTag} נומרי` } });
+    expect(byName.results.map((x: any) => x.ref).sort()).toEqual([a.ref, b.ref].sort());
+    expect(byName.results.every((x: any) => x.phone === undefined), 'results carry no contact details').toBe(true);
+  });
+  await test.step('N3: approved, the booking is indexed by its number and its card opens', async () => {
+    const ev = await onlyRequestEvent(first);
+    expect(await api.decide('approve', ev.iCalUID)).toMatchObject({ ok: true, result: 'approved' });
+    const [booking] = await waitFor('the booking', async () => {
+      const found = await bookingEvents(cfg, first);
+      return found.length ? found : null;
+    });
+    expect(booking.extendedProperties?.private?.ref).toBe(a.ref);
+    const card = await api.console('getBooking', { args: { ref: a.ref } });
+    expect(card.booking).toMatchObject({ ref: a.ref, name: first, status: 'מאושרת', numbered: true, kind: 'booking' });
+  });
+  await test.step('N4: indexing older bookings is a dry run unless asked', async () => {
+    expect(await api.console('indexRefs', { args: { requestId: `e2e-index-${runTag}` } })).toMatchObject({ ok: true, dryRun: true });
+  });
+  await test.step('N5: the public availability answer and snapshot carry no guest names', async () => {
+    expect(JSON.stringify(await api.availability())).not.toContain('נומרי');
+    expect(JSON.stringify(await snapshot(cfg))).not.toContain('נומרי');
+  });
+  const pending = await onlyRequestEvent(second);
+  await api.decide('decline', pending.iCalUID);
 });

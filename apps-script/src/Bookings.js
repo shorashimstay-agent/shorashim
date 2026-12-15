@@ -1,0 +1,236 @@
+/**
+ * Booking numbers, search and the booking card (ClickUp z8r3fec8mr, z8r3feb5cw, z8r3fec8mt; plan P3).
+ * - Numbers are digits only, sequential, never reused, always strings: 1001, 1002, ... in production
+ *   and 900001, ... on staging, so the two never look alike. Older bookings keep their "SH-XXXXX";
+ *   the owner can give one a number from its card, and the old value stays searchable as `refAlias`.
+ * - Every booking event carries its number as a private `ref` property (requests: shared), which the
+ *   Calendar API filters on; `indexRefs` writes it on bookings made before the index, without
+ *   renumbering them.
+ * - A number alone never authorizes anything: every operation here is behind the console session or
+ *   a signature.
+ */
+
+var BOOKING_SEQ_KEY = 'bookingSeq';
+var SEARCH_MAX = 20;
+
+/** The first number of this environment. */
+function bookingSeqStart_() {
+  return CONFIG.testHooks === true ? 900001 : 1001;
+}
+
+/**
+ * The next booking number. Call it under the script lock (createRequestOnce_ and closeDates_ hold
+ * it), so two requests never get the same number.
+ */
+function nextBookingNumber_() {
+  var store = PropertiesService.getScriptProperties();
+  var last = Number(store.getProperty(BOOKING_SEQ_KEY)) || 0;
+  var next = Math.max(last + 1, bookingSeqStart_());
+  store.setProperty(BOOKING_SEQ_KEY, String(next));
+  return String(next);
+}
+
+/** The honeypot's answer: a plausible number that is never stored and never reads the counter. */
+function honeypotRef_() {
+  return String(1000 + Math.floor(Math.random() * 9000));
+}
+
+/** Whether a ref is one of the new numeric ones. */
+function isNumericRef_(ref) {
+  return /^\d+$/.test(String(ref || ''));
+}
+
+/**
+ * A name as search compares it: trimmed, spaces collapsed, Hebrew final letters folded to their
+ * regular form, lower case (for Latin letters).
+ */
+function searchFold_(s) {
+  return String(s || '')
+    .replace(/[ךםןףץ]/g, function (c) {
+      return { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' }[c];
+    })
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** A booking's status, derived (never stored). */
+function bookingStatus_(kind, end, today, expired) {
+  if (kind === 'request') return expired ? 'פג תוקף' : 'ממתינה לאישור';
+  if (kind === 'cancelled') return 'בוטלה';
+  return end <= today ? 'הסתיימה' : 'מאושרת';
+}
+
+/** The rows of the cancellations log as objects (the log is the only record of a cancelled booking). */
+function cancelledRows_() {
+  var sheet;
+  try {
+    sheet = SpreadsheetApp.openById(CONFIG.adminSheetId).getSheetByName(ADMIN_TABS.cancellations);
+  } catch (e) {
+    return [];
+  }
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, CANCEL_COLUMNS.length).getDisplayValues();
+  return values.map(function (r) {
+    return { cancelledAt: r[0], ref: r[1], name: r[2], stayLabel: r[5], start: r[6], end: r[7], nights: r[8], price: r[9], by: r[11], id: r[15] };
+  });
+}
+
+/** Everything search and the card can find: requests, bookings (two years back) and cancellations. */
+function findableItems_() {
+  var today = today_();
+  var lists = listEvents_(['bookings', 'requests'], localDate_(addDays(today, -730)), localDate_(addDays(today, 800)));
+  var out = [];
+  (lists.requests || []).forEach(function (item) {
+    var props = eventProps_(item);
+    var req = requestOf_(props);
+    if (!req.ref) return;
+    var range = itemRange_(item);
+    var expired = props.status !== 'pending' || !isHoldActive(props.createdAt, Date.now());
+    out.push({ kind: 'request', id: item.iCalUID, ref: String(req.ref), refAlias: '', name: req.name || '', stayType: req.stayType || '', start: range.start, end: range.end, status: bookingStatus_('request', range.end, today, expired), item: item, req: req, props: props });
+  });
+  (lists.bookings || []).forEach(function (item) {
+    var props = eventProps_(item);
+    if (props.source === 'console' && props.kind !== 'phone') return; // closings and holds
+    var req = requestOf_(props);
+    var range = itemRange_(item);
+    var ref = String(props.ref || req.ref || '');
+    out.push({ kind: 'booking', id: item.iCalUID, ref: ref, refAlias: String(props.refAlias || ''), name: req.name || (props.source ? '' : String(item.summary || '')), stayType: req.stayType || '', start: range.start, end: range.end, status: bookingStatus_('booking', range.end, today), item: item, req: req, props: props });
+  });
+  cancelledRows_().forEach(function (row) {
+    out.push({ kind: 'cancelled', id: row.id, ref: String(row.ref || ''), refAlias: '', name: row.name, stayType: '', stayLabel: row.stayLabel, start: row.start, end: row.end, status: 'בוטלה', row: row });
+  });
+  return out;
+}
+
+/** A search result as the console shows it (no phone or email: the card has them). */
+function resultOf_(x) {
+  return {
+    kind: x.kind,
+    id: x.id,
+    ref: x.ref,
+    refAlias: x.refAlias,
+    name: x.name,
+    stayLabel: x.stayLabel || (STAY_TYPES[x.stayType] ? STAY_TYPES[x.stayType].label : ''),
+    start: x.start,
+    end: x.end,
+    status: x.status,
+  };
+}
+
+/**
+ * Search by number (new or "SH-…", exact) or by a full or partial name. At most SEARCH_MAX results,
+ * nearest stays first.
+ */
+function searchBookings_(q) {
+  var query = String(q || '').trim();
+  if (query.length < 2) return { ok: false, error: 'invalid', fields: { q: 'short' } };
+  if (query.length > 80) query = query.slice(0, 80);
+  var asRef = query.replace(/^#/, '').toUpperCase();
+  var byRef = /^\d+$/.test(asRef) || /^SH-[A-Z0-9]+$/.test(asRef);
+  var folded = searchFold_(query);
+  var today = today_();
+  var hits = findableItems_().filter(function (x) {
+    if (byRef) return x.ref.toUpperCase() === asRef || x.refAlias.toUpperCase() === asRef;
+    return searchFold_(x.name).indexOf(folded) >= 0;
+  });
+  // Nearest stays first; a cancellation's dates are display text in the log, so it sorts last.
+  var distance = function (x) {
+    return isRealDate(x.start) ? Math.abs(daysBetween(today, x.start)) : 1e9;
+  };
+  hits.sort(function (a, b) {
+    return distance(a) - distance(b);
+  });
+  return { ok: true, results: hits.slice(0, SEARCH_MAX).map(resultOf_), more: hits.length > SEARCH_MAX };
+}
+
+/** The booking card, read-only: everything about one booking, request or cancelled booking. */
+function getBooking_(ref, id) {
+  var key = String(ref || '').toUpperCase();
+  var items = findableItems_();
+  var x = items.filter(function (i) {
+    return id ? i.id === String(id) : i.ref.toUpperCase() === key || i.refAlias.toUpperCase() === key;
+  })[0];
+  if (!x) return { ok: false, error: 'not_found' };
+  var card = resultOf_(x);
+  if (x.kind === 'cancelled') {
+    card.cancelledAt = x.row.cancelledAt;
+    card.price = x.row.price;
+    card.cancelledBy = x.row.by;
+    card.nights = x.row.nights;
+    return { ok: true, booking: card };
+  }
+  var req = x.req;
+  card.phone = req.phone || '';
+  card.email = req.email || '';
+  card.notes = req.notes || '';
+  card.internalNote = x.props.kind === 'phone' ? x.props.note || '' : '';
+  card.adults = req.adults || '';
+  card.participants = req.participants || 0;
+  card.stayType = req.stayType || '';
+  card.checkIn = req.checkIn || '';
+  card.nights = x.kind === 'booking' ? stayedNights_(req, itemRange_(x.item)) : req.nights || 0;
+  card.estimate = Number(req.estimate) || 0;
+  card.agreedPrice = agreedOf_(x.props);
+  card.source = x.props.source || (x.kind === 'request' ? 'website' : 'manual');
+  card.numbered = isNumericRef_(x.ref);
+  card.summaryPending = !!(x.ref && pendingSummaries_()[x.ref]);
+  card.whatsapp = req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', ') : '';
+  return { ok: true, booking: card };
+}
+
+/**
+ * Gives one booking (an old "SH-…" one, or an event made by hand in Google Calendar) a numeric
+ * number, keeping the old value as `refAlias`, and rewrites the guest-visible description with it.
+ * Under the script lock; idempotent per click through consoleOnce_.
+ */
+function assignNumber_(id) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var item = findBooking_(String(id || ''));
+    if (!item) return { ok: false, error: 'not_found' };
+    var props = eventProps_(item);
+    var req = requestOf_(props);
+    var current = String(props.ref || req.ref || '');
+    if (isNumericRef_(current)) return { ok: true, ref: current, unchanged: true };
+    var ref = nextBookingNumber_();
+    var priv = { ref: ref };
+    if (current) priv.refAlias = current;
+    var patch = { extendedProperties: { private: priv } };
+    if (req.stayType) {
+      req.ref = ref;
+      priv.request = splitRequest_(req).request;
+      patch.description = guestDescription_(req);
+    }
+    assertEventFits_(patch);
+    calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, patch));
+    logEvent_('booking.numbered', { ref: ref, id: item.iCalUID }, 'console');
+    return { ok: true, ref: ref, refAlias: current };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Operator action: writes the `ref` index on every booking that has a number inside its request but
+ * no indexed `ref` (bookings made before P3), past and future. No renumbering. dryRun lists only.
+ */
+function indexRefs_(dryRun) {
+  var today = today_();
+  var lists = listEvents_(['bookings'], localDate_(addDays(today, -730)), localDate_(addDays(today, 800)));
+  var todo = (lists.bookings || []).filter(function (item) {
+    var props = eventProps_(item);
+    return !props.ref && requestOf_(props).ref;
+  });
+  var done = 0;
+  if (!dryRun) {
+    todo.forEach(function (item) {
+      var ref = String(requestOf_(eventProps_(item)).ref);
+      calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, { extendedProperties: { private: { ref: ref } } }));
+      done++;
+    });
+    logEvent_('booking.indexed', { result: String(done) }, 'console');
+  }
+  return { ok: true, dryRun: !!dryRun, found: todo.length, indexed: done };
+}

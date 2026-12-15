@@ -1321,6 +1321,15 @@ function consoleCall_(body) {
     if (!item) return { ok: false, error: 'not_found' };
     return logConsole_('sendSummary', body.id, sendBookingSummary_(item, 'console'));
   });
+  // Search, the booking card, numbering (Bookings.js). The search and the card are read-only.
+  if (body.op === 'searchBookings') return searchBookings_(body.args && body.args.q);
+  if (body.op === 'getBooking') return getBooking_(body.args && body.args.ref, body.id);
+  if (body.op === 'assignNumber') return consoleOnce_('assignNumber', body.args && body.args.requestId, function () {
+    return logConsole_('assignNumber', body.id, assignNumber_(String(body.id || '')));
+  });
+  if (body.op === 'indexRefs') return consoleOnce_('indexRefs', body.args && body.args.requestId, function () {
+    return indexRefs_(!(body.args && body.args.dryRun === false));
+  });
   // Read-only: which future stays the new hours rules would change, and any clash (Summary.js).
   if (body.op === 'hoursReport') return hoursReport_();
   // Logged inside consoleOnce_, so a retry that only replays the stored result is not logged again.
@@ -1964,7 +1973,7 @@ function createRequestOnce_(body) {
   // Honeypot field: bots get a plausible success and nothing is stored.
   if (body.website) {
     countLogNoise_('request.honeypot');
-    return { ok: true, ref: newRef_(), holdHours: HOLD_HOURS };
+    return { ok: true, ref: honeypotRef_(), holdHours: HOLD_HOURS };
   }
 
   // Milliseconds per step, returned with the result so slow requests can be diagnosed.
@@ -2058,11 +2067,9 @@ function createRequestOnce_(body) {
   return { ok: true, ref: req.ref, holdHours: HOLD_HOURS, start: req.start, end: req.end, timings: timings };
 }
 
+/** A new booking number (Bookings.js): sequential digits, under the script lock the callers hold. */
 function newRef_() {
-  var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  var ref = 'SH-';
-  for (var i = 0; i < 5; i++) ref += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
-  return ref;
+  return nextBookingNumber_();
 }
 
 function verifyRecaptcha_(token) {
