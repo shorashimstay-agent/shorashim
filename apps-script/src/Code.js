@@ -1638,8 +1638,10 @@ function closeDates_(args) {
     result.invited = !!c.email;
     var phoneDates = STAY_TYPES[c.stayType].label + ', ' + stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end });
     // The facts and a friendly line (guest communication stays clean, user decision 15.12.2026).
-    result.whatsapp = waLink_(c.phone, 'שלום ' + c.name + ', ההזמנה שלכם בשורשים נקבעה (' + phoneDates + ')' +
-      (Number(c.price) > 0 ? ', במחיר ' + shekels_(c.price) : '') + '. מחכים לכם!');
+    // With a price the booking is set; without one the dates are held, as the summary email says too.
+    result.whatsapp = waLink_(c.phone, Number(c.price) > 0
+      ? 'שלום ' + c.name + ', ההזמנה שלכם בשורשים נקבעה (' + phoneDates + '). מחכים לכם!'
+      : 'שלום ' + c.name + ', שמרנו עבורכם את התאריכים בשורשים (' + phoneDates + '). מחכים לכם!');
     // The summary only when the owner ticked it; an older console page sends no flag and gets none.
     if (c.email && args.sendSummary === true) {
       // From the event body just written: a re-read that fails must not turn a saved booking into an error.

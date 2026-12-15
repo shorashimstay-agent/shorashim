@@ -93,8 +93,8 @@ function sameStay_(a, b) {
  */
 function approvalText_(req, agreedPrice) {
   var what = STAY_TYPES[req.stayType].label + ', ' + stayDatesShort_(req);
-  return 'שלום ' + req.name + ', ההזמנה שלכם בשורשים אושרה (' + what + ')' +
-    (Number(agreedPrice) > 0 ? ', במחיר ' + shekels_(agreedPrice) : '') + '. מחכים לכם!';
+  // No price either: prices are discussed with the owner, not stated in messages (user, 15.12.2026).
+  return 'שלום ' + req.name + ', ההזמנה שלכם בשורשים אושרה (' + what + '). מחכים לכם!';
 }
 
 /** The agreed total stored on a booking, or 0. */
@@ -115,7 +115,12 @@ function declineText_(req) {
 /** A recent decision's WhatsApp link, rebuilt from what recordDecision_ keeps. */
 function decisionWhatsapp_(d) {
   if (!d || !d.phone || !STAY_TYPES[d.stayType]) return '';
-  return waLink_(d.phone, d.result === 'approved' ? approvalText_(d, d.agreed) : declineText_(d));
+  try {
+    return waLink_(d.phone, d.result === 'approved' ? approvalText_(d, d.agreed) : declineText_(d));
+  } catch (e) {
+    // One odd entry must never break the console overview or the sheet mirror.
+    return '';
+  }
 }
 
 /** ₪1,234 */
@@ -150,9 +155,8 @@ function summaryContent_(req, props) {
     if (at > 0) rows.push([line.slice(0, at), line.slice(at + 2)]);
     else rows.push(['', line]);
   });
-  var priceRow = summaryPriceRow_(req, props);
-  var agreedRow = priceRow[0] === 'מחיר כולל';
-  rows.push(priceRow);
+  // The price decides the opening line only; it is not stated in the email (user decision, 15.12.2026).
+  var agreedRow = summaryPriceRow_(req, props)[0] === 'מחיר כולל';
   rows.push(['כתובת', ADDRESS]);
   rows.push(['טלפון ו-WhatsApp', CONTACT_PHONE]);
   rows.push(['תנאי ההזמנה', TERMS_URL]);

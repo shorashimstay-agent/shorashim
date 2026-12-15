@@ -196,14 +196,14 @@ test('an answer without the summary outcome (replayed while the first call was s
   await expect(page.locator('[data-result-for="req-1"]')).toContainText('לא ידוע אם סיכום ההזמנה נשלח');
 });
 
-test('the agreed price is echoed as the guest will see it, a price far from the estimate is flagged, and the server refusal is said', async ({ page }) => {
+test('the agreed price is echoed as it will be stored, a price far from the estimate is flagged, and the server refusal is said', async ({ page }) => {
   const calls = await fakeConsole(page, { decide: { ok: false, error: 'invalid', fields: { agreedPrice: 'invalid' } } });
   await page.goto('/admin/');
   const card = page.locator('[data-request-id="req-1"]');
   await card.getByRole('button', { name: '✓ אישור' }).click();
   const price = card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)');
   await price.fill('21000');
-  await expect(card).toContainText('בסיכום לאורח: מחיר כולל ₪21,000');
+  await expect(card).toContainText('יישמר כמחיר המוסכם: ₪21,000');
   await expect(card).toContainText('המחיר רחוק מהערכת האתר');
   await price.fill('2000');
   await expect(card).not.toContainText('המחיר רחוק');
