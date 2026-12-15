@@ -19,6 +19,7 @@ function load(globals = {}) {
   vm.runInContext(fs.readFileSync(path.join(here, 'src/EventLog.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Summary.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Mail.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(here, 'src/History.js'), 'utf8'), ctx);
   return ctx;
 }
 
@@ -35,8 +36,8 @@ function chain(extra = {}) {
   return proxy;
 }
 
-test('setup keeps the cancellations log, and deletes only tabs it does not know', () => {
-  const tabs = ['בקשות', 'הזמנות', 'ערוצים', 'ביטולים', 'Sheet1'].map((name) => chain({ getName: () => name, getMaxRows: () => 100, getProtections: () => [] }));
+test('setup keeps the logs (cancellations, history) and any tab it does not know; it deletes only the default sheet', () => {
+  const tabs = ['בקשות', 'הזמנות', 'ערוצים', 'ביטולים', 'היסטוריה', 'Sheet1', 'תשלומים מגרסה חדשה'].map((name) => chain({ getName: () => name, getMaxRows: () => 100, getProtections: () => [] }));
   const deleted = [];
   const ss = chain({
     getSheetByName: (name) => tabs.find((t) => t.getName() === name) ?? null,

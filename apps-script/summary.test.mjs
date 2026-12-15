@@ -13,6 +13,7 @@ function load(globals = {}) {
   const ctx = vm.createContext({ console: { log() {}, warn() {}, error() {} }, CONFIG: { adminSheetId: 'sheet', ownerEmail: 'owner@example.com' }, ...globals });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
   for (const f of ['Code.js', 'EventLog.js', 'Mail.js', 'GuestMail.js', 'Summary.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'History.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
   return ctx;
 }
 

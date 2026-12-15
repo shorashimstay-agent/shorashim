@@ -164,6 +164,7 @@ function getBooking_(ref, id) {
   if (!x) return { ok: false, error: 'not_found' };
   var card = resultOf_(x);
   if (x.kind === 'cancelled') {
+    card.historyKeys = [x.ref, x.id].filter(Boolean);
     card.cancelledAt = x.row.cancelledAt;
     card.price = x.row.price;
     card.cancelledBy = x.row.by;
@@ -174,7 +175,9 @@ function getBooking_(ref, id) {
   card.phone = req.phone || '';
   card.email = req.email || '';
   card.notes = req.notes || '';
-  card.internalNote = x.props.kind === 'phone' ? x.props.note || '' : '';
+  card.internalNote = internalNoteOf_(x.props);
+  // What the card's history is found by (History.js): the ref, the old alias, this event, the request it came from.
+  card.historyKeys = [x.ref, x.refAlias, x.id, x.props.fromRequestId || ''].filter(Boolean);
   card.adults = req.adults || '';
   card.participants = req.participants || 0;
   card.stayType = req.stayType || '';
@@ -230,6 +233,7 @@ function assignNumber_(id) {
     if (patch.description) patch.description = numberedDescription_(item.description, ref);
     calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, patch));
     logEvent_('booking.numbered', { ref: ref, id: item.iCalUID, why: current ? 'was ' + current : '' }, 'console');
+    historyAdd_(ref, item.iCalUID, 'הוקצה מספר', 'מספר', current, ref);
     // An unfinished summary's marker follows the booking to its new number.
     var store = PropertiesService.getScriptProperties();
     var marker = current ? store.getProperty(SUMMARY_PENDING_PREFIX + current) : null;
