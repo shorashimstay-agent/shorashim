@@ -251,7 +251,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'כמה זמן המידע נשמר',
           body: [
-            'בקשה שנדחתה נמחקת מהיומן מיד עם הדחייה. בקשה שאושרה הופכת להזמנה ביומן, ונשמרת כל עוד היא נדרשת לניהול האירוח ולחובותינו לפי דין, למשל לצורכי הנהלת חשבונות. עותק של סיכום ההזמנה שנשלח בדוא"ל נשמר בתיבת הדוא"ל שלנו כל עוד אנחנו שומרים את רישומי ההזמנות לצורך ניהול האירוח וחובותינו לפי דין, גם אם ההזמנה בוטלה.',
+            'בקשה שנדחתה נמחקת מהיומן מיד עם הדחייה. בקשה שאושרה הופכת להזמנה ביומן, ונשמרת כל עוד היא נדרשת לניהול האירוח ולחובותינו לפי דין, למשל לצורכי הנהלת חשבונות. עותקים של הודעות הדוא"ל שנשלחו לאורחים (תזכורות וסיכומי הזמנה) נשמרים בתיבת הדוא"ל שלנו, גם אם הבקשה נדחתה או ההזמנה בוטלה, ואינם נמחקים אוטומטית. אפשר לבקש מאיתנו למחוק אותם, כמתואר בסעיף הזכויות.',
             'לצורך מניעת ספאם, מספר הטלפון נשמר זמנית במערכת עד 6 שעות לאחר שליחת הבקשה. פרטי ההחלטה על בקשה (שם, טלפון, תאריכים ומקור הקמפיין) מוצגים בגיליון הניהול שלנו עד 3 ימים.',
             'תקופות השמירה של כלי השיווק והפרסום מפורטות בסעיף שלהם.',
           ],
@@ -364,7 +364,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
         {
           heading: 'How long we keep it',
           body: [
-            'A declined request is deleted from our calendar as soon as it is declined. An approved request becomes a booking in our calendar and is kept for as long as we need it to manage the stay and to meet our legal obligations, such as accounting. The copy of the booking summary sent by email is kept in our mailbox for as long as we keep booking records to manage stays and meet our legal obligations, including when a booking is cancelled.',
+            'A declined request is deleted from our calendar as soon as it is declined. An approved request becomes a booking in our calendar and is kept for as long as we need it to manage the stay and to meet our legal obligations, such as accounting. Copies of emails sent to guests (reminders and booking summaries) are kept in our mailbox, including when a request is declined or a booking is cancelled, and are not deleted automatically. You can ask us to delete them, as described in the rights section.',
             'To prevent spam, your phone number is kept temporarily for up to 6 hours after you send a request. The details of a decision on a request (name, phone, dates and campaign source) are shown in our admin sheet for up to 3 days.',
             'How long the marketing and advertising tools keep information is set out in their section.',
           ],
