@@ -294,12 +294,11 @@ function testHistory_(op) {
 }
 
 /**
- * Removes the suite's rows from the tab and the pending keys: by the refs and ids it gives, and, with a
- * tag, by the refs of the decided requests and the cancellation lines whose name holds the tag (their
- * events are gone). Run before those lists are pruned.
+ * The keys a staging prune removes rows by: the refs and ids the suite gives, and, with a tag, the
+ * refs of the decided requests and the refs and event ids of the cancellation lines whose name holds
+ * the tag (their events are gone). Shared by the history's and the payments' prunes.
  */
-function testPruneHistory_(keys, tag) {
-  if (!CONFIG.adminSheetId) return { ok: false, error: 'no_sheet' };
+function testKeys_(keys, tag) {
   var want = {};
   (keys || []).forEach(function (k) {
     if (k) want[String(k)] = true;
@@ -319,6 +318,16 @@ function testPruneHistory_(keys, tag) {
       });
     }
   }
+  return want;
+}
+
+/**
+ * Removes the suite's rows from the tab and the pending keys, by testKeys_. Run before the decisions
+ * and the cancellation lines are pruned.
+ */
+function testPruneHistory_(keys, tag) {
+  if (!CONFIG.adminSheetId) return { ok: false, error: 'no_sheet' };
+  var want = testKeys_(keys, tag);
   var store = PropertiesService.getScriptProperties();
   var dropped = 0;
   pendingHistory_().forEach(function (r) {

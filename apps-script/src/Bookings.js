@@ -56,11 +56,14 @@ function searchFold_(s) {
     .toLowerCase();
 }
 
-/** A booking's status, derived (never stored). */
+/**
+ * A booking's status, derived (never stored). It ends (`הסתיימה`) the day after checkout: `end` is
+ * the checkout day, which is still the stay's (P6; the console's lists split the same way).
+ */
 function bookingStatus_(kind, end, today, expired) {
   if (kind === 'request') return expired ? 'פג תוקף' : 'ממתינה לאישור';
   if (kind === 'cancelled') return 'בוטלה';
-  return end <= today ? 'הסתיימה' : 'מאושרת';
+  return end < today ? 'הסתיימה' : 'מאושרת';
 }
 
 /** The rows of the cancellations log as objects (the log is the only record of a cancelled booking). */
@@ -72,9 +75,15 @@ function cancelledRows_() {
     return [];
   }
   if (!sheet || sheet.getLastRow() < 2) return [];
-  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, CANCEL_COLUMNS.length).getDisplayValues();
+  // A tab from before P6 may be narrower than the columns it has now: the missing cells read as empty.
+  var width = Math.min(CANCEL_COLUMNS.length, sheet.getMaxColumns());
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getDisplayValues();
   return values.map(function (r) {
-    return { cancelledAt: r[0], ref: r[1], name: r[2], stayLabel: r[5], start: r[6], end: r[7], nights: r[8], price: r[9], by: r[11], id: r[15] };
+    var cell = function (i) {
+      return r[i] === undefined ? '' : r[i];
+    };
+    // feeText, priceAmount, feeAmount and paidAtCancel (P6) give a cancelled booking's money (Payments.js).
+    return { cancelledAt: r[0], ref: r[1], name: r[2], stayLabel: r[5], start: r[6], end: r[7], nights: r[8], price: r[9], by: r[11], feeText: cell(12), id: cell(15), priceAmount: cell(16), feeAmount: cell(17), paidAtCancel: cell(18) };
   });
 }
 
@@ -127,8 +136,23 @@ function resultOf_(x) {
 }
 
 /**
+ * A result's payment label (P6), from the paid totals read once for the whole search: a booking that
+ * takes payments gets its payment status, a cancelled one its credit, fee owed or "סגורה". Requests,
+ * closings and events made by hand in Google Calendar get none.
+ */
+function paymentLabelOf_(x, paid) {
+  if (x.kind === 'booking' && payable_(x.props)) return paymentStatus(priceOf_(x.req, x.props).amount, paid.paid[x.id] || 0);
+  if (x.kind === 'cancelled' && x.id) {
+    var m = cancelMoneyOf_(x.row, paid.has[x.id] || []);
+    return m.label ? { key: m.key, label: m.label, tone: m.tone } : null;
+  }
+  return null;
+}
+
+/**
  * Search by number (new or "SH-…", exact) or by a full or partial name. At most SEARCH_MAX results,
- * nearest stays first.
+ * nearest stays first, each with its booking status and payment label (none when the ledger could
+ * not be read: `paymentsError`).
  */
 function searchBookings_(q) {
   var query = String(q || '').trim();
@@ -149,7 +173,25 @@ function searchBookings_(q) {
   hits.sort(function (a, b) {
     return distance(a) - distance(b);
   });
-  return { ok: true, results: hits.slice(0, SEARCH_MAX).map(resultOf_), more: hits.length > SEARCH_MAX };
+  var shown = hits.slice(0, SEARCH_MAX);
+  var paid = null;
+  if (shown.some(function (x) { return x.kind !== 'request'; })) {
+    try {
+      paid = paidByEvent_();
+    } catch (err) {
+      console.error('payments not read for the search', err);
+    }
+  }
+  return {
+    ok: true,
+    results: shown.map(function (x) {
+      var out = resultOf_(x);
+      if (paid) out.payment = paymentLabelOf_(x, paid);
+      return out;
+    }),
+    more: hits.length > SEARCH_MAX,
+    paymentsError: !paid && shown.some(function (x) { return x.kind !== 'request'; }),
+  };
 }
 
 /** The booking card, read-only: everything about one booking, request or cancelled booking. */
@@ -169,6 +211,11 @@ function getBooking_(ref, id) {
     card.price = x.row.price;
     card.cancelledBy = x.row.by;
     card.nights = x.row.nights;
+    // P6: the fee fixed at cancellation, what is paid now, and the credit or the fee owed. A refund can
+    // still be recorded on it (a line without its event id cannot take payments).
+    card.feeText = x.row.feeText;
+    card.payable = !!x.id;
+    if (card.payable) cardPayments_(card, { kind: 'cancelled', id: x.id, ref: x.ref, row: x.row });
     return { ok: true, booking: card };
   }
   var req = x.req;
@@ -205,6 +252,13 @@ function getBooking_(ref, id) {
     card.priceAgreed = !!agreedNow;
   }
   card.numbered = isNumericRef_(x.ref);
+  // P6: the card's money. A website or phone booking takes payments; requests (a deposit is recorded
+  // once approved) and events made by hand in Google Calendar don't.
+  card.payable = x.kind === 'booking' && payable_(x.props);
+  if (card.payable) {
+    card.priceLines = priceLines({ req: x.req, range: itemRange_(x.item), pricing: pricingOf_(x.props), estimate: Number(x.req.estimate) || 0, consoleBooking: x.props.source === 'console' });
+    cardPayments_(card, { kind: 'booking', id: x.id, ref: x.ref, price: priceOf_(x.req, x.props) });
+  }
   var pendingNow = pendingSummaries_();
   card.summaryPending = !!((x.ref && pendingNow[x.ref]) || (x.refAlias && pendingNow[x.refAlias]));
   card.whatsapp = req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', ') : '';

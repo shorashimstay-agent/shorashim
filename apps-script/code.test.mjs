@@ -20,6 +20,7 @@ function load(globals = {}) {
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Summary.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Mail.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/History.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(here, 'src/Payments.js'), 'utf8'), ctx);
   return ctx;
 }
 
