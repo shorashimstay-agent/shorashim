@@ -324,15 +324,14 @@ export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<str
       log.push(`deleted ${key} event "${ev.summary}"`);
     }
   }
+  // The change history (P4): the events just deleted, and (by the tag) the declined and cancelled ones,
+  // found through the decisions list and the cancellation lines, so before those are pruned.
+  const history = await webApp(cfg).pruneHistory([...refs, ...ids], tag);
+  if (history.ok === false) log.push(`LEFT OVER: history rows (the backend answered ${history.error})`);
+  else if (history.removed || history.dropped) log.push(`removed ${history.removed + history.dropped} history row(s)`);
   if (refs.size) {
     const pruned = await webApp(cfg).pruneDecisions([...refs]);
     log.push(`pruned ${pruned.removed} decision(s)`);
-  }
-  // The change history (P4) of the suite's requests and bookings, in the tab and still pending.
-  if (refs.size || ids.size) {
-    const history = await webApp(cfg).pruneHistory([...refs, ...ids]);
-    if (history.ok === false) log.push(`LEFT OVER: history rows (the backend answered ${history.error})`);
-    else if (history.removed || history.dropped) log.push(`removed ${history.removed + history.dropped} history row(s)`);
   }
   // Cancelled test bookings have no event left; their only trace is a ביטולים line.
   const cancelled = await webApp(cfg).pruneCancellations(tag);

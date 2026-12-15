@@ -27,6 +27,7 @@ function load({ now = T0 } = {}) {
     Charset: { UTF_8: 'UTF_8' },
     computeHmacSha256Signature: (value, key) => Array.from(createHmac('sha256', key).update(value, 'utf8').digest(), (b) => (b > 127 ? b - 256 : b)),
     base64EncodeWebSafe: (bytes) => Buffer.from(bytes.map((b) => b & 255)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
+    getUuid: () => Math.random().toString(16).slice(2).padEnd(12, '0'),
   };
   const ScriptApp = {
     getProjectTriggers: () => triggers.slice(),
@@ -45,6 +46,7 @@ function load({ now = T0 } = {}) {
       getScriptProperties: () => ({
         getProperty: (key) => (props.has(key) ? props.get(key) : null),
         getProperties: () => Object.fromEntries(props),
+        getKeys: () => [...props.keys()],
         setProperty: (key, value) => props.set(key, String(value)),
         deleteProperty: (key) => props.delete(key),
       }),
@@ -392,4 +394,15 @@ test('review round 3: the greeting repeats a name only when it is letters, never
   assert.doesNotMatch(he.text, /evil/);
   const en = ctx.holdReminderMessage('en', { name: 'www.x.co', dates: 'd', holdEndTime: '10:00', ref: 'SH-1' }, 'email');
   assert.match(en.text, /^Hi,\n/);
+});
+
+test('the WhatsApp outcome goes to the history once per change, in Hebrew; an unknown request adds none', () => {
+  const h = load();
+  h.request('ccc@google.com', { ref: '1077' });
+  const rows = () => [...h.props].filter(([k]) => k.startsWith('hist:')).map(([, v]) => JSON.parse(v));
+  h.ctx.reminderResult_('ccc@google.com', 'unconfirmed', '');
+  h.ctx.reminderResult_('ccc@google.com', 'unconfirmed', '');
+  h.ctx.reminderResult_('ccc@google.com', 'sent', '');
+  h.ctx.reminderResult_('nobody@google.com', 'failed', '');
+  assert.deepEqual(rows().map((r) => [r.ref, r.new, r.actor]), [['1077', 'לא ודאי שנשלחה', 'מערכת'], ['1077', 'נשלחה', 'מערכת']]);
 });
