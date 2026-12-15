@@ -1780,11 +1780,12 @@
   function loadHistory(b) {
     state.cardHistory = null;
     var keys = b.historyKeys || [];
+    var seq = state.historySeq = (state.historySeq || 0) + 1; // only the newest load is shown
     call('getHistory', { args: { keys: keys } }).then(function (res) {
-      if (state.card !== b) return;
+      if (state.card !== b || seq !== state.historySeq) return;
       state.cardHistory = res.ok ? res.history : { error: true };
       showHistory();
-    }, function () { if (state.card === b) { state.cardHistory = { error: true }; showHistory(); } });
+    }, function () { if (state.card === b && seq === state.historySeq) { state.cardHistory = { error: true }; showHistory(); } });
   }
   // Only the history part is redrawn when it arrives: the owner's focus, caret and typing are untouched.
   function showHistory() {
@@ -1826,7 +1827,7 @@
             else if (res.error === 'invalid') { ed.error = 'ההערה ארוכה מדי (עד 450 תווים).'; ed.requestId = requestId(); ed.sentText = undefined; }
             else if (res.error === 'network' || res.error === 'in_progress') ed.error = 'לא ידוע אם נשמר. בדקו בעוד רגע.';
             else { ed.error = 'לא הצלחנו לשמור. נסו שוב.'; ed.requestId = requestId(); ed.sentText = undefined; }
-            renderCard(); announce(ed.error); focusFirst('#note-text');
+            renderCard(); focusFirst('#note-text'); // the role=alert line announces it
           });
         return;
       }
@@ -1854,7 +1855,7 @@
         else state.cardNote = res.error === 'in_progress' ? 'ההקצאה עוד מתבצעת. רעננו בעוד רגע ובדקו.' : 'לא הצלחנו להקצות מספר. נסו שוב.';
         renderCard();
         announce(state.cardNote);
-        focusFirst('#booking-card [data-card="close"]');
+        focusFirst(state.noteEdit ? '#note-text' : '#booking-card [data-card="close"]'); // typing a note: stay there
         if (res.ok) { load(true); loadHistory(b); }
       });
     }
