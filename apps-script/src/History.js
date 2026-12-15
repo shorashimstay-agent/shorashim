@@ -168,30 +168,38 @@ function historyOf_(keys) {
   keys.filter(Boolean).forEach(function (k) {
     want[String(k)] = true;
   });
-  var rows = [];
+  // Pending rows first: a flush between the two reads then moves rows into the tab, never out of both.
+  var rows = pendingHistory_().filter(function (r) {
+    return want[r.ref] || want[r.eventId];
+  });
   if (CONFIG.adminSheetId) {
     try {
       var sheet = SpreadsheetApp.openById(CONFIG.adminSheetId).getSheetByName(HISTORY_TAB);
       if (sheet && sheet.getLastRow() > 1) {
         var seen = {};
+        var found = [];
         Object.keys(want).forEach(function (k) {
           sheet.getRange(2, 4, sheet.getLastRow() - 1, 2).createTextFinder(k).matchEntireCell(true).findAll().forEach(function (cell) {
             var r = cell.getRow();
-            if (seen[r]) return;
+            if (!seen[r]) found.push(r);
             seen[r] = true;
-            var v = sheet.getRange(r, 1, 1, HISTORY_COLUMNS.length).getDisplayValues()[0];
-            rows.push({ id: v[0], ts: v[1], ref: v[3], eventId: v[4], actor: v[5], action: v[6], field: v[7], old: v[8], new: v[9] });
           });
         });
+        if (found.length) {
+          // One read of the block that holds them, not one call per row.
+          var lo = Math.min.apply(null, found);
+          var block = sheet.getRange(lo, 1, Math.max.apply(null, found) - lo + 1, HISTORY_COLUMNS.length).getDisplayValues();
+          found.forEach(function (r) {
+            var v = block[r - lo];
+            rows.push({ id: v[0], ts: v[1], ref: v[3], eventId: v[4], actor: v[5], action: v[6], field: v[7], old: v[8], new: v[9] });
+          });
+        }
       }
     } catch (err) {
       console.error('history not read', err);
       partial = true;
     }
   }
-  pendingHistory_().forEach(function (r) {
-    if (want[r.ref] || want[r.eventId]) rows.push(r);
-  });
   var byId = {};
   var once = {};
   var out = [];

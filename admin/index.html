@@ -485,6 +485,7 @@
     document.body.classList.add('locked-out');
     document.querySelectorAll('.screen, #health-panel').forEach(function (s) { s.hidden = true; });
     $('login').hidden = false;
+    if ($('name-banner')) $('name-banner').hidden = true;
     $('login-error').innerHTML = message ? '<div class="banner err">' + esc(message) + '</div>' : '';
     $('password').value = '';
     $('password').focus();
@@ -1757,7 +1758,7 @@
         '<p class="hint" id="note-help"><span id="note-count">' + e.text.length + '</span>/450 · האורח/ת לא רואה את ההערה.</p>' +
         (e.error ? '<p class="warnline" role="alert">' + esc(e.error) + '</p>' : '') +
         '<div class="actions two"><button type="button" class="btn primary" data-note="save"' + (e.busy ? ' aria-disabled="true"' : '') + '>' + (e.busy ? 'שומרים…' : 'שמירה') + '</button>' +
-        '<button type="button" class="btn quiet" data-note="cancel">ביטול</button></div></div>';
+        '<button type="button" class="btn quiet" data-note="cancel"' + (e.busy ? ' aria-disabled="true"' : '') + '>ביטול</button></div></div>';
     }
     return '<div class="note">הערה פנימית: ' + (b.internalNote ? esc(b.internalNote) : '<span class="what">אין</span>') +
       ' <button type="button" class="btn quiet" data-note="edit">' + (b.internalNote ? 'עריכה' : 'הוספה') + '</button></div>';
@@ -1802,7 +1803,7 @@
     if (noteBtn && state.card) {
       var b = state.card, act = noteBtn.getAttribute('data-note');
       if (act === 'edit') { state.noteEdit = { id: b.id, text: b.internalNote || '', shown: b.internalNote || '', requestId: requestId() }; renderCard(); focusFirst('#note-text'); return; }
-      if (act === 'cancel') { state.noteEdit = null; renderCard(); focusFirst('#booking-card [data-note="edit"]'); return; }
+      if (act === 'cancel') { if (state.noteEdit && state.noteEdit.busy) return; state.noteEdit = null; renderCard(); focusFirst('#booking-card [data-note="edit"]'); return; }
       if (act === 'save' && state.noteEdit && !state.noteEdit.busy) {
         var ed = state.noteEdit;
         ed.busy = true; ed.error = '';
