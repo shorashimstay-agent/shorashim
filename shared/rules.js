@@ -1724,10 +1724,11 @@ export function editForm(req, range) {
     extraNights: bride ? derivedNights(req, range) : 0,
     adults: Number(req.adults) || 0,
     participants: bride ? Number(req.participants) || 0 : 0,
-    name: String(req.name || ''),
-    phone: String(req.phone || ''),
-    email: String(req.email || ''),
-    notes: String(req.notes || ''),
+    // As validateEdit reads the target: trimmed, line breaks as \n, so untouched fields never differ.
+    name: String(req.name || '').trim(),
+    phone: String(req.phone || '').trim(),
+    email: String(req.email || '').trim(),
+    notes: String(req.notes || '').replace(/\r\n?/g, '\n').trim(),
   };
 }
 
@@ -1761,7 +1762,7 @@ export function validateEdit(current, changes, opts) {
   var next = {};
   EDIT_FIELDS.forEach(function (k) {
     var v = changes[k] === undefined || changes[k] === null ? cur[k] : changes[k];
-    next[k] = typeof cur[k] === 'number' ? (v === '' ? 0 : Number(v)) : String(v).trim();
+    next[k] = typeof cur[k] === 'number' ? (v === '' ? 0 : Number(v)) : String(v).replace(/\r\n?/g, '\n').trim();
   });
   var changed = EDIT_FIELDS.filter(function (k) {
     return String(next[k]) !== String(cur[k]);

@@ -300,3 +300,11 @@ test('a wedding night moved or lengthened stays at its agreed flat price, even w
     assert.deepEqual([p.needs, p.pricing.final], ['', 1150], 'not price_needed');
   }
 });
+
+test('untouched fields with spaces or CRLF line breaks are not changes', () => {
+  const req = { stayType: 'couple', checkIn: '2027-03-09', checkOut: '2027-03-11', adults: 2, name: ' דנה ', phone: '0501234567 ', email: '', notes: 'שורה\r\nשנייה ', ref: '1' };
+  const f = editForm(req, r('2027-03-09', '2027-03-11'));
+  assert.deepEqual([f.name, f.phone, f.notes], ['דנה', '0501234567', 'שורה\nשנייה']);
+  const v = validateEdit({ req, range: r('2027-03-09', '2027-03-11'), shape: '' }, { ...f, notes: 'שורה\r\nשנייה' }, { today: '2027-01-01', now: '2027-01-01T10:00' });
+  assert.deepEqual([...v.changed], []);
+});
