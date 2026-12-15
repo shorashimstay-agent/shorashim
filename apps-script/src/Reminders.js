@@ -118,8 +118,9 @@ function armReminderTrigger_() {
       if (earliest === armed) return;
       deleteReminderTriggers_();
       if (earliest) {
-        // An email already overdue (the handler failed) is retried in a minute, not in a tight loop.
-        ScriptApp.newTrigger(REMINDER_TRIGGER).timeBased().at(new Date(Math.max(earliest, Date.now() + 60000))).create();
+        // An email already overdue (the handler failed, e.g. Calendar is down) is retried in 10
+        // minutes, not in a tight loop; the 10-minute timer may catch it sooner.
+        ScriptApp.newTrigger(REMINDER_TRIGGER).timeBased().at(new Date(earliest > Date.now() ? earliest : Date.now() + 10 * 60000)).create();
         props.setProperty(REMINDER_ARMED_KEY, String(earliest));
       } else {
         props.deleteProperty(REMINDER_ARMED_KEY);

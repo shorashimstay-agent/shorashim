@@ -290,7 +290,7 @@ test('a handler that keeps failing re-arms a minute later, not in a tight loop',
   h.ctx.MailApp.sendEmail = () => { throw new Error('Service invoked too many times'); };
   h.ctx.reminderUpdate_ = () => { throw new Error('boom'); };
   h.ctx.onHoldReminderDue();
-  assert.ok(h.triggers.every((t) => t.at >= h.clock.now + 60000));
+  assert.ok(h.triggers.every((t) => t.at >= h.clock.now + 10 * 60000), 'retried in 10 minutes, not every minute');
 });
 
 test('the reminder settings are valid and the call number has one source', () => {
@@ -354,4 +354,18 @@ test('review round 1: a bare "failed" result is refused; a line stuck in sending
   assert.equal(h.ctx.botSameText_('abc', 'abc'), true);
   assert.equal(h.ctx.botSameText_('abc', 'abd'), false);
   assert.equal(h.ctx.botSameText_('abc', 'abcd'), false);
+});
+
+test('review round 3: the greeting repeats a name only when it is letters, never a link or other chosen text', () => {
+  const { ctx } = load();
+  assert.equal(ctx.greetingName('דנה כהן'), 'דנה');
+  assert.equal(ctx.greetingName("O'Brien Smith"), "O'Brien");
+  assert.equal(ctx.greetingName('https://evil.example/x'), '');
+  assert.equal(ctx.greetingName('www.x.co לחצו'), '');
+  assert.equal(ctx.greetingName('<b>x</b>'), '');
+  const he = ctx.holdReminderMessage('he', { name: 'https://evil.example/x', dates: 'd', holdEndTime: '10:00', ref: 'SH-1' });
+  assert.match(he.text, /^שלום, כאן שורשים/);
+  assert.doesNotMatch(he.text, /evil/);
+  const en = ctx.holdReminderMessage('en', { name: 'www.x.co', dates: 'd', holdEndTime: '10:00', ref: 'SH-1' }, 'email');
+  assert.match(en.text, /^Hi,\n/);
 });
