@@ -331,12 +331,13 @@ function stayOf_(item) {
 }
 
 /**
- * The nights a stored stay's guest stays (stayNights): a bride package's own, a couple stay's the
- * event's (which the owner may have stretched); the event's for anything else.
+ * The nights a stored stay's guest stays (stayNights): a bride package's own plus the nights derived
+ * from its event (extra nights after it, P5), a couple stay's the event's (which the owner may have
+ * stretched); the event's for anything else.
  */
 function stayedNights_(req, range) {
   var type = STAY_TYPES[req.stayType];
-  return type && type.wedding ? stayNights(req.stayType, req.checkIn, '') : range.nights;
+  return type && type.wedding ? stayNights(req.stayType, req.checkIn, '') + derivedNights(req, range) : range.nights;
 }
 
 function itemRange_(item) {
@@ -978,7 +979,8 @@ function recordDecision_(result, req, campaignSource) {
 /**
  * A website booking's private properties: the request (notes in their own property), its number as an
  * index (`ref`, which the Calendar API can filter on), the campaign tag when there is one, and the
- * pricing when the owner set an agreed price on approval.
+ * pricing when the owner set an agreed price on approval, in P5's shape: the agreed price is the
+ * base, so nights and services added later go on top of it.
  */
 function bookingPrivate_(req, campaignRaw, agreedPrice, internalNote, fromRequestId) {
   var parts = splitRequest_(req);
@@ -987,9 +989,7 @@ function bookingPrivate_(req, campaignRaw, agreedPrice, internalNote, fromReques
   if (fromRequestId) priv.fromRequestId = String(fromRequestId);
   if (parts.notes) priv.notes = parts.notes;
   if (campaignOf_(campaignRaw)) priv.campaign = campaignRaw;
-  if (Number(agreedPrice) > 0) {
-    priv.pricing = JSON.stringify({ base: Number(req.estimate) || 0, extras: [], discountPct: 0, manualPrice: Number(agreedPrice), final: Number(agreedPrice), agreed: true });
-  }
+  if (Number(agreedPrice) > 0) priv.pricing = JSON.stringify(createPricing(Number(agreedPrice), 0));
   return priv;
 }
 
@@ -1094,6 +1094,10 @@ function adminData_() {
       // The host's internal note (P4), apart from the guest's notes.
       internalNote: internalNoteOf_(props),
       estimate: req.estimate || 0,
+      // The price agreed on the phone while the request waits (P5, a shared property): the approval
+      // card starts from it. And the hash the request's limited edit is checked against.
+      agreedPrice: sharedAgreedPrice_(props),
+      hash: requestHash_(props),
       createdAt: createdAt,
       whatsapp: req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', קיבלנו את בקשת ההזמנה שלך בשורשים') : '',
       campaign: campaignLabel(campaignOf_(props.campaign)),
@@ -1134,6 +1138,7 @@ function adminData_() {
     var startsAt = itemSpanEvent_(item).start;
     var cancellable = isCancellable_(item, props) && nowLocal < startsAt;
     var confirmed = bookingConfirmed_(item, props);
+    var price = priceOf_(req, props);
     return {
       id: item.iCalUID,
       title: item.summary || '',
@@ -1158,7 +1163,7 @@ function adminData_() {
       // cancelFees is what the terms set if the guest cancels now, and if we do.
       cancellable: cancellable,
       confirmedAt: confirmed,
-      cancelFees: cancellable ? cancelFees_(startsAt, confirmed, nowLocal, req.estimate) : null,
+      cancelFees: cancellable ? cancelFees_(startsAt, confirmed, nowLocal, price.amount) : null,
       stayType: req.stayType || '',
       stayLabel: stayLabel(req.stayType),
       adults: req.adults || '',
@@ -1171,8 +1176,13 @@ function adminData_() {
       notes: req.notes || '',
       internalNote: internalNoteOf_(props),
       estimate: req.estimate || 0,
-      // The price agreed on approval (website bookings), shown like a phone booking's price.
+      // The price agreed on approval (website bookings), shown like a phone booking's price. Kept for
+      // the console page from before P5; the page now shows priceNow (agreed or an estimate).
       agreedPrice: agreedOf_(props),
+      priceNow: price.amount,
+      priceAgreed: price.agreed,
+      // A manual booking's origin (P5): whatsapp or other; a phone booking has none.
+      origin: props.source === 'console' && props.kind === 'phone' ? String(props.origin || '') : '',
       ref: String(props.ref || req.ref || ''),
       // The summary email was started and never finished (an execution that died mid-send).
       summaryPending: !!(pendingSummary[String(props.ref || req.ref || '')] || (props.refAlias && pendingSummary[props.refAlias])),
@@ -1279,7 +1289,7 @@ function syncAdminSheet_() {
         b.when[0],
         b.when[1],
         b.nights,
-        BOOKING_SOURCE_LABELS[b.kind] || 'ידני',
+        (b.origin && ORIGINS[b.origin]) || BOOKING_SOURCE_LABELS[b.kind] || 'ידני',
         b.stayLabel,
         guestsCell_(b),
         text_(b.phone),
@@ -1356,6 +1366,14 @@ function consoleCall_(body) {
     return { ok: true, history: historyOf_(keys) };
   }
   if (body.op === 'getBooking') return getBooking_(body.args && body.args.ref, body.id);
+  // Editing (Editing.js): the read-only preview, the booking's edit and a pending request's.
+  if (body.op === 'checkEdit') return checkEdit_(String(body.id || ''), body.args || {});
+  if (body.op === 'updateBooking') return consoleOnce_('updateBooking', body.args && body.args.requestId, function () {
+    return logConsole_('updateBooking', body.id, updateBooking_(String(body.id || ''), body.args || {}));
+  });
+  if (body.op === 'updateRequest') return consoleOnce_('updateRequest', body.args && body.args.requestId, function () {
+    return logConsole_('updateRequest', body.id, updateRequest_(String(body.id || ''), body.args || {}));
+  });
   if (body.op === 'assignNumber') return consoleOnce_('assignNumber', body.args && body.args.requestId, function () {
     return logConsole_('assignNumber', body.id, assignNumber_(String(body.id || '')));
   });
@@ -1596,8 +1614,11 @@ function consoleOnce_(op, requestId, fn) {
   return result;
 }
 
-/** The event that stores a validated closing. */
-function closingEvent_(c, ref) {
+/**
+ * The event that stores a validated closing. A manual (phone) booking also stores its `pricing` (P5
+ * shape, from createPricing) and its origin, all private.
+ */
+function closingEvent_(c, ref, pricing) {
   var props = { source: 'console', kind: c.kind, createdAt: new Date().toISOString() };
   // The note is a private property: Google copies shared properties to invited guests' events. A phone
   // booking's note is its internal note (P4); closings and holds keep `note`.
@@ -1628,17 +1649,22 @@ function closingEvent_(c, ref) {
     end: c.end,
     nights: stayNights(c.stayType, c.start, c.end),
     adults: c.adults,
-    participants: 0,
+    participants: c.participants || 0,
     name: c.name,
     phone: c.phone,
     email: c.email,
     notes: '',
-    estimate: c.price,
+    // A console booking's estimate is its agreed price (older readers and the WhatsApp texts use it).
+    estimate: pricing ? Number(pricing.final) || 0 : c.price,
     ref: ref,
   };
   // Private: the guest may be invited, and attendees can see shared properties. The ref is an index.
   priv.request = splitRequest_(req).request;
   if (ref) priv.ref = String(ref);
+  if (pricing) priv.pricing = JSON.stringify(pricing);
+  // Where it came from: kept only for WhatsApp and other sources; a phone booking needs none.
+  if (c.origin && c.origin !== 'phone') priv.origin = c.origin;
+  if (c.originNote) priv.originNote = c.originNote;
   var booking = {
     summary: 'שורשים · ' + c.name,
     description: guestDescription_(req),
@@ -1656,11 +1682,24 @@ function closingEvent_(c, ref) {
  * active request holds and console holds), creates the event under the script lock, and rewrites
  * the website's availability snapshot before answering, so the site shows the nights as taken
  * within about a minute. args.replaceId turns that console hold into this closing.
+ * A manual booking (kind phone, "הזמנה ידנית" since P5) is priced here: the typed price, or with
+ * args.useListPrice the list's own quote for the stay, as the agreed base, less the discount. The
+ * price list is read before the script lock (currentPrices_ may take it).
  */
 function closeDates_(args) {
   var check = validateBlock(args, today_());
   if (!check.ok) return { ok: false, error: 'invalid', fields: check.errors };
   var c = check.value;
+  var pricing = null;
+  if (c.kind === 'phone') {
+    var base = c.price;
+    if (c.useListPrice) {
+      var quoted = stayQuote(currentPrices_('').prices, { stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end, adults: c.adults }, { start: c.start, end: c.end });
+      base = quoted && quoted.price !== null ? quoted.price : 0;
+    }
+    pricing = createPricing(base, c.discountPct);
+    if (pricing.final !== null && pricing.final > PHONE_PRICE_MAX) return { ok: false, error: 'invalid', fields: { price: 'invalid' } };
+  }
   var replace = String(args.replaceId || '');
   var replaced = null;
   var lock = LockService.getScriptLock();
@@ -1675,7 +1714,7 @@ function closeDates_(args) {
     var conflicts = conflictsFor_(closingSpan_(c), { expireStale: true, excludeId: replace || undefined });
     if (conflicts.length) return { ok: false, error: 'unavailable', nights: conflicts };
     var ref = c.kind === 'phone' ? newRef_() : '';
-    var event = closingEvent_(c, ref);
+    var event = closingEvent_(c, ref, pricing);
     assertEventFits_(event);
     var query = { fields: 'id,iCalUID', sendUpdates: c.kind === 'phone' && c.email ? 'all' : 'none' };
     created = calendarCall_(calendarRequest_('bookings', 'post', '', query, event));
@@ -1690,19 +1729,26 @@ function closeDates_(args) {
   if (c.kind === 'phone') result.stay = closingSpan_(c);
   if (c.kind === 'hold') result.expiresAt = event.extendedProperties.shared.expiresAt;
   if (c.kind === 'phone') {
-    historyAdd_(ref, created.iCalUID, 'הזמנה טלפונית נשמרה');
+    // The origin's kind only, never its note (the note may name someone).
+    historyAdd_(ref, created.iCalUID, 'הזמנה ידנית נשמרה', 'מקור', '', ORIGINS[c.origin] || ORIGINS.phone);
     if (c.email) historyAdd_(ref, created.iCalUID, 'זימון ליומן נשלח');
     result.ref = ref;
     result.invited = !!c.email;
     var phoneDates = STAY_TYPES[c.stayType].label + ', ' + stayDatesShort_({ stayType: c.stayType, checkIn: STAY_TYPES[c.stayType].wedding ? addDays(c.end, -1) : c.start, checkOut: c.end });
     // The facts and a friendly line (guest communication stays clean, user decision 15.12.2026).
-    // With a price the booking is set; without one the dates are held, as the summary email says too.
-    result.whatsapp = waLink_(c.phone, Number(c.price) > 0
+    // With a price the booking is set; without one the dates are held, as the summary email says too:
+    // both from the price stored, not the typed field.
+    var stored = priceOf_(requestOf_(event.extendedProperties.private), { source: 'console', pricing: event.extendedProperties.private.pricing });
+    result.priceNow = stored.amount;
+    result.priceAgreed = stored.agreed;
+    result.whatsapp = waLink_(c.phone, stored.agreed
       ? 'שלום ' + c.name + ', ההזמנה שלכם בשורשים נקבעה (' + phoneDates + '). מחכים לכם!'
       : 'שלום ' + c.name + ', שמרנו עבורכם את התאריכים בשורשים (' + phoneDates + '). מחכים לכם!');
     // The summary only when the owner ticked it; an older console page sends no flag and gets none.
     if (c.email && args.sendSummary === true) {
       // From the event body just written: a re-read that fails must not turn a saved booking into an error.
+      // Its id goes with it, so the summary's history row belongs to this booking.
+      event.iCalUID = created.iCalUID;
       var sent = sendBookingSummary_(event, 'console');
       result.emailed = !!sent.emailed;
       if (!sent.emailed) result.emailError = sent.error || 'send';
@@ -1782,8 +1828,8 @@ function feeText_(fee) {
  * Google emails the guest a cancellation (it only can when the booking has an email). The log line
  * is written first, so a cancelled booking always has its record (see the delete's error handling).
  * A stay that has started (check-in time on its first night, stayStartsAt) is refused; shortening
- * one is a separate feature. For a website booking the price is the site's estimate, which the
- * console and the log say.
+ * one is a separate feature. The price is the booking's (priceOf_): agreed, or the site's estimate,
+ * which the console and the log say.
  */
 function cancelBooking_(id, args) {
   args = args || {};
@@ -1794,7 +1840,7 @@ function cancelBooking_(id, args) {
   if (!CONFIG.adminSheetId) return { ok: false, error: 'not_configured' };
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
-  var item, props, req, range, fee, emailed;
+  var item, props, req, range, fee, emailed, price;
   try {
     item = findBooking_(id);
     if (!item) return { ok: false, error: 'not_found' };
@@ -1806,7 +1852,8 @@ function cancelBooking_(id, args) {
     var startsAt = itemSpanEvent_(item).start;
     if (nowLocal >= startsAt) return { ok: false, error: 'started' };
     var confirmed = bookingConfirmed_(item, props);
-    fee = cancellationFee({ startsAt: startsAt, confirmed: confirmed, now: nowLocal, price: Number(req.estimate) || 0, by: args.by });
+    price = priceOf_(req, props);
+    fee = cancellationFee({ startsAt: startsAt, confirmed: confirmed, now: nowLocal, price: price.amount || 0, by: args.by });
     emailed = args.notify && (item.attendees || []).length > 0;
     var log = cancellationsLog_();
     log.appendRow([
@@ -1819,7 +1866,7 @@ function cancelBooking_(id, args) {
       whenCells_(item)[0],
       whenCells_(item)[1],
       stayedNights_(req, range),
-      req.estimate ? text_('₪' + Number(req.estimate).toLocaleString('en-US') + (props.source === 'website' ? ' (הערכה)' : '')) : '',
+      text_(cancelPriceCell_(price, pricingOf_(props))),
       confirmed ? text_(heDate_(confirmed)) : '',
       CANCEL_BY[args.by],
       text_(feeText_(fee)),
@@ -1862,7 +1909,7 @@ function cancelBooking_(id, args) {
   scheduleMirrorRefresh_();
   var name = req.name || item.summary || '';
   // Wedding packages are named by the wedding date, as in the approval message.
-  var dates = STAY_TYPES[req.stayType] && STAY_TYPES[req.stayType].wedding ? stayDatesShort_(req) : heDate_(range.start) + '–' + heDate_(range.end);
+  var dates = STAY_TYPES[req.stayType] && STAY_TYPES[req.stayType].wedding ? stayDatesShort_(req, range) : heDate_(range.start) + '–' + heDate_(range.end);
   var text = args.by === 'us'
     ? 'שלום ' + name + ', לצערנו נאלצנו לבטל את ההזמנה שלך בשורשים (' + dates + '). נשמח לתאם מועד אחר, או להחזיר את מלוא התשלום.'
     : 'שלום ' + name + ', ההזמנה שלך בשורשים (' + dates + ') בוטלה לבקשתך.';
@@ -1880,10 +1927,20 @@ function cancelBooking_(id, args) {
     emailed: emailed,
     fee: fee,
     feeText: feeText_(fee),
-    estimated: props.source === 'website',
+    estimated: price.amount !== null && !price.agreed,
     snapshot: snapshot,
     whatsapp: req.phone ? waLink_(req.phone, text) : '',
   };
+}
+
+/**
+ * The ביטולים line's price cell (its column stays as it was): "₪N (מוסכם)", with the discount noted
+ * when there is one, or "₪N (הערכה)" for a site estimate nobody priced; empty without a price.
+ */
+function cancelPriceCell_(price, pricing) {
+  if (price.amount === null) return '';
+  var pct = pricing && Number(pricing.discountPct) > 0 ? Number(pricing.discountPct) : 0;
+  return '₪' + Number(price.amount).toLocaleString('en-US') + (price.agreed ? ' (מוסכם' + (pct ? ', הנחה ' + pct + '%' : '') + ')' : ' (הערכה)');
 }
 
 /** The ביטולים tab, made with its header the first time it is needed (setup also makes it). */
@@ -2154,23 +2211,40 @@ function withinRateLimit_(phone) {
 // ---------------------------------------------------------------------------
 // Text
 
-function stayLines_(req) {
+/**
+ * The stay's lines for guests and the owner. With `range` (the event's dates) the request is read as
+ * its event says (requestAtEvent): the wedding date, arrival and departure the event has now, and
+ * the real departure and night count of a package with nights added after it. Without one (request
+ * texts, decisions, reminders) the request's own dates.
+ */
+function stayLines_(req, range) {
+  var extra = range ? derivedNights(req, range) : 0;
+  if (range) req = requestAtEvent(req, range);
+  var nightsWord = function (n) {
+    return n === 1 ? 'לילה אחד' : n + ' לילות';
+  };
+  // A package with nights after it leaves on the event's last day, at the wedding night's hour.
+  var stretchedOut = extra ? 'עזיבה: ' + heDate_(range.end) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (' + nightsWord(stayNights(req.stayType, req.checkIn, '') + extra) + ')' : '';
   var lines = ['סוג האירוח: ' + STAY_TYPES[req.stayType].label];
   if (req.stayType === 'bride_day_wedding_night') {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
     lines.push('הגעה: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + ' (יום החתונה' + (fridayNote_(req.checkIn) ? '; ' + fridayNote_(req.checkIn) : '') + ')');
-    lines.push('עזיבה: ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (למחרת החתונה, לילה אחד)');
+    lines.push(stretchedOut || 'עזיבה: ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (למחרת החתונה, לילה אחד)');
   } else if (req.stayType === 'bride_combined') {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
-    lines.push('הגעה: ' + heDate_(addDays(req.checkIn, -1)) + ' מ-' + COMBINED_CHECK_IN + ' (יום לפני החתונה)');
-    lines.push('עזיבה: ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (למחרת החתונה, שני לילות)');
+    // Turned combined after the guest had arrived for the night before + prep day: at 17:30.
+    lines.push('הגעה: ' + heDate_(addDays(req.checkIn, -1)) + ' מ-' + (req.switchedAfterStart ? NIGHT_BEFORE_CHECK_IN : COMBINED_CHECK_IN) + ' (יום לפני החתונה)');
+    lines.push(stretchedOut || 'עזיבה: ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (למחרת החתונה, שני לילות)');
   } else if (req.stayType === 'bride_night_day') {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
     lines.push('הגעה: ' + heDate_(addDays(req.checkIn, -1)) + ' מ-' + NIGHT_BEFORE_CHECK_IN + ' (יום לפני החתונה)');
-    lines.push('עזיבה: ' + heDate_(req.checkIn) + ' עד ' + PREP_GUEST_END + ' (יום החתונה)');
+    lines.push(stretchedOut || 'עזיבה: ' + heDate_(req.checkIn) + ' עד ' + PREP_GUEST_END + ' (יום החתונה)');
   } else if (req.stayType === 'bride_day') {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
-    lines.push('התארגנות: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + ' עד ' + PREP_GUEST_END + (fridayNote_(req.checkIn) ? ' (' + fridayNote_(req.checkIn) + ')' : ''));
+    if (stretchedOut) {
+      lines.push('התארגנות: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + (fridayNote_(req.checkIn) ? ' (' + fridayNote_(req.checkIn) + ')' : ''));
+      lines.push(stretchedOut);
+    } else lines.push('התארגנות: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + ' עד ' + PREP_GUEST_END + (fridayNote_(req.checkIn) ? ' (' + fridayNote_(req.checkIn) + ')' : ''));
   } else if (STAY_TYPES[req.stayType].wedding) {
     lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
   } else if (req.stayType === 'wedding_night') {
@@ -2179,7 +2253,7 @@ function stayLines_(req) {
   } else {
     var nights = daysBetween(req.checkIn, req.checkOut);
     lines.push('הגעה: ' + heDate_(req.checkIn) + ' מ-' + hhmm(CHECK_IN_MINUTES));
-    lines.push('עזיבה: ' + heDate_(req.checkOut) + ' עד ' + hhmm(CHECK_OUT_MINUTES) + ' (' + (nights === 1 ? 'לילה אחד' : nights + ' לילות') + ')');
+    lines.push('עזיבה: ' + heDate_(req.checkOut) + ' עד ' + hhmm(CHECK_OUT_MINUTES) + ' (' + nightsWord(nights) + ')');
   }
   lines.push('מספר אורחים: ' + req.adults);
   if (req.participants) lines.push('משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): ' + req.participants);
@@ -2223,8 +2297,9 @@ function ownerLines_(req, campaign, priceNote) {
   return lines;
 }
 
-function guestDescription_(req) {
-  var lines = stayLines_(req);
+/** The booking event's description, which an invited guest sees: facts only. `range`: the event's dates. */
+function guestDescription_(req, range) {
+  var lines = stayLines_(req, range);
   if (req.notes) lines.push('הערות: ' + req.notes);
   lines.push('', 'כתובת: ' + ADDRESS, 'לכל שאלה: ' + CONTACT_PHONE + ' (טלפון ו-WhatsApp)', 'מספר הזמנה: ' + req.ref);
   return lines.join('\n');
@@ -2234,15 +2309,22 @@ function waLink_(phone, text) {
   return 'https://wa.me/' + whatsappNumber(phone) + '?text=' + encodeURIComponent(text);
 }
 
-function stayDatesShort_(req) {
+/**
+ * The stay's dates in one short line (WhatsApp texts, subjects). With `range` (the event's dates) as
+ * the event says now, a package's extra nights included; without one, the request's own dates.
+ */
+function stayDatesShort_(req, range) {
+  var extra = range ? derivedNights(req, range) : 0;
+  if (range) req = requestAtEvent(req, range);
+  var out = extra ? ' · יציאה ' + heDate_(range.end) + ' עד ' + WEDDING_NIGHT_CHECK_OUT : '';
   if (req.stayType === 'bride_day_wedding_night') {
-    return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(req.checkIn) + ' ' + PREP_START + ' · יציאה ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT;
+    return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(req.checkIn) + ' ' + PREP_START + (out || ' · יציאה ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT);
   }
-  if (req.stayType === 'bride_night_day') return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(addDays(req.checkIn, -1)) + ' ' + NIGHT_BEFORE_CHECK_IN;
+  if (req.stayType === 'bride_night_day') return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(addDays(req.checkIn, -1)) + ' ' + NIGHT_BEFORE_CHECK_IN + out;
   if (req.stayType === 'bride_combined') {
-    return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(addDays(req.checkIn, -1)) + ' ' + COMBINED_CHECK_IN + ' · יציאה ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT;
+    return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(addDays(req.checkIn, -1)) + ' ' + (req.switchedAfterStart ? NIGHT_BEFORE_CHECK_IN : COMBINED_CHECK_IN) + (out || ' · יציאה ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT);
   }
-  if (STAY_TYPES[req.stayType].wedding) return 'חתונה ' + heDate_(req.checkIn);
+  if (STAY_TYPES[req.stayType].wedding) return 'חתונה ' + heDate_(req.checkIn) + out;
   return heDate_(req.checkIn) + '–' + heDate_(req.checkOut);
 }
 
@@ -2357,7 +2439,9 @@ function decide(action, id, sig) {
  * syncMirrors: refresh the spreadsheets before returning (the sheet's own checkbox) or shortly after.
  * actor (email, console or sheet) is where the owner decided, for the event log.
  * args.agreedPrice (console only): the price agreed with the guest, stored on the booking and shown in
- * the console (never in guest messages).
+ * the console (never in guest messages). 'none' means the owner cleared it: no price is stored, not
+ * even one agreed on the request itself (its shared `agreedPrice`, P5), which every other approval
+ * (an older console page, the email link, the sheet) falls back to.
  * After a fresh approval the guest gets the booking summary by email. It is sent after the decision
  * is cached and outside the lock: a retry replays the cached result and sends nothing, and a failed
  * send never undoes the approval. The cached result is then updated with the outcome.
@@ -2374,7 +2458,8 @@ function decideAndRecord_(action, id, syncMirrors, actor, args) {
   // An agreed price is a whole number of shekels up to the phone booking's ceiling, checked before the
   // lock; anything else is refused rather than rounded or emailed to the guest as the total.
   var agreed = 0;
-  if (args && args.agreedPrice !== undefined && args.agreedPrice !== null && args.agreedPrice !== '') {
+  if (args && args.agreedPrice === 'none') agreed = null;
+  else if (args && args.agreedPrice !== undefined && args.agreedPrice !== null && args.agreedPrice !== '') {
     agreed = typeof args.agreedPrice === 'number' || (typeof args.agreedPrice === 'string' && /^\d+$/.test(args.agreedPrice)) ? Number(args.agreedPrice) : NaN;
     if (!(agreed >= 1 && agreed <= PHONE_PRICE_MAX && Math.floor(agreed) === agreed)) return { ok: false, error: 'invalid', fields: { agreedPrice: 'invalid' } };
   }
@@ -2428,6 +2513,9 @@ function decideOnce_(action, id, agreedPrice) {
     var campaign = campaignOf_(campaignRaw);
     var campaignSource = campaign ? campaign.source || '' : '';
     var approveLink = waLink_(req.phone, approvalText_(req));
+    // No price from the approval card: the one agreed on the request while it waited (P5), unless the
+    // owner cleared it on the card (null).
+    if (agreedPrice === 0) agreedPrice = sharedAgreedPrice_({ agreedPrice: ev.getTag('agreedPrice') });
 
     // An earlier approval that created the booking and then failed to delete the request: the booking
     // exists, so finish that approval rather than refusing the retry as "unavailable". A decline in
@@ -2442,9 +2530,10 @@ function decideOnce_(action, id, agreedPrice) {
     } catch (lookupErr) {
       console.error('booking lookup by ref failed', lookupErr);
     }
-    // Old refs are random and never checked for uniqueness: a booking found by ref counts as this
-    // request's only when its stored stay and guest match too.
-    if (existing && !sameStay_(requestOf_(eventProps_(existing)), req)) existing = null;
+    // Old refs are random and never checked for uniqueness: a booking found by such a ref counts as
+    // this request's only when its stored stay and guest match too. Numbers are unique (P3), so a
+    // numeric match alone is enough, even after the booking was edited (P5).
+    if (existing && !isNumericRef_(req.ref) && !sameStay_(requestOf_(eventProps_(existing)), req)) existing = null;
     if (existing) {
       // While the request exists the console edits its note, so it holds the latest one (cleared too):
       // it goes to the booking whenever the two differ.

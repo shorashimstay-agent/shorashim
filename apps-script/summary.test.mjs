@@ -12,8 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 function load(globals = {}) {
   const ctx = vm.createContext({ console: { log() {}, warn() {}, error() {} }, CONFIG: { adminSheetId: 'sheet', ownerEmail: 'owner@example.com' }, ...globals });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
-  for (const f of ['Code.js', 'EventLog.js', 'Mail.js', 'GuestMail.js', 'Summary.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
-  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'History.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  for (const f of ['Code.js', 'EventLog.js', 'Mail.js', 'GuestMail.js', 'Summary.js', 'History.js', 'Bookings.js', 'Editing.js', 'Reminders.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
   return ctx;
 }
 
@@ -63,10 +62,10 @@ test('a value longer than the calendar keeps is refused, never written cut', () 
   assert.throws(() => ctx.assertEventFits_({ extendedProperties: { private: { request: 'x'.repeat(2000) } } }), /property_too_long:request/);
 });
 
-test('an agreed price on approval is stored as the booking pricing', () => {
+test('an agreed price on approval is stored as the booking pricing, in P5\'s shape (the agreed price is the base)', () => {
   const ctx = load();
   const priv = ctx.bookingPrivate_({ ref: '1002', estimate: 3400 }, '', 3800);
-  assert.deepEqual(JSON.parse(priv.pricing), { base: 3400, extras: [], discountPct: 0, manualPrice: 3800, final: 3800, agreed: true });
+  assert.deepEqual(JSON.parse(priv.pricing), { base: 3800, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: 3800, agreed: true });
   assert.equal(ctx.bookingPrivate_({ ref: '1002', estimate: 3400 }, '', 0).pricing, undefined);
 });
 
@@ -381,12 +380,23 @@ test('a request made since P1 is looked up by its index only; a failed lookup fa
   assert.deepEqual(seen.map((x) => [...x]), [['', '']], 'no dated scan for an indexed request');
 });
 
-test('a booking found by ref that is another guest\'s stay is not taken as this approval', () => {
+test('a booking found by an old SH- ref that is another guest\'s stay is not taken as this approval', () => {
   const { ctx, seen } = retryHarness();
-  ctx.findBookingByRef_ = () => ({ iCalUID: 'someone-else', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', start: '2028-01-01', end: '2028-01-02', phone: '0500000000', name: 'אחר', ref: '1010' }) } } });
+  const req = { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', start: '2027-09-02', end: '2027-09-03', nights: 1, adults: 2, name: 'א', phone: '0521234567', email: 'g@example.com', ref: 'SH-AB12C' };
+  ctx.calendar_ = () => ({ getEventById: () => ({ getTag: (k) => (k === 'request' ? JSON.stringify(req) : null), deleteEvent: () => seen.deleted++ }) });
+  ctx.findBookingByRef_ = () => ({ iCalUID: 'someone-else', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', start: '2028-01-01', end: '2028-01-02', phone: '0500000000', name: 'אחר', ref: 'SH-AB12C' }) } } });
   const r = ctx.decideOnce_('approve', 'req1', 0);
   assert.deepEqual({ ...r }.error, 'unavailable', 'the normal path runs, and its conflict check answers');
   assert.equal(seen.deleted, 0);
+});
+
+test('a numeric ref is trusted alone: a booking edited before the half-done approval is retried is still found', () => {
+  const { ctx, seen } = retryHarness();
+  // The booking was moved and renamed by an edit (P5): its stay no longer matches the request's.
+  ctx.findBookingByRef_ = () => ({ iCalUID: 'existing', extendedProperties: { private: { request: JSON.stringify({ stayType: 'couple', start: '2027-09-05', end: '2027-09-08', phone: '0509999999', name: 'שם אחר', ref: '1010' }) } } });
+  const r = ctx.decideOnce_('approve', 'req1', 0);
+  assert.deepEqual([r.ok, r.retried, r.booked.iCalUID], [true, true, 'existing']);
+  assert.equal(seen.deleted, 1);
 });
 
 test('the summary uses the event\'s current dates; a moved bride package is not summarised', () => {
@@ -403,8 +413,23 @@ test('the summary uses the event\'s current dates; a moved bride package is not 
   const bride = { stayType: 'bride_combined', checkIn: '2027-06-09', checkOut: '2027-06-10', adults: 2, name: 'ב', email: 'g@example.com', ref: '1031' };
   const asBooked = { start: { date: '2027-06-08' }, end: { date: '2027-06-10' }, extendedProperties: { private: { request: JSON.stringify(bride) } } };
   assert.equal(ctx.sendBookingSummary_(asBooked, 'console').emailed, true);
+  // A two-night bride package moved in Google Calendar (P5): every line shows the new date.
   const movedBride = { start: { date: '2027-06-15' }, end: { date: '2027-06-17' }, extendedProperties: { private: { request: JSON.stringify(bride) } } };
-  assert.deepEqual({ ...ctx.sendBookingSummary_(movedBride, 'console') }, { ok: false, emailed: false, error: 'dates_changed' });
+  assert.equal(ctx.sendBookingSummary_(movedBride, 'console').emailed, true);
+  const last = sent[sent.length - 1].body;
+  assert.match(last, /תאריך החתונה: 16\.06\.2027/);
+  assert.match(last, /הגעה: 15\.06\.2027/);
+  assert.match(last, /עזיבה: 17\.06\.2027/);
+  assert.doesNotMatch(last, /09\.06\.2027/, 'nothing from the old date');
+  // The shapes the event can't be read back from: refused until fixed.
+  const before = { start: { date: '2027-06-07' }, end: { date: '2027-06-10' }, extendedProperties: { private: { request: JSON.stringify(bride) } } };
+  assert.deepEqual({ ...ctx.sendBookingSummary_(before, 'console') }, { ok: false, emailed: false, error: 'dates_changed' }, 'stretched before its range');
+  const shortened = { start: { date: '2027-06-09' }, end: { date: '2027-06-10' }, extendedProperties: { private: { request: JSON.stringify(bride) } } };
+  assert.deepEqual({ ...ctx.sendBookingSummary_(shortened, 'console') }, { ok: false, emailed: false, error: 'dates_changed' }, 'down to one night');
+  // Extended after its range (the console's extra nights): accepted, with the real departure.
+  const extended = { start: { date: '2027-06-08' }, end: { date: '2027-06-12' }, extendedProperties: { private: { request: JSON.stringify(bride) } } };
+  assert.equal(ctx.sendBookingSummary_(extended, 'console').emailed, true);
+  assert.match(sent[sent.length - 1].body, /עזיבה: 12\.06\.2027 עד 13:00 \(4 לילות\)/);
 });
 
 test('a decline that finished a half-done approval is logged as the approval, and the mirrors refresh', () => {

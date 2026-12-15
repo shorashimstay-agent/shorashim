@@ -22,7 +22,6 @@ var SUMMARY_REASONS = { quota: 'מכסת הדואר היומית נגמרה', se
  * since 16.12.2026, because notes full of quotes or line breaks could push the request's JSON past the
  * property limit; older events still carry them inside the JSON.
  */
-
 function requestOf_(props) {
   var req;
   try {
@@ -109,14 +108,31 @@ function approvalText_(req) {
   return 'שלום ' + req.name + ', ההזמנה שלכם בשורשים אושרה (' + what + '). מחכים לכם!';
 }
 
-/** The agreed total stored on a booking, or 0. */
-function agreedOf_(props) {
+/** A booking's stored `pricing`, parsed, or null (none, or unreadable). */
+function pricingOf_(props) {
   try {
     var p = props && props.pricing ? JSON.parse(props.pricing) : null;
-    return p && p.agreed && Number(p.final) > 0 ? Number(p.final) : 0;
+    return p && typeof p === 'object' ? p : null;
   } catch (e) {
-    return 0;
+    return null;
   }
+}
+
+/**
+ * A booking's price and whether it is agreed (shared/rules.js priceAmount): P5's `pricing.final`
+ * (0 counts; null is "no price"), else P1's agreed price, else a console booking's `estimate`, else
+ * the site's estimate. Every reader of a booking's price goes through it (the list, the card, the
+ * cancellation fee and its log line, the summary's opening). Never in a guest message.
+ * @returns {{ amount: number | null, agreed: boolean }}
+ */
+function priceOf_(req, props) {
+  return priceAmount(pricingOf_(props), Number(req && req.estimate) || 0, !!(props && props.source === 'console'));
+}
+
+/** The agreed total stored on a booking, or 0 (the console page from before P5 reads it as `agreedPrice`). */
+function agreedOf_(props) {
+  var p = priceAmount(pricingOf_(props), 0, false);
+  return p.agreed && p.amount > 0 ? p.amount : 0;
 }
 
 /** The WhatsApp text for a declined request. */
@@ -141,14 +157,16 @@ function decisionWhatsapp_(d) {
  * amount is what was agreed). It decides the email's opening line; the price itself is never sent.
  */
 function agreedBooking_(req, props) {
-  if (agreedOf_(props) > 0) return true;
-  return !!(props && props.source === 'console' && Number(req.estimate) > 0);
+  return priceOf_(req, props).agreed;
 }
 
-/** The summary's subject, lines and rows for a stored booking. */
-function summaryContent_(req, props) {
+/**
+ * The summary's subject, lines and rows for a stored booking. `range`: the event's dates, which the
+ * stay lines are read from (requestAtEvent), extra nights included.
+ */
+function summaryContent_(req, props, range) {
   var rows = [['מספר הזמנה', String(req.ref || '')]];
-  stayLines_(req).forEach(function (line) {
+  stayLines_(req, range).forEach(function (line) {
     var at = line.indexOf(': ');
     if (at > 0) rows.push([line.slice(0, at), line.slice(at + 2)]);
     else rows.push(['', line]);
@@ -195,17 +213,17 @@ function sendBookingSummaryOnce_(item, actor) {
   var props = eventProps_(item || {});
   var req = requestOf_(props);
   if (!req.ref || !STAY_TYPES[req.stayType]) return { ok: false, emailed: false, error: 'not_a_booking' };
-  // The owner may have moved the event in Google Calendar since it was booked. A couple stay or a
-  // wedding night is summarised with the event's dates as they are now; a bride package whose event no
-  // longer matches its wedding date is not summarised (its hours would be guesswork) until it is edited.
+  // The owner may have moved, stretched or shortened the event in Google Calendar since it was
+  // booked, and the console adds nights after a package (P5). The summary is read from the event as
+  // it is now (requestAtEvent, in stayLines_), except for the shapes that can't be expressed that way:
+  // a bride package stretched before its own range, or down to one night (its hours would be
+  // guesswork); those are fixed in the console or in Google Calendar first.
+  var range = null;
   if (item && item.start && item.start.date && item.end && item.end.date) {
-    var range = itemRange_(item);
-    if (!STAY_TYPES[req.stayType].wedding || req.stayType === 'wedding_night') {
-      req.checkIn = range.start;
-      req.checkOut = range.end;
-    } else {
-      var own = stayRange(req.stayType, req.checkIn, req.checkOut);
-      if (own.start !== range.start || own.end !== range.end) return { ok: false, emailed: false, error: 'dates_changed' };
+    range = itemRange_(item);
+    if (STAY_TYPES[req.stayType].wedding) {
+      var own = stayRange(req.stayType, effectiveWedding(req, range), '');
+      if (own.start !== range.start || range.end < own.end) return { ok: false, emailed: false, error: 'dates_changed' };
     }
   }
   if (!req.email) return { ok: false, emailed: false, error: 'no_email' };
@@ -238,7 +256,7 @@ function sendBookingSummaryOnce_(item, actor) {
     historyAdd_(String(props.ref || req.ref), item.iCalUID || '', 'סיכום הזמנה לא נשלח', 'סיבה', '', SUMMARY_REASONS.quota);
     return { ok: false, emailed: false, error: 'quota' };
   }
-  var content = summaryContent_(req, props);
+  var content = summaryContent_(req, props, range);
   // Hebrew only for now: the stay lines are Hebrew, and the form doesn't send lang 'en' yet.
   var sent = guestEmail_(req.email, 'he', content.subject, content.lines, { rows: content.rows });
   try {
