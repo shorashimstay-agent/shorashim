@@ -408,6 +408,8 @@ function claimReminder_(id, dryRun) {
       return { ok: false, error: 'gone' };
     }
     var times = holdReminderTimes(record.createdAt);
+    // Staging's test hook marks a line due now (testNow); everywhere else the time comes from the request.
+    if (entry.testNow && CONFIG.testHooks === true) times.remindAt = Math.min(times.remindAt, entry.remindAt);
     entry.remindAt = times.remindAt;
     entry.holdEnd = times.holdEnd;
     if (now < times.remindAt - REMINDER_EARLY_MS) {
