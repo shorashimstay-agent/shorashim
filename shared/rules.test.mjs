@@ -583,7 +583,7 @@ test('the Apps Script form of the module is plain globals that behave the same',
   const globals = vm.createContext({});
   vm.runInContext(stripped, globals);
   assert.equal(globals.PRICES, undefined, 'no prices in the code');
-  for (const name of ['STAY_TYPES', 'HOLD_HOURS', 'MAX_NIGHTS', 'HORIZON_DAYS', 'blockedNights', 'validateRequest', 'stayRange', 'isHoldActive', 'whatsappNumber', 'checkPrices', 'pricesFromRows', 'pricesVersionOf', 'validateBlock', 'BLOCK_REASONS', 'HOLD_MAX_HOURS', 'cancellationFee', 'stayStartsAt', 'validatePayment', 'money', 'paidOf', 'paymentStatus', 'cancelledMoney', 'priceLines', 'PAYMENT_METHODS']) {
+  for (const name of ['STAY_TYPES', 'HOLD_HOURS', 'MAX_NIGHTS', 'HORIZON_DAYS', 'blockedNights', 'validateRequest', 'stayRange', 'isHoldActive', 'whatsappNumber', 'checkPrices', 'pricesFromRows', 'pricesVersionOf', 'validateBlock', 'BLOCK_REASONS', 'HOLD_MAX_HOURS', 'cancellationFee', 'stayStartsAt', 'validatePayment', 'money', 'paidOf', 'paymentStatus', 'cancelledMoney', 'priceLines', 'PAYMENT_KINDS']) {
     assert.ok(globals[name] !== undefined, `Code.js calls ${name}, so it must be a global`);
   }
   assert.equal(globals.estimatePrice('couple', 2, 3, PRICES, '2026-10-09'), estimatePrice('couple', 2, 3, PRICES, '2026-10-09'));

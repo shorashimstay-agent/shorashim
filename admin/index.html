@@ -425,7 +425,7 @@
   import { WHATSAPP_NUMBER } from '../shared/contact.js';
   import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, staySpan, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, PREP_START, PREP_GUEST_END, NIGHT_BEFORE_CHECK_IN, COMBINED_CHECK_IN, WEDDING_NIGHT_CHECK_OUT,
     priceEdit, validateEdit, seedPricing, cleanLabel, EXTRA_PRICE_MAX, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX,
-    money as moneyOf, validatePayment, PAYMENT_METHODS, PAYMENT_KINDS, PAYMENT_AMOUNT_MAX } from '../shared/rules.js';
+    money as moneyOf, validatePayment, PAYMENT_KINDS, PAYMENT_AMOUNT_MAX } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
   // payPending: per booking id, a payment or void with no definite answer yet; payRefused: per booking id,
   // a refusal that came while its card was not open, shown when it next opens; paySaved: the same for a
@@ -1772,14 +1772,16 @@
     return fee && fee.fee === null && b.priceNow === 0 ? Object.assign({}, fee, { fee: 0 }) : fee;
   }
 
-  /** Beside the fee: what was paid (the ledger), and the credit to return or the fee still owed. */
+  /**
+   * Beside the fee: what was paid (the ledger), and the credit to return when more was paid than the
+   * fee. Information only: nothing marks a fee as owed (user decision, 16.12.2026).
+   */
   function cancelPaidLine(b, fee) {
     if (b.paid === null || b.paid === undefined) return 'התשלומים לא נטענו, ולכן לא ידוע כמה שולם.';
     var text = 'שולם עד כה: ' + money0(b.paid) + '.';
     var due = fee ? (fee.fee === null ? (fee.band === 'ours' || fee.band === 'free' ? 0 : null) : fee.fee) : null;
     if (due === null) return text;
     if (b.paid > due) return text + ' זיכוי להחזרה לאורח: ' + money0(b.paid - due) + '.';
-    if (due > b.paid) return text + ' יתרה לגבייה: ' + money0(due - b.paid) + '.';
     return text;
   }
 
@@ -2059,7 +2061,6 @@
   var PAY_FIELD_ERRORS = {
     amount: { required: 'הזינו סכום.', bad: BAD_NUMBER, invalid: 'סכום: מספר שלם בין 1 ל-' + PAYMENT_AMOUNT_MAX.toLocaleString('en-US') + '.' },
     date: { required: 'בחרו תאריך.', invalid: 'התאריך לא תקין.', future: 'התאריך עוד לא הגיע.', too_early: 'התאריך מוקדם ביותר משנה מיום ההזמנה. בדקו את השנה.' },
-    method: { required: 'בחרו אמצעי תשלום.', invalid: 'בחרו אמצעי תשלום מהרשימה.' },
     kind: { invalid: 'בחרו תשלום או החזר.' },
   };
   var PAY_REFUSALS = {
@@ -2073,10 +2074,13 @@
 
   function dayText(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? heFull(d) : esc(d || ''); }
 
-  /** The card's payment label: a booking's payment status, a cancelled booking's credit or fee owed; none when not read. */
+  /**
+   * The card's payment label: an active booking's payment status. A cancelled booking has none (its
+   * card shows the facts only, 16.12.2026); none either when the ledger was not read.
+   */
   function cardPaymentLabel(b) {
     if (!b.payable || b.paymentsError) return null;
-    if (b.kind === 'cancelled') return b.cancelMoney && b.cancelMoney.label ? { label: b.cancelMoney.label, tone: b.cancelMoney.tone } : null;
+    if (b.kind === 'cancelled') return null;
     var m = cardMoneyOf(b);
     return { label: m.status, tone: m.tone };
   }
@@ -2093,7 +2097,7 @@
     var rows = [];
     if (b.kind === 'cancelled') {
       var cm = b.cancelMoney;
-      if (cm) rows.push(cm.fee === null ? ['דמי ביטול', 'לא ידועים'] : ['דמי ביטול (נקבעו בביטול)', money0(cm.fee), true]);
+      if (cm) rows.push(cm.fee === null ? ['דמי ביטול לפי התנאים', 'לא ידועים'] : ['דמי ביטול לפי התנאים (נקבעו בביטול)', money0(cm.fee)]);
     } else {
       var pl = b.priceLines && Array.isArray(b.priceLines.rows) ? b.priceLines : { rows: [] };
       if (!pl.rows.length) rows.push(['מחיר', 'טרם נקבע מחיר', true]);
@@ -2111,16 +2115,17 @@
         '<button type="button" class="btn quiet" data-pay="reload">טעינה מחדש</button></div>';
     }
     if (b.kind === 'cancelled') {
-      var c = b.cancelMoney || { paid: 0, credit: 0, owed: 0 };
+      // Facts only: the fee, what was paid, and the credit to return when more was paid. No label, and
+      // nothing marks the rest of a fee as owed (user decision, 16.12.2026).
+      var c = b.cancelMoney || { paid: 0, credit: 0 };
       rows.push(['שולם', money0(c.paid)]);
-      if (c.credit) rows.push(['זיכוי להחזרה', money0(c.credit), true]);
-      else if (c.owed && c.label) rows.push(['יתרה לגבייה', money0(c.owed), true]);
+      if (c.credit) rows.push(['זיכוי להחזרה', money0(c.credit)]);
     } else {
       var m = cardMoneyOf(b);
       rows.push(['שולם', money0(m.paid)]);
       if (m.price !== null) rows.push(m.credit ? ['זיכוי להחזרה', money0(m.credit), true] : ['יתרה', money0(m.balance), true]);
     }
-    html += lines(rows) + paymentsList(b);
+    html += lines(rows) + (b.kind === 'cancelled' ? '<p class="hint">לידיעה בלבד: הסכומים כפי שנקבעו בביטול ומה ששולם עד היום.</p>' : '') + paymentsList(b);
     var pend = pendingOf(b.id);
     if (state.payNote && state.payNote.cardId === b.id) html += '<p class="' + (state.payNote.warn ? 'warnline' : 'what') + '" role="status">' + esc(state.payNote.text) + '</p>';
     if (pend) {
@@ -2141,12 +2146,11 @@
     var v = state.payVoid && state.payVoid.cardId === b.id ? state.payVoid : null;
     var blocked = !!pendingOf(b.id);
     return '<ul class="pays" aria-label="תשלומים">' + list.map(function (p) {
-      var method = PAYMENT_METHODS[p.method] || p.method;
       if (p.kind === 'void') {
         var t = byId[p.voids];
         return '<li><span>' + dayText(p.date) + ' · ביטול רישום' + (t ? ' של ' + (PAYMENT_KINDS[t.kind] || esc(t.kind)) + ' ' + money0(t.amount) + ' מ-' + dayText(t.date) : '') + (p.by ? ' · ' + esc(p.by) : '') + '</span></li>';
       }
-      var text = dayText(p.date) + ' · ' + (PAYMENT_KINDS[p.kind] || esc(p.kind)) + ' ' + money0(p.amount) + ' · ' + esc(method) + (p.by ? ' · ' + esc(p.by) : '');
+      var text = dayText(p.date) + ' · ' + (PAYMENT_KINDS[p.kind] || esc(p.kind)) + ' ' + money0(p.amount) + (p.by ? ' · ' + esc(p.by) : '');
       var what = (PAYMENT_KINDS[p.kind] || p.kind) + ' ' + money0(p.amount) + ' מ-' + (/^\d{4}-\d{2}-\d{2}$/.test(p.date) ? heFull(p.date) : p.date);
       var side = '';
       if (p.voided) side = '<span class="what">(בוטל)</span>';
@@ -2185,7 +2189,7 @@
   }
   /** Whether the payment form holds something typed and not saved. */
   function dirtyPayForm() {
-    return !!(state.pay && (String(state.pay.f.amount || '').trim() || state.pay.f.method));
+    return !!(state.pay && String(state.pay.f.amount || '').trim());
   }
   /** A refusal's reason, by the write it answers. */
   function refusalText(kind, res) {
@@ -2250,8 +2254,6 @@
       '<span class="label" id="pay-kind-l">סוג</span><div class="choices" role="group" aria-labelledby="pay-kind-l">' + pick('kind', 'payment', 'תשלום') + pick('kind', 'refund', 'החזר לאורח') + '</div>' +
       '<label for="pay-amount">סכום ב-₪</label><input id="pay-amount" data-pay-f="amount" type="text"' + NUMERIC + ' value="' + esc(f.amount) + '"' + inv('amount') + '>' + fieldErr('amount') +
       '<label for="pay-date">תאריך התשלום</label><input id="pay-date" data-pay-f="date" type="date" max="' + esc(state.data ? state.data.today : '') + '" value="' + esc(f.date) + '"' + inv('date') + '>' + fieldErr('date') +
-      '<span class="label" id="pay-method-l">אמצעי תשלום</span><div class="choices" role="group" aria-labelledby="pay-method-l"' + (e.method ? ' aria-describedby="pay-method-err"' : '') + '>' +
-      Object.keys(PAYMENT_METHODS).map(function (k) { return pick('method', k, PAYMENT_METHODS[k]); }).join('') + '</div>' + fieldErr('method') +
       '<p class="hint">הרישום לא נמחק: רישום שגוי מבוטל ברישום ביטול. האורח לא מקבל על כך הודעה.</p>';
     if (p.error) html += '<div class="warnbox" id="pay-error" role="alert" tabindex="-1">' + esc(p.error) + '</div>';
     html += '<div class="actions two"><button type="button" class="btn primary" data-pay="save">שמירת הרישום</button><button type="button" class="btn quiet" data-pay="close">ביטול</button></div>';
@@ -2260,7 +2262,7 @@
 
   function openPayForm(b, f, error, errors, keepFocus) {
     state.payVoid = null;
-    state.pay = { cardId: b.id, f: f || { kind: 'payment', amount: '', date: state.data ? state.data.today : '', method: '' }, errors: errors || {}, error: error || '' };
+    state.pay = { cardId: b.id, f: f || { kind: 'payment', amount: '', date: state.data ? state.data.today : '' }, errors: errors || {}, error: error || '' };
     renderForAnswer(!keepFocus);
     if (keepFocus) { if (error) announce(error); return; }
     if (error) focusFirst('#pay-error');
@@ -2288,20 +2290,20 @@
     if (!b || !p || pendingOf(b.id)) return;
     // The amount is read as every whole-number field is (parseWhole): anything but digits is refused as such.
     var amount = parseWhole(p.f.amount);
-    var v = validatePayment({ kind: p.f.kind, date: p.f.date, method: p.f.method, amount: amount.ok ? (amount.empty ? '' : amount.value) : '' }, state.data.today);
+    var v = validatePayment({ kind: p.f.kind, date: p.f.date, amount: amount.ok ? (amount.empty ? '' : amount.value) : '' }, state.data.today);
     if (!amount.ok) { v.errors.amount = 'bad'; v.ok = false; }
     p.errors = v.errors;
     if (!v.ok) {
       p.error = 'יש שדות לתקן.';
       renderCard();
       announce('יש שדות לתקן: ' + Object.keys(v.errors).map(function (k) { return PAY_FIELD_ERRORS[k][v.errors[k]]; }).join(' '));
-      var first = ['kind', 'amount', 'date', 'method'].filter(function (k) { return v.errors[k]; })[0];
+      var first = ['kind', 'amount', 'date'].filter(function (k) { return v.errors[k]; })[0];
       focusFirst(first === 'amount' ? '#pay-amount' : first === 'date' ? '#pay-date' : '#pay-form [data-pay-choice="' + first + '"]');
       return;
     }
     var rid = requestId();
     state.pay = null;
-    startPay(b.id, { kind: 'addPayment', requestId: rid, args: { requestId: rid, kind: v.payment.kind, amount: v.payment.amount, date: v.payment.date, method: v.payment.method }, form: p.f });
+    startPay(b.id, { kind: 'addPayment', requestId: rid, args: { requestId: rid, kind: v.payment.kind, amount: v.payment.amount, date: v.payment.date }, form: p.f });
   }
 
   /** A new write: its entry first, then the request. */

@@ -143,7 +143,7 @@ function harness({ events = [], cancelled = [], ledger = null, failRead = false,
 
 let n = 0;
 const rid = () => 'req-' + String(++n).padStart(6, '0');
-const add = (h, id, o = {}) => plain(h.ctx.addPayment_(id, { kind: 'payment', amount: 500, date: TODAY, method: 'transfer', requestId: o.requestId ?? rid(), ...o }));
+const add = (h, id, o = {}) => plain(h.ctx.addPayment_(id, { kind: 'payment', amount: 500, date: TODAY, requestId: o.requestId ?? rid(), ...o }));
 const row = (id, eventId, kind, amount, extra = {}) => ["'" + id, "'1001", "'" + eventId, "'2026-12-20", "'" + amount, "'" + kind, "'cash", "'" + (extra.voids ?? ''), "'2026-12-20 10:00", "'מסוף · שרי"];
 
 test('a deposit, then the rest: balance 0 and paid in full; one row each, all text, no guest data; history rows with the status change', () => {
@@ -153,18 +153,20 @@ test('a deposit, then the rest: balance 0 and paid in full; one row each, all te
   assert.deepEqual([first.money.paid, first.money.balance, first.money.status], [500, 1500, 'שולמה מקדמה']);
   assert.deepEqual(h.seen.inserted, ['תשלומים'], 'the tab is made on the first write');
   assert.equal(h.tabs.get('תשלומים').protections[0].description.includes('יומן תשלומים'), true, 'and protected');
+  // An older console page still sends a method: it is ignored (methods are out of scope, 16.12.2026).
   const rest = add(h, 'b1', { amount: 1500, method: 'bit', requestId: 'dep-000002' });
   assert.deepEqual([rest.money.paid, rest.money.balance, rest.money.status, rest.money.tone], [2000, 0, 'שולמה במלואה', 'ok']);
   const rows = h.ledgerRows();
   assert.equal(rows.length, 2);
-  assert.deepEqual(rows[0], ["'dep-000001", "'1001", "'b1", "'2027-01-01", "'500", "'payment", "'transfer", '', "'2027-01-01 10:00", "'מסוף · שרי"]);
+  assert.deepEqual(rows[0], ["'dep-000001", "'1001", "'b1", "'2027-01-01", "'500", "'payment", '', '', "'2027-01-01 10:00", "'מסוף · שרי"], 'the method column stays, empty');
+  assert.equal(rows[1][6], '', 'an older page’s method is not stored');
   for (const cell of rows.flat()) assert.ok(cell === '' || /^'/.test(cell), `every cell is text: ${cell}`);
   assert.doesNotMatch(JSON.stringify(rows), /דנה|0501234567|dana@/, 'no guest name, phone or email in the ledger');
   assert.deepEqual(h.seen.history.map((x) => [x.action, x.field, x.old, x.new, x.locked]), [
-    ['תשלום נרשם · ₪500 · העברה', 'תשלום', 'ממתינה לתשלום', 'שולמה מקדמה', false],
-    ['תשלום נרשם · ₪1,500 · ביט', 'תשלום', 'שולמה מקדמה', 'שולמה במלואה', false],
+    ['תשלום נרשם · ₪500', 'תשלום', 'ממתינה לתשלום', 'שולמה מקדמה', false],
+    ['תשלום נרשם · ₪1,500', 'תשלום', 'שולמה מקדמה', 'שולמה במלואה', false],
   ]);
-  assert.deepEqual(rest.payments.map((p) => [p.id, p.amount, p.kind, p.method, p.by, p.voided]), [['dep-000001', 500, 'payment', 'transfer', 'מסוף · שרי', false], ['dep-000002', 1500, 'payment', 'bit', 'מסוף · שרי', false]]);
+  assert.deepEqual(rest.payments.map((p) => [p.id, p.amount, p.kind, p.by, p.voided, 'method' in p]), [['dep-000001', 500, 'payment', 'מסוף · שרי', false, false], ['dep-000002', 1500, 'payment', 'מסוף · שרי', false, false]]);
 });
 
 test('the lock: taken once per write, never during a calendar read, the row flushed before it is released', () => {
@@ -189,7 +191,8 @@ test('the same requestId: the same payment is a duplicate (no row, no history); 
   assert.deepEqual([again.ok, again.duplicate, again.money.paid], [true, true, 500]);
   assert.equal(h.ledgerRows().length, 1, 'one row');
   assert.equal(h.seen.history.length, 1, 'history only on the fresh append');
-  for (const change of [{ amount: 600 }, { method: 'cash' }, { date: '2026-12-31' }, { kind: 'refund' }]) {
+  assert.equal(add(h, 'b1', { requestId: 'same-00001', method: 'cash' }).duplicate, true, 'a method (ignored) makes no difference');
+  for (const change of [{ amount: 600 }, { date: '2026-12-31' }, { kind: 'refund' }]) {
     assert.equal(add(h, 'b1', { requestId: 'same-00001', ...change }).error, 'id_reused', JSON.stringify(change));
   }
   assert.equal(add(h, 'b2', { requestId: 'same-00001' }).error, 'id_reused', 'another booking');
@@ -198,7 +201,7 @@ test('the same requestId: the same payment is a duplicate (no row, no history); 
 
 test('the same requestId twice through the console: one row (consoleOnce_ and then the ledger, once the cache has expired)', () => {
   const h = harness({ events: [booking('b1')], ledger: [] });
-  const body = { op: 'addPayment', id: 'b1', actorName: 'שרי', args: { kind: 'payment', amount: 700, date: TODAY, method: 'cash', requestId: 'cons-00001' } };
+  const body = { op: 'addPayment', id: 'b1', actorName: 'שרי', args: { kind: 'payment', amount: 700, date: TODAY, requestId: 'cons-00001' } };
   assert.equal(h.ctx.consoleCall_(body).ok, true);
   assert.equal(h.ctx.consoleCall_(body).ok, true);
   assert.equal(h.ledgerRows().length, 1);
@@ -211,10 +214,10 @@ test('the same requestId twice through the console: one row (consoleOnce_ and th
 test('a missing or malformed requestId is bad_request, for both ops; invalid fields are named', () => {
   const h = harness({ events: [booking('b1')], ledger: [] });
   for (const requestId of [undefined, '', 'short', 'has space 123', 'x'.repeat(65)]) {
-    assert.equal(h.ctx.consoleCall_({ op: 'addPayment', id: 'b1', args: { kind: 'payment', amount: 5, date: TODAY, method: 'cash', requestId } }).error, 'bad_request');
+    assert.equal(h.ctx.consoleCall_({ op: 'addPayment', id: 'b1', args: { kind: 'payment', amount: 5, date: TODAY, requestId } }).error, 'bad_request');
     assert.equal(h.ctx.consoleCall_({ op: 'voidPayment', id: 'b1', args: { paymentId: 'abcdefgh', requestId } }).error, 'bad_request');
   }
-  assert.deepEqual(add(h, 'b1', { amount: 0, method: 'cheque', date: '2027-01-02' }), { ok: false, error: 'invalid', fields: { amount: 'invalid', date: 'future', method: 'invalid' } });
+  assert.deepEqual(add(h, 'b1', { amount: 0, method: 'cheque', date: '2027-01-02' }), { ok: false, error: 'invalid', fields: { amount: 'invalid', date: 'future' } });
   assert.equal(h.ledgerRows().length, 0);
   assert.equal(h.lock.takes, 0, 'refused before the lock');
 });
@@ -225,7 +228,7 @@ test('a refund beyond what was paid is too_much; a refund within it lowers the p
   assert.deepEqual(add(h, 'b1', { kind: 'refund', amount: 600 }), { ok: false, error: 'too_much', paid: 500 });
   const r = add(h, 'b1', { kind: 'refund', amount: 200 });
   assert.deepEqual([r.ok, r.money.paid], [true, 300]);
-  assert.equal(h.seen.history.at(-1).action, 'החזר נרשם · ₪200 · העברה');
+  assert.equal(h.seen.history.at(-1).action, 'החזר נרשם · ₪200');
 });
 
 test('requests, closings, holds and events made by hand in Google Calendar are not_a_booking', () => {
@@ -249,14 +252,14 @@ test('a date more than a year before the booking was made is refused (a typo in 
   assert.equal(add(h, 'b1', { date: '2025-12-01' }).ok, true);
 });
 
-test('a cancelled booking takes a refund through its ביטולים line; its label is the credit from the fee fixed at cancellation', () => {
+test('a cancelled booking takes a refund through its ביטולים line; its card shows the facts (fee, paid, credit), no label', () => {
   const h = harness({ cancelled: [cancelLine({ id: 'gone1', fee: '1000', paidAtCancel: '1500' })], ledger: [row('p-0000001', 'gone1', 'payment', 1500)] });
   const card = h.ctx.getBooking_('1009').booking;
-  assert.deepEqual([card.kind, card.payable, card.cancelMoney.fee, card.cancelMoney.paid, card.cancelMoney.label], ['cancelled', true, 1000, 1500, 'זיכוי להחזרה ₪500'], 'cancelled in the 50% band, opened later');
+  assert.deepEqual(plain([card.kind, card.payable, card.cancelMoney]), ['cancelled', true, { fee: 1000, paid: 1500, credit: 500 }], 'cancelled in the 50% band, opened later');
   const r = add(h, 'gone1', { kind: 'refund', amount: 500, date: '2020-01-01' });
   assert.equal(r.ok, true, 'no creation-date check for a cancelled booking');
-  assert.deepEqual([r.cancelMoney.paid, r.cancelMoney.label], [1000, 'סגורה']);
-  assert.deepEqual(h.seen.history.map((x) => [x.ref, x.id, x.old, x.new]), [['1009', 'gone1', 'זיכוי להחזרה ₪500', 'סגורה']]);
+  assert.deepEqual(r.cancelMoney, { fee: 1000, paid: 1000, credit: 0 });
+  assert.deepEqual(h.seen.history.map((x) => [x.ref, x.id, x.action, x.old, x.new]), [['1009', 'gone1', 'החזר נרשם · ₪500', 'שולם ₪1,500', 'שולם ₪1,000']], 'what is paid, not a label');
   assert.equal(add(h, 'gone1', { kind: 'refund', amount: 1001 }).error, 'too_much');
 });
 
@@ -268,7 +271,7 @@ test('voidPayment: back to the deposit; a retry with the same requestId is a dup
   const v = plain(h.ctx.voidPayment_('b1', { paymentId: 'pay-000002', requestId: 'void-00001' }));
   assert.deepEqual([v.ok, v.money.paid, v.money.status], [true, 500, 'שולמה מקדמה']);
   const voidRow = h.ledgerRows().at(-1);
-  assert.deepEqual(voidRow.slice(0, 8), ["'void-00001", "'1001", "'b1", "'2027-01-01", "'1500", "'void", "'transfer", "'pay-000002"], 'amount and method copied, dated today');
+  assert.deepEqual(voidRow.slice(0, 8), ["'void-00001", "'1001", "'b1", "'2027-01-01", "'1500", "'void", '', "'pay-000002"], 'the amount copied, dated today, no method');
   assert.deepEqual(h.seen.history.at(-1), { ref: '1001', id: 'b1', action: 'רישום תשלום בוטל', field: 'תשלום', old: 'שולמה במלואה', new: 'שולמה מקדמה', locked: false });
   assert.deepEqual(v.payments.map((p) => [p.id, p.voided]), [['pay-000001', false], ['pay-000002', true], ['void-00001', false]]);
   const again = plain(h.ctx.voidPayment_('b1', { paymentId: 'pay-000002', requestId: 'void-00001' }));
@@ -300,7 +303,7 @@ test('a saved row always answers ok, even when the work after it fails', () => {
 
 test('a failed append writes nothing and releases the lock (the console treats it as uncertain)', () => {
   const h = harness({ events: [booking('b1')], ledger: [], failAppend: true });
-  assert.throws(() => h.ctx.addPayment_('b1', { kind: 'payment', amount: 5, date: TODAY, method: 'cash', requestId: rid() }), /Spreadsheets/);
+  assert.throws(() => h.ctx.addPayment_('b1', { kind: 'payment', amount: 5, date: TODAY, requestId: rid() }), /Spreadsheets/);
   assert.equal(h.lock.held, false);
   assert.equal(h.seen.history.length, 0);
 });
@@ -361,13 +364,13 @@ test('the lists: each booking’s status and payment label from one read of the 
   assert.ok(bd.bookings.every((b) => b.payment === null && b.paid === null));
 });
 
-test('search results carry both labels; a cancelled booking its own; a failed read leaves them out and says so', () => {
+test('search results carry both labels for an active booking; a cancelled booking has no payment label; a failed read leaves them out and says so', () => {
   const events = [booking('b1', { req: { name: 'מרים כהן' } })];
   const h = harness({ events, cancelled: [cancelLine({ name: 'מרים בוטלה', id: 'gone1', fee: '1000', paidAtCancel: '400' })], ledger: [row('pay-000041', 'b1', 'payment', 2100), row('pay-000042', 'gone1', 'payment', 400)] });
   const res = plain(h.ctx.searchBookings_('מרים'));
   const by = Object.fromEntries(res.results.map((x) => [x.id, x]));
   assert.deepEqual([by.b1.status, by.b1.payment.label], ['מאושרת', 'שולמה במלואה']);
-  assert.deepEqual([by.gone1.status, by.gone1.payment.label, by.gone1.payment.tone], ['בוטלה', 'יתרה לגבייה ₪600', 'warn']);
+  assert.deepEqual([by.gone1.status, by.gone1.payment], ['בוטלה', null], 'nothing marks a fee as owed');
   assert.equal(res.paymentsError, false);
   const broken = harness({ events, ledger: [], failRead: true });
   const bres = plain(broken.ctx.searchBookings_('מרים'));
@@ -381,7 +384,7 @@ test('the booking status ends the day after checkout', () => {
   assert.equal(h.ctx.bookingStatus_('booking', '2026-12-31', '2027-01-01'), 'הסתיימה', 'the day after');
 });
 
-test('older ביטולים lines: the fee parsed from its text per band; unknown → no label; a line from before P6 with no payments has no label', () => {
+test('older ביטולים lines: the fee parsed from its text per band; unknown → none; facts only', () => {
   const h = harness();
   const fee = (feeText) => h.ctx.cancelFeeOf_({ feeText, feeAmount: '' });
   assert.equal(fee('ללא (ביטול שלנו) · ₪0'), 0);
@@ -395,10 +398,10 @@ test('older ביטולים lines: the fee parsed from its text per band; unknown
   assert.equal(h.ctx.cancelFeeOf_({ feeText: '50% · ₪1,050', feeAmount: '900' }), 900, 'the number column wins');
   const old = harness({ cancelled: [cancelLine({ id: 'old1', cols: 16, feeText: '100% · ₪2,100' })], ledger: [], cancelCols: 16 });
   const card = plain(old.ctx.getBooking_('1009').booking);
-  assert.deepEqual([card.cancelMoney.fee, card.cancelMoney.paid, card.cancelMoney.label], [2100, 0, ''], 'fee and paid only');
+  assert.deepEqual(card.cancelMoney, { fee: 2100, paid: 0, credit: 0 }, 'fee and paid only');
   const unknown = harness({ cancelled: [cancelLine({ id: 'old2', cols: 16, feeText: '50%' })], ledger: [row('pay-000051', 'old2', 'payment', 300)] });
   const u = plain(unknown.ctx.getBooking_('1009').booking);
-  assert.deepEqual([u.cancelMoney.fee, u.cancelMoney.paid, u.cancelMoney.label], [null, 300, '']);
+  assert.deepEqual(u.cancelMoney, { fee: null, paid: 300, credit: 0 });
 });
 
 test('the ביטולים header gets its new cells on an existing tab (headers only), and a cancellation writes price, fee and paid as digits', () => {
@@ -418,7 +421,7 @@ test('the ביטולים header gets its new cells on an existing tab (headers o
   assert.deepEqual(line.slice(15), ["'b1", "'2000", "'2000", "'800"], 'under 7 days: 100%');
   assert.equal(h.lock.takes, 1, 'the cancellation’s own lock; the ledger read before it');
   const card = plain(h.ctx.getBooking_('1001').booking);
-  assert.deepEqual([card.cancelMoney.fee, card.cancelMoney.paid, card.cancelMoney.label], [2000, 800, 'יתרה לגבייה ₪1,200']);
+  assert.deepEqual(card.cancelMoney, { fee: 2000, paid: 800, credit: 0 }, 'less paid than the fee: nothing marked as owed');
 });
 
 test('a cancellation whose ledger read fails still goes ahead, with the paid cell blank; free bands write a fee of 0', () => {
@@ -448,7 +451,7 @@ test('a price of 0 (a 100% discount) writes a fee of 0, whatever the band', () =
   assert.deepEqual([h.ctx.cancelFees_('2027-01-05T15:00', '', '2027-01-01T10:00', 0).guest.fee, h.ctx.cancelFees_('2027-01-05T15:00', '', '2027-01-01T10:00', null).guest.fee], [0, null], 'the list’s fee preview: 0 for a price of 0, none without a price');
   assert.deepEqual(h.tabs.get('ביטולים').rows.at(-1).slice(16), ["'0", "'0", "'0"]);
   const card = plain(h.ctx.getBooking_('1001').booking);
-  assert.deepEqual([card.cancelMoney.fee, card.cancelMoney.label], [0, 'סגורה']);
+  assert.deepEqual(card.cancelMoney, { fee: 0, paid: 0, credit: 0 });
 });
 
 test('testPrunePayments_ removes the suite’s rows by event id (given, and the tag’s cancelled lines), never by ref, and flushes', () => {

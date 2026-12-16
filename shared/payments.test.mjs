@@ -3,15 +3,15 @@
 // card's price lines for every pricing shape a booking may hold.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cancelledMoney, createPricing, livePayments, money, paidOf, paymentStatus, priceLines, validatePayment, PAYMENT_METHODS } from './rules.js';
+import { cancelledMoney, createPricing, livePayments, money, paidOf, paymentStatus, priceLines, validatePayment } from './rules.js';
 
 const TODAY = '2026-12-15';
 const pay = (id, amount, extra = {}) => ({ id, kind: 'payment', amount, ...extra });
 const refund = (id, amount) => ({ id, kind: 'refund', amount });
 const voids = (id, target) => ({ id, kind: 'void', amount: 0, voids: target });
 
-test('validatePayment: kind, a whole amount 1–100,000, a real day not after today, a known method', () => {
-  const good = { kind: 'payment', amount: 500, date: TODAY, method: 'transfer' };
+test('validatePayment: kind, a whole amount 1–100,000, a real day not after today; no method (out of scope)', () => {
+  const good = { kind: 'payment', amount: 500, date: TODAY };
   assert.deepEqual(validatePayment(good, TODAY), { ok: true, errors: {}, payment: good });
   assert.equal(validatePayment({ ...good, amount: '750' }, TODAY).payment.amount, 750, 'digits typed in a field count');
   assert.equal(validatePayment({ ...good, kind: 'refund' }, TODAY).ok, true);
@@ -23,10 +23,8 @@ test('validatePayment: kind, a whole amount 1–100,000, a real day not after to
   assert.deepEqual(validatePayment({ ...good, date: '2026-02-30' }, TODAY).errors, { date: 'invalid' });
   assert.deepEqual(validatePayment({ ...good, date: '2026-12-16' }, TODAY).errors, { date: 'future' });
   assert.equal(validatePayment({ ...good, date: '2025-01-01' }, TODAY).ok, true, 'the creation check is the server’s');
-  assert.deepEqual(validatePayment({ ...good, method: '' }, TODAY).errors, { method: 'required' });
-  assert.deepEqual(validatePayment({ ...good, method: 'cheque' }, TODAY).errors, { method: 'invalid' });
-  assert.deepEqual(Object.keys(PAYMENT_METHODS), ['cash', 'transfer', 'bit', 'paybox', 'card', 'other']);
-  assert.deepEqual(Object.keys(validatePayment({}, TODAY).errors).sort(), ['amount', 'date', 'kind', 'method']);
+  assert.deepEqual(validatePayment({ ...good, method: 'cheque' }, TODAY), { ok: true, errors: {}, payment: good }, 'an older page’s method is ignored, not stored');
+  assert.deepEqual(Object.keys(validatePayment({}, TODAY).errors).sort(), ['amount', 'date', 'kind']);
 });
 
 test('money: every status in its order, with an agreed price', () => {
@@ -61,14 +59,13 @@ test('money: refunds and voids; a void of a void cancels nothing; duplicate ids 
   assert.deepEqual(paymentStatus(null, 0), { key: 'none', label: 'טרם נקבע מחיר', tone: 'plain' });
 });
 
-test('cancelledMoney: credit to return, still owed, settled; an unknown fee and older lines carry no label', () => {
-  assert.deepEqual(cancelledMoney(1000, 1500, false), { fee: 1000, paid: 1500, credit: 500, owed: 0, key: 'credit', label: 'זיכוי להחזרה ₪500', tone: 'bad' });
-  assert.deepEqual(cancelledMoney(1000, 400, false), { fee: 1000, paid: 400, credit: 0, owed: 600, key: 'owed', label: 'יתרה לגבייה ₪600', tone: 'warn' });
-  assert.equal(cancelledMoney(1000, 1000, false).label, 'סגורה');
-  assert.equal(cancelledMoney(0, 0, false).label, 'סגורה', 'a free band with nothing paid is closed');
-  assert.equal(cancelledMoney(0, 2500, false).label, 'זיכוי להחזרה ₪2,500');
-  assert.deepEqual([cancelledMoney(null, 300, false).label, cancelledMoney(null, 300, false).paid], ['', 300], 'דמי ביטול לא ידועים: paid only');
-  assert.equal(cancelledMoney(1000, 0, true).label, '', 'a line from before P6 with no payments: fee and paid only');
+test('cancelledMoney: facts only (the fee, what was paid, the credit to return); no label, nothing owed', () => {
+  assert.deepEqual(cancelledMoney(1000, 1500), { fee: 1000, paid: 1500, credit: 500 });
+  assert.deepEqual(cancelledMoney(1000, 400), { fee: 1000, paid: 400, credit: 0 }, 'less paid than the fee: no amount owed');
+  assert.deepEqual(cancelledMoney(1000, 1000), { fee: 1000, paid: 1000, credit: 0 });
+  assert.deepEqual(cancelledMoney(0, 2500), { fee: 0, paid: 2500, credit: 2500 });
+  assert.deepEqual(cancelledMoney(null, 300), { fee: null, paid: 300, credit: 0 }, 'דמי ביטול לא ידועים: paid only');
+  for (const m of [cancelledMoney(1000, 400), cancelledMoney(1000, 1500)]) assert.equal('label' in m || 'owed' in m, false);
 });
 
 test('priceLines: P5 pricing with a discount: original, discount, final', () => {
