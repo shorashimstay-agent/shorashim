@@ -1761,7 +1761,11 @@
     el.innerHTML = html;
   }
 
-  /** A fee as the terms set it: a price of 0 (a 100% discount) is a fee of 0, as the cancellation line writes it. */
+  /**
+   * A guard for older web-app answers only: the current one already gives a fee of 0 for a price of 0
+   * (zeroPriceFee_ in Code.js); one from before it gives no amount, which this reads as 0, as the
+   * cancellation line writes it.
+   */
   function feeFor(b, fee) {
     return fee && fee.fee === null && b.priceNow === 0 ? Object.assign({}, fee, { fee: 0 }) : fee;
   }
@@ -1937,7 +1941,8 @@
     }, function () { $('search-results').innerHTML = '<p class="warnline">אין חיבור. נסו שוב.</p>'; });
   });
   function openBooking(ref, id, opener) {
-    parkUncertainPayment();
+    // A form or confirm belongs to the card it was opened on; a write in progress stays in payPending.
+    state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
     var seq = state.cardSeq = (state.cardSeq || 0) + 1;
     state.cardOpener = opener || null;
     state.card = null; // answers for the previous card no longer apply
@@ -1954,7 +1959,7 @@
       loadHistory(res.booking);
       var h = document.querySelector('#booking-card h3');
       if (h) { h.setAttribute('tabindex', '-1'); h.focus(); }
-      checkPayPending(res.booking);
+      checkPayPending(res.booking, true);
     }, function () { if (seq === state.cardSeq) $('booking-card').innerHTML = '<div class="panel"><p class="warnline">אין חיבור. נסו שוב.</p></div>'; });
   }
   function renderCard() {
@@ -1982,6 +1987,7 @@
       '<div id="card-history">' + historyBlock() + '</div>' +
       (b.summaryPending ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה.</p>' : '') +
       (state.cardNote ? '<p class="what">' + esc(state.cardNote) + '</p>' : '') +
+      (state.cardOffline === b.id && !(b.payable && pendingOf(b.id)) ? '<p class="warnline" role="status">אין חיבור.</p><div class="actions"><button type="button" class="btn" data-pay="reload">בדיקה שוב</button></div>' : '') +
       '<div class="actions wrap">' +
       (b.kind === 'booking' && b.editable && !(state.edit && state.edit.id === b.id) ? '<button type="button" class="btn" data-card="edit">עריכת ההזמנה</button>' : '') +
       (b.kind === 'booking' && b.email && b.ref ? '<button type="button" class="btn quiet" data-card="summary"' + (state.cardSummaryBusy ? ' aria-disabled="true"' : '') + '>שליחת סיכום</button>' : '') +
@@ -2035,9 +2041,15 @@
   }
 
   // ---- Payments (backend: addPayment_ and voidPayment_ in apps-script/src/Payments.js; the balance and
-  // the payment status: money in shared/rules.js, the same function the backend runs). Every form (and
-  // every void confirm) gets a new requestId when it opens; the same one is kept through an uncertain
-  // answer (no answer, in_progress, a server error), and a new one after any definite answer.
+  // the payment status: money in shared/rules.js, the same function the backend runs).
+  //
+  // One model for every write (a payment, a refund or a void): from the moment it is sent until a
+  // definite answer (ok, or a named refusal) for its requestId, it is an entry in
+  // state.payPending[bookingId] = { kind, requestId, args, inFlight }. While a booking has one, its card
+  // shows a single notice with "בדיקה שוב" (the same requestId again: it cannot be recorded twice), and
+  // no new payment or void. An answer that is not definite (none, in_progress, a server error) keeps
+  // the entry; closing or reopening the card keeps it; opening the card checks it once. Answers are
+  // routed by booking id (cardFor), since a reload replaces the card object.
 
   var PAY_DEFINITE = ['bad_request', 'invalid', 'not_a_booking', 'too_much', 'id_reused', 'already_voided', 'not_configured'];
   var PAY_FIELD_ERRORS = {
@@ -2054,7 +2066,6 @@
     not_configured: 'גיליון הניהול לא מוגדר, ולכן אי אפשר לרשום תשלומים. לא נרשם דבר.',
     invalid: 'יש שדות לתקן.',
   };
-  var PAY_UNCERTAIN = 'לא ידוע אם נרשם (אין תשובה מהשרת). אפשר לנסות שוב (זה לא יירשם פעמיים), או לסגור ולבדוק ברשימה.';
 
   function dayText(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? heFull(d) : esc(d || ''); }
 
@@ -2106,11 +2117,15 @@
       if (m.price !== null) rows.push(m.credit ? ['זיכוי להחזרה', money0(m.credit), true] : ['יתרה', money0(m.balance), true]);
     }
     html += lines(rows) + paymentsList(b);
-    var pending = pendingOf(b.id);
+    var pend = pendingOf(b.id);
     if (state.payNote && state.payNote.cardId === b.id) html += '<p class="' + (state.payNote.warn ? 'warnline' : 'what') + '" role="status">' + esc(state.payNote.text) + '</p>';
-    if (pending && pendingOf(b.id).waiting) html += '<div class="actions"><button type="button" class="btn" data-pay="recheck">בדיקה שוב</button></div>';
-    if (state.pay && state.pay.cardId === b.id) html += payForm(b);
-    else html += '<div class="actions"><button type="button" class="btn" data-pay="open"' + (pending ? ' aria-disabled="true"' : '') + '>רישום תשלום</button></div>';
+    if (pend) {
+      // One notice for the write that has no definite answer yet, and one way on: check again (same requestId).
+      html += '<div class="warnbox" id="pay-pending" role="status" tabindex="-1">' + esc(pendingText(pend) + (state.cardOffline === b.id && !pend.inFlight ? ' אין חיבור.' : '')) + '</div>' +
+        '<div class="actions"><button type="button" class="btn" data-pay="recheck"' + (pend.inFlight ? ' aria-disabled="true"' : '') + '>בדיקה שוב</button></div>';
+    }
+    if (state.pay && state.pay.cardId === b.id && !pend) html += payForm(b);
+    else html += '<div class="actions"><button type="button" class="btn" data-pay="open"' + (pend ? ' aria-disabled="true" aria-describedby="pay-pending"' : '') + '>רישום תשלום</button></div>';
     return html + '</div>';
   }
 
@@ -2120,6 +2135,7 @@
     var byId = {};
     list.forEach(function (p) { byId[p.id] = p; });
     var v = state.payVoid && state.payVoid.cardId === b.id ? state.payVoid : null;
+    var blocked = !!pendingOf(b.id);
     return '<ul class="pays" aria-label="תשלומים">' + list.map(function (p) {
       var method = PAYMENT_METHODS[p.method] || p.method;
       if (p.kind === 'void') {
@@ -2130,47 +2146,50 @@
       var what = (PAYMENT_KINDS[p.kind] || p.kind) + ' ' + money0(p.amount) + ' מ-' + (/^\d{4}-\d{2}-\d{2}$/.test(p.date) ? heFull(p.date) : p.date);
       var side = '';
       if (p.voided) side = '<span class="what">(בוטל)</span>';
-      else if (v && v.paymentId === p.id) {
+      else if (v && v.paymentId === p.id && !blocked) {
         side = '<span class="voidbox" role="group" aria-label="ביטול רישום"><span class="what">לבטל את רישום ה' + esc(what) + '? הרישום נשאר ביומן התשלומים, עם רישום ביטול. ההזמנה עצמה לא מתבטלת.</span>' +
-          (v.error ? '<span class="warnline" role="alert">' + esc(v.error) + '</span>' : '') +
-          (v.uncertain
-            ? '<button type="button" class="btn danger primary" data-pay="void-retry"' + (v.busy ? ' aria-disabled="true"' : '') + '>' + (v.busy ? 'מבטלים…' : 'לנסות שוב') + '</button><button type="button" class="btn quiet" data-pay="void-close"' + (v.busy ? ' aria-disabled="true"' : '') + '>סגירה</button>'
-            : '<button type="button" class="btn danger primary" data-pay="void-confirm"' + (v.busy ? ' aria-disabled="true"' : '') + '>' + (v.busy ? 'מבטלים…' : 'כן, לבטל את הרישום') + '</button><button type="button" class="btn quiet" data-pay="void-close"' + (v.busy ? ' aria-disabled="true"' : '') + '>לא</button>') + '</span>';
-      } else side = '<button type="button" class="btn quiet" data-pay="void" data-pid="' + esc(p.id) + '" aria-label="רישום שגוי – לבטל: ' + esc(what) + '">רישום שגוי – לבטל</button>';
+          '<button type="button" class="btn danger primary" data-pay="void-confirm">כן, לבטל את הרישום</button><button type="button" class="btn quiet" data-pay="void-close">לא</button></span>';
+      } else side = '<button type="button" class="btn quiet" data-pay="void" data-pid="' + esc(p.id) + '" aria-label="רישום שגוי – לבטל: ' + esc(what) + '"' + (blocked ? ' aria-disabled="true" aria-describedby="pay-pending"' : '') + '>רישום שגוי – לבטל</button>';
       return '<li><span' + (p.voided ? ' class="voided"' : '') + '>' + text + '</span>' + side + '</li>';
     }).join('') + '</ul>';
   }
 
+  /** The notice of a booking's write with no definite answer yet. */
+  function pendingText(pend) {
+    var what = pend.kind === 'voidPayment' ? 'ביטול הרישום' : 'הרישום';
+    return pend.inFlight ? what + ' נשלח… מחכים לתשובה.' : 'לא ידוע אם ' + what + ' נשמר (אין תשובה ברורה מהשרת). אפשר לבדוק שוב: זה לא יירשם פעמיים.';
+  }
+  /** The write with no definite answer for this booking, if any. */
+  function pendingOf(id) { return state.payPending[id] || null; }
+  /** The card now open, if it is this booking (a reload replaces the card object, never the booking). */
+  function cardFor(id) { return state.card && state.card.id === id ? state.card : null; }
+
   function payForm(b) {
     var p = state.pay, f = p.f, e = p.errors || {};
-    var locked = p.busy || p.uncertain;
     var said = function (k) { return e[k] ? (PAY_FIELD_ERRORS[k] && PAY_FIELD_ERRORS[k][e[k]]) || 'הערך לא תקין.' : ''; };
     var fieldErr = function (k) { return e[k] ? '<p class="fielderr" id="pay-' + k + '-err">' + esc(said(k)) + '</p>' : ''; };
     var inv = function (k) { return e[k] ? ' aria-invalid="true" aria-describedby="pay-' + k + '-err"' : ''; };
     var pick = function (group, value, label) {
-      return '<button type="button" data-pay-choice="' + group + '" data-value="' + value + '" aria-pressed="' + (f[group] === value) + '"' + (locked ? ' disabled' : '') + '>' + esc(label) + '</button>';
+      return '<button type="button" data-pay-choice="' + group + '" data-value="' + value + '" aria-pressed="' + (f[group] === value) + '">' + esc(label) + '</button>';
     };
     var html = '<div class="panel blockform payform" id="pay-form" role="group" aria-labelledby="pay-title"><h4 id="pay-title" tabindex="-1">רישום תשלום</h4>' +
       '<span class="label" id="pay-kind-l">סוג</span><div class="choices" role="group" aria-labelledby="pay-kind-l">' + pick('kind', 'payment', 'תשלום') + pick('kind', 'refund', 'החזר לאורח') + '</div>' +
-      '<label for="pay-amount">סכום ב-₪</label><input id="pay-amount" data-pay-f="amount" type="text"' + NUMERIC + ' value="' + esc(f.amount) + '"' + (locked ? ' disabled' : '') + inv('amount') + '>' + fieldErr('amount') +
-      '<label for="pay-date">תאריך התשלום</label><input id="pay-date" data-pay-f="date" type="date" max="' + esc(state.data ? state.data.today : '') + '" value="' + esc(f.date) + '"' + (locked ? ' disabled' : '') + inv('date') + '>' + fieldErr('date') +
+      '<label for="pay-amount">סכום ב-₪</label><input id="pay-amount" data-pay-f="amount" type="text"' + NUMERIC + ' value="' + esc(f.amount) + '"' + inv('amount') + '>' + fieldErr('amount') +
+      '<label for="pay-date">תאריך התשלום</label><input id="pay-date" data-pay-f="date" type="date" max="' + esc(state.data ? state.data.today : '') + '" value="' + esc(f.date) + '"' + inv('date') + '>' + fieldErr('date') +
       '<span class="label" id="pay-method-l">אמצעי תשלום</span><div class="choices" role="group" aria-labelledby="pay-method-l"' + (e.method ? ' aria-describedby="pay-method-err"' : '') + '>' +
       Object.keys(PAYMENT_METHODS).map(function (k) { return pick('method', k, PAYMENT_METHODS[k]); }).join('') + '</div>' + fieldErr('method') +
       '<p class="hint">הרישום לא נמחק: רישום שגוי מבוטל ברישום ביטול. האורח לא מקבל על כך הודעה.</p>';
     if (p.error) html += '<div class="warnbox" id="pay-error" role="alert" tabindex="-1">' + esc(p.error) + '</div>';
-    html += p.uncertain
-      ? '<div class="actions two"><button type="button" class="btn primary" data-pay="retry"' + (p.busy ? ' aria-disabled="true"' : '') + '>' + (p.busy ? 'שומרים…' : 'לנסות שוב') + '</button><button type="button" class="btn quiet" data-pay="close"' + (p.busy ? ' aria-disabled="true"' : '') + '>סגירה</button></div>'
-      : '<div class="actions two"><button type="button" class="btn primary" data-pay="save"' + (p.busy ? ' aria-disabled="true"' : '') + '>' + (p.busy ? 'שומרים…' : 'שמירת הרישום') + '</button><button type="button" class="btn quiet" data-pay="close"' + (p.busy ? ' aria-disabled="true"' : '') + '>ביטול</button></div>';
+    html += '<div class="actions two"><button type="button" class="btn primary" data-pay="save">שמירת הרישום</button><button type="button" class="btn quiet" data-pay="close">ביטול</button></div>';
     return html + '</div>';
   }
 
-  function openPayForm(b) {
-    state.payNote = null;
+  function openPayForm(b, f, error, errors) {
     state.payVoid = null;
-    state.pay = { cardId: b.id, requestId: requestId(), f: { kind: 'payment', amount: '', date: state.data ? state.data.today : '', method: '' }, errors: {}, busy: false, uncertain: false, error: '' };
+    state.pay = { cardId: b.id, f: f || { kind: 'payment', amount: '', date: state.data ? state.data.today : '', method: '' }, errors: errors || {}, error: error || '' };
     renderCard();
-    var t = $('pay-title');
-    if (t) t.focus();
+    if (error) focusFirst('#pay-error');
+    else { var t = $('pay-title'); if (t) t.focus(); }
   }
 
   /** The answer of a payment op that went through: the card takes its rows and money, the lists and the history refresh. */
@@ -2183,86 +2202,81 @@
     state.payNote = { cardId: b.id, text: text };
     renderCard();
     announce(text);
+    focusFirst('#booking-card [data-pay="open"]');
     loadHistory(b);
-    load(true);
     if (!res.payments) reloadCard(b);
   }
 
+  /** The payment form's save: checked here first, then sent as a new write (a new requestId). */
   function savePayment() {
     var b = state.card, p = state.pay;
-    if (!b || !p || p.busy) return;
-    if (!p.uncertain) {
-      // The amount is read as every whole-number field is (parseWhole): anything but digits is refused as such.
-      var amount = parseWhole(p.f.amount);
-      var v = validatePayment({ kind: p.f.kind, date: p.f.date, method: p.f.method, amount: amount.ok ? (amount.empty ? '' : amount.value) : '' }, state.data.today);
-      if (!amount.ok) { v.errors.amount = 'bad'; v.ok = false; }
-      p.errors = v.errors;
-      if (!v.ok) {
-        p.error = 'יש שדות לתקן.';
-        renderCard();
-        announce('יש שדות לתקן: ' + Object.keys(v.errors).map(function (k) { return PAY_FIELD_ERRORS[k][v.errors[k]]; }).join(' '));
-        var first = ['kind', 'amount', 'date', 'method'].filter(function (k) { return v.errors[k]; })[0];
-        focusFirst(first === 'amount' ? '#pay-amount' : first === 'date' ? '#pay-date' : '#pay-form [data-pay-choice="' + first + '"]');
-        return;
-      }
-      p.args = { requestId: p.requestId, kind: v.payment.kind, amount: v.payment.amount, date: v.payment.date, method: v.payment.method };
-    }
-    p.busy = true;
-    p.error = '';
-    renderCard();
-    focusFirst('#pay-form [data-pay="' + (p.uncertain ? 'retry' : 'save') + '"]');
-    announce('שומרים…');
-    call('addPayment', { id: b.id, args: p.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
-      // A reload (a parked payment's check, an edit, "invite again") replaces the card object: the answer
-      // belongs to the booking, so it goes to the card open now if it is the same one.
-      var cur = cardFor(b.id);
-      if (state.pay !== p || !cur) return;
-      p.busy = false;
-      if (res.ok) {
-        state.pay = null;
-        paymentSaved(cur, res, (p.args.kind === 'refund' ? 'ההחזר נרשם' : 'התשלום נרשם') + (res.duplicate ? ' (כבר היה רשום).' : '.'));
-        focusFirst('#booking-card [data-pay="open"]');
-        return;
-      }
-      if (PAY_DEFINITE.indexOf(res.error) >= 0) {
-        // A definite answer: nothing was written; the next attempt is a new one.
-        p.uncertain = false;
-        p.requestId = requestId();
-        p.errors = res.error === 'invalid' ? res.fields || {} : {};
-        p.error = res.error === 'too_much' ? 'ההחזר גדול ממה ששולם (' + money0(res.paid) + '). לא נרשם דבר.' : PAY_REFUSALS[res.error];
-      } else {
-        p.uncertain = true;
-        p.error = PAY_UNCERTAIN;
-      }
+    if (!b || !p || pendingOf(b.id)) return;
+    // The amount is read as every whole-number field is (parseWhole): anything but digits is refused as such.
+    var amount = parseWhole(p.f.amount);
+    var v = validatePayment({ kind: p.f.kind, date: p.f.date, method: p.f.method, amount: amount.ok ? (amount.empty ? '' : amount.value) : '' }, state.data.today);
+    if (!amount.ok) { v.errors.amount = 'bad'; v.ok = false; }
+    p.errors = v.errors;
+    if (!v.ok) {
+      p.error = 'יש שדות לתקן.';
       renderCard();
-      focusFirst('#pay-error');
+      announce('יש שדות לתקן: ' + Object.keys(v.errors).map(function (k) { return PAY_FIELD_ERRORS[k][v.errors[k]]; }).join(' '));
+      var first = ['kind', 'amount', 'date', 'method'].filter(function (k) { return v.errors[k]; })[0];
+      focusFirst(first === 'amount' ? '#pay-amount' : first === 'date' ? '#pay-date' : '#pay-form [data-pay-choice="' + first + '"]');
+      return;
+    }
+    var rid = requestId();
+    state.pay = null;
+    startPay(b.id, { kind: 'addPayment', requestId: rid, args: { requestId: rid, kind: v.payment.kind, amount: v.payment.amount, date: v.payment.date, method: v.payment.method }, form: p.f });
+  }
+
+  /** A new write: its entry first, then the request. */
+  function startPay(id, entry) {
+    state.payPending[id] = entry;
+    state.payNote = null;
+    sendPay(id, entry);
+  }
+
+  /** Sends (or sends again) a booking's write under its requestId, and settles its entry by the answer. */
+  function sendPay(id, entry) {
+    entry.inFlight = true;
+    if (cardFor(id)) { renderCard(); focusFirst('#pay-pending'); }
+    announce(pendingText(entry));
+    call(entry.kind, { id: id, args: entry.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+      if (state.payPending[id] !== entry) return;
+      entry.inFlight = false;
+      var cur = cardFor(id);
+      var definite = res.ok || PAY_DEFINITE.indexOf(res.error) >= 0;
+      if (!definite) {
+        // Kept: the next "בדיקה שוב" (or the card's next opening) asks again with the same requestId.
+        if (cur) { renderCard(); focusFirst('#pay-pending'); announce(pendingText(entry)); reloadCard(cur); }
+        return;
+      }
+      delete state.payPending[id];
+      load(true);
+      if (!cur) return;
+      if (res.ok) {
+        var text = entry.kind === 'voidPayment' ? 'הרישום בוטל.' : (entry.args.kind === 'refund' ? 'ההחזר נרשם' : 'התשלום נרשם') + (res.duplicate ? ' (כבר היה רשום).' : '.');
+        return paymentSaved(cur, res, text);
+      }
+      if (entry.kind === 'addPayment' && entry.form) {
+        // A named refusal: nothing was written. The form comes back as it was, with the reason.
+        var error = res.error === 'too_much' ? 'ההחזר גדול ממה ששולם (' + money0(res.paid) + '). לא נרשם דבר.' : PAY_REFUSALS[res.error];
+        return openPayForm(cur, entry.form, error, res.error === 'invalid' ? res.fields || {} : {});
+      }
+      state.payNote = { cardId: id, warn: true, text: res.error === 'too_much' ? 'אי אפשר לבטל: אחרי הביטול הסכום ששולם יהיה שלילי (הוחזר יותר ממה שנשאר). אפשר לבטל קודם את ההחזר.' : res.error === 'invalid' ? 'אי אפשר לבטל את הרישום הזה.' : PAY_REFUSALS[res.error] };
+      renderCard();
+      announce(state.payNote.text);
+      focusFirst('#booking-card [data-pay="open"]');
     });
   }
 
   /**
-   * Closing a form after an uncertain answer: the card reloads, and if no row carries its requestId
-   * yet, the same request is sent once more (it cannot be recorded twice) before a new form is allowed.
+   * A card loaded: a write with no definite answer is done if a row carries its requestId. Otherwise,
+   * when the card was just opened (`replay`), it is sent once more with the same requestId.
    */
-  function closeUncertain(b, op, rid, args) {
-    state.payPending[b.id] = { cardId: b.id, op: op, requestId: rid, args: args };
-    reloadCard(b, '#booking-card [data-pay="open"]');
-  }
-  /** A card left while its payment's answer is uncertain: the request is kept, to be checked when the card opens again. */
-  function parkUncertainPayment() {
-    var p = state.pay, v = state.payVoid;
-    if (p && p.uncertain) state.payPending[p.cardId] = { cardId: p.cardId, op: 'addPayment', requestId: p.requestId, args: p.args };
-    else if (v && v.uncertain) state.payPending[v.cardId] = { cardId: v.cardId, op: 'voidPayment', requestId: v.requestId, args: { requestId: v.requestId, paymentId: v.paymentId } };
-    state.pay = null;
-    state.payVoid = null;
-    state.payNote = null;
-  }
-  /** The uncertain payment or void parked for this booking, if any. */
-  function pendingOf(id) { return state.payPending[id] || null; }
-  /** The card now open, if it is this booking (a reload replaces the card object, never the booking). */
-  function cardFor(id) { return state.card && state.card.id === id ? state.card : null; }
-  function checkPayPending(b) {
+  function checkPayPending(b, replay) {
     var pend = b && pendingOf(b.id);
-    if (!pend || b.paymentsError || !b.payments) return;
+    if (!pend || pend.inFlight || b.paymentsError || !b.payments) return;
     if (b.payments.some(function (x) { return x.id === pend.requestId; })) {
       delete state.payPending[b.id];
       state.payNote = { cardId: b.id, text: 'הרישום נשמר.' };
@@ -2270,69 +2284,13 @@
       announce('הרישום נשמר.');
       return;
     }
-    if (pend.replayed) return;
-    pend.replayed = true;
-    state.payNote = { cardId: b.id, text: 'ייתכן שהרישום עוד מתבצע. בודקים שוב…', warn: true };
-    renderCard();
-    announce(state.payNote.text);
-    var id = b.id;
-    call(pend.op, { id: id, args: pend.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
-      if (state.payPending[id] !== pend) return;
-      var cur = cardFor(id);
-      if (res.error === 'in_progress') {
-        // The first attempt is still running: keep waiting for it (no new form yet), and offer to check again.
-        pend.waiting = true;
-        if (!cur) return;
-        state.payNote = { cardId: id, warn: true, text: 'הרישום עוד מתבצע. אפשר לבדוק שוב בעוד רגע.' };
-        renderCard();
-        announce(state.payNote.text);
-        return;
-      }
-      delete state.payPending[id];
-      if (!cur) return;
-      if (res.ok) return paymentSaved(cur, res, 'הרישום נשמר.');
-      state.payNote = { cardId: id, warn: true, text: PAY_DEFINITE.indexOf(res.error) >= 0 ? 'הרישום לא נשמר: ' + (res.error === 'too_much' ? 'הסכום גדול ממה ששולם.' : PAY_REFUSALS[res.error]) : 'לא ברור אם הרישום נשמר. בדקו ברשימת התשלומים לפני שרושמים שוב.' };
-      renderCard();
-      announce(state.payNote.text);
-    });
-  }
-
-  function sendVoid() {
-    var b = state.card, v = state.payVoid;
-    if (!b || !v || v.busy) return;
-    v.busy = true;
-    v.error = '';
-    renderCard();
-    focusFirst('#booking-card [data-pay="' + (v.uncertain ? 'void-retry' : 'void-confirm') + '"]');
-    announce('מבטלים את הרישום…');
-    var args = { requestId: v.requestId, paymentId: v.paymentId };
-    call('voidPayment', { id: b.id, args: args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
-      var cur = cardFor(b.id);
-      if (state.payVoid !== v || !cur) return;
-      v.busy = false;
-      if (res.ok) {
-        state.payVoid = null;
-        paymentSaved(cur, res, 'הרישום בוטל.');
-        focusFirst('#booking-card [data-pay="open"]');
-        return;
-      }
-      if (PAY_DEFINITE.indexOf(res.error) >= 0) {
-        v.uncertain = false;
-        v.requestId = requestId();
-        v.error = res.error === 'too_much' ? 'אי אפשר: אחרי הביטול הסכום ששולם יהיה שלילי (הוחזר יותר ממה שנשאר). אפשר לבטל קודם את ההחזר.' : res.error === 'invalid' ? 'אי אפשר לבטל את הרישום הזה.' : PAY_REFUSALS[res.error];
-      } else {
-        v.uncertain = true;
-        v.error = PAY_UNCERTAIN;
-      }
-      renderCard();
-      focusFirst('#booking-card .voidbox [role="alert"], #booking-card [data-pay="void-retry"]');
-    });
+    if (replay) sendPay(b.id, pend);
   }
 
   /** The payment parts of the card's clicks; true when the click was theirs. */
   function onPayClick(e, b) {
     var choice = e.target.closest('[data-pay-choice]');
-    if (choice && state.pay && !state.pay.busy && !state.pay.uncertain) {
+    if (choice && state.pay) {
       var group = choice.getAttribute('data-pay-choice'), value = choice.getAttribute('data-value');
       state.pay.f[group] = value;
       if (state.pay.errors) delete state.pay.errors[group];
@@ -2346,43 +2304,36 @@
     if (btn.getAttribute('aria-disabled') === 'true') return true;
     if (act === 'reload') { announce('טוענים מחדש'); reloadCard(b, '#booking-card [data-pay]'); return true; }
     if (act === 'recheck') {
-      // Checking again: the card reloads, and the same request is sent once more if no row carries it.
       var pend = pendingOf(b.id);
-      if (pend) { pend.waiting = false; pend.replayed = false; }
-      announce('בודקים שוב');
-      reloadCard(b, '#booking-card [data-pay="open"]');
+      if (pend && !pend.inFlight) { state.cardOffline = null; sendPay(b.id, pend); }
       return true;
     }
-    if (act === 'open') { if (!pendingOf(b.id) && !(state.payVoid && state.payVoid.busy)) openPayForm(b); return true; }
-    if (act === 'save' || act === 'retry') { savePayment(); return true; }
-    if (act === 'close') {
-      var p = state.pay;
-      state.pay = null;
-      if (p && p.uncertain) closeUncertain(b, 'addPayment', p.requestId, p.args);
-      else { renderCard(); focusFirst('#booking-card [data-pay="open"]'); }
-      return true;
-    }
+    if (pendingOf(b.id)) return true; // nothing new while a write has no definite answer
+    if (act === 'open') { state.payNote = null; openPayForm(b); return true; }
+    if (act === 'save') { savePayment(); return true; }
+    if (act === 'close') { state.pay = null; renderCard(); focusFirst('#booking-card [data-pay="open"]'); return true; }
     if (act === 'void') {
-      if ((state.pay && state.pay.busy) || (state.payVoid && state.payVoid.busy)) return true;
       // A payment typed in and not saved is not dropped without asking.
-      var draft = state.pay && !state.pay.uncertain && (String(state.pay.f.amount).trim() || state.pay.f.method);
+      var draft = state.pay && (String(state.pay.f.amount).trim() || state.pay.f.method);
       if (draft && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return true;
-      // A payment (or another void) whose answer is uncertain is parked first, as closing it would, so the
-      // card's reload checks for its row and replays it once before anything new is allowed.
-      var parked = (state.pay && state.pay.uncertain) || (state.payVoid && state.payVoid.uncertain);
-      parkUncertainPayment();
-      state.payVoid = { cardId: b.id, paymentId: btn.getAttribute('data-pid'), requestId: requestId(), busy: false, uncertain: false, error: '' };
+      state.pay = null;
+      state.payNote = null;
+      state.payVoid = { cardId: b.id, paymentId: btn.getAttribute('data-pid') };
       renderCard();
       focusFirst('#booking-card [data-pay="void-close"]');
-      if (parked) reloadCard(b, '#booking-card [data-pay="void-close"]');
       return true;
     }
-    if (act === 'void-confirm' || act === 'void-retry') { sendVoid(); return true; }
-    if (act === 'void-close') {
-      var v = state.payVoid;
+    if (act === 'void-confirm' && state.payVoid) {
+      var v = state.payVoid, rid = requestId();
       state.payVoid = null;
-      if (v && v.uncertain) closeUncertain(b, 'voidPayment', v.requestId, { requestId: v.requestId, paymentId: v.paymentId });
-      else { renderCard(); focusFirst(v ? '#booking-card [data-pid="' + CSS.escape(v.paymentId) + '"]' : '#booking-card [data-pay="open"]'); }
+      startPay(b.id, { kind: 'voidPayment', requestId: rid, args: { requestId: rid, paymentId: v.paymentId } });
+      return true;
+    }
+    if (act === 'void-close') {
+      var was = state.payVoid;
+      state.payVoid = null;
+      renderCard();
+      focusFirst(was ? '#booking-card [data-pid="' + CSS.escape(was.paymentId) + '"]' : '#booking-card [data-pay="open"]');
       return true;
     }
     return true;
@@ -2794,14 +2745,23 @@
 
   /** Re-reads the card after a save (the new hash and state), keeping the result shown. */
   function reloadCard(b, focusSel) {
+    var failed = function () {
+      // No card came back: say so, with a way to try again (a pending payment's notice has its own).
+      if (!cardFor(b.id)) return;
+      state.cardOffline = b.id;
+      renderCard();
+      announce('אין חיבור.');
+    };
     return call('getBooking', { id: b.id, args: { ref: b.ref } }).then(function (res) {
-      if (state.card !== b) return;
-      if (res.ok) state.card = res.booking;
+      if (!cardFor(b.id)) return;
+      if (!res.ok) return failed();
+      state.cardOffline = null;
+      state.card = res.booking;
       renderCard();
       loadHistory(state.card);
       if (focusSel) focusFirst(focusSel);
-      checkPayPending(state.card);
-    }, function () {});
+      checkPayPending(state.card, false);
+    }, failed);
   }
 
   function saveEdit() {
@@ -3019,7 +2979,7 @@
     if (!act) return;
     if (act.getAttribute('data-card') === 'close') {
       var opener = state.cardOpener;
-      parkUncertainPayment();
+      state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
       state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; renderCard();
       if (opener && document.body.contains(opener)) opener.focus(); else focusFirst('#search-q');
       return;

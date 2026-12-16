@@ -39,7 +39,7 @@ function listItem(extra: Record<string, unknown> = {}) {
 }
 
 type Answer = Record<string, unknown> | 'abort';
-type Fake = { delays?: Record<string, number[]>; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean };
+type Fake = { delays?: Record<string, number[]>; getBookingFail?: boolean[]; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean };
 
 async function fakeConsole(page: Page, opts: Fake = {}) {
   const calls: Array<{ op: string; id: string; args: any }> = [];
@@ -78,6 +78,7 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
     const wait = opts.delays?.[body.op]?.shift();
     if (wait) await new Promise((r) => setTimeout(r, wait));
     if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: { rows: [], cut: false } } });
+    if (body.op === 'getBooking' && opts.getBookingFail?.shift()) return route.fulfill({ json: { ok: false, error: 'server_error' } });
     if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: cards.find((c) => c.id === body.id || c.ref === body.args.ref) } });
     if (body.op === 'searchBookings') return route.fulfill({ json: { ok: true, results: opts.found ?? [], more: false, paymentsError: !!opts.searchError } });
     if (body.op === 'addPayment') {
@@ -183,107 +184,118 @@ test('a refund beyond what was paid is refused plainly; the next attempt has a n
   await expect(money(page)).toContainText('שולם₪300');
 });
 
-test('an uncertain answer locks the form: only "לנסות שוב", with the same requestId; a network retry resends the same one', async ({ page }) => {
+/** Fills and saves the payment form. */
+async function payForm(page: Page, amount: string, method = 'מזומן') {
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill(amount);
+  await page.locator('#pay-form').getByRole('button', { name: method, exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+}
+const pending = (page: Page) => page.locator('#pay-pending');
+
+test('an unclear answer: the form closes, one notice with "בדיקה שוב", which sends the same requestId; a network retry inside one call resends it too', async ({ page }) => {
   const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }, 'abort'] });
   await openCard(page);
-  await page.getByRole('button', { name: 'רישום תשלום' }).click();
-  await page.locator('#pay-amount').fill('1300');
-  await page.locator('#pay-form').getByRole('button', { name: 'ביט', exact: true }).click();
-  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
-  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
-  await expect(page.locator('#pay-amount')).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'שמירת הרישום' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'לנסות שוב' }).click();
+  await payForm(page, '1300', 'ביט');
+  await expect(pending(page)).toContainText('לא ידוע אם הרישום נשמר');
+  await expect(page.locator('#pay-form'), 'no frozen form').toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'רישום תשלום' })).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByRole('button', { name: 'רישום תשלום' })).toHaveAttribute('aria-describedby', 'pay-pending');
+  await axe(page);
+  await page.getByRole('button', { name: 'בדיקה שוב' }).click();
   await expect(page.locator('#status')).toContainText('התשלום נרשם.');
+  await expect(pending(page)).toHaveCount(0);
   const sent = calls.filter((c) => c.op === 'addPayment');
-  expect(sent.length, 'the uncertain answer, the aborted attempt and post()’s retry').toBe(3);
+  expect(sent.length, 'the unclear answer, the aborted attempt and post()’s retry').toBe(3);
   expect(new Set(sent.map((c) => c.args.requestId)).size).toBe(1);
-  await page.getByRole('button', { name: 'רישום תשלום' }).click();
-  await page.locator('#pay-amount').fill('10');
-  await page.locator('#pay-form').getByRole('button', { name: 'אחר', exact: true }).click();
-  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await payForm(page, '10', 'אחר');
   await expect(page.locator('#status')).toContainText('התשלום נרשם.');
-  const last = calls.filter((c) => c.op === 'addPayment').at(-1)!;
-  expect(last.args.requestId, 'a new form, a new requestId').not.toBe(sent[0].args.requestId);
+  expect(calls.filter((c) => c.op === 'addPayment').at(-1)!.args.requestId, 'a new write, a new requestId').not.toBe(sent[0].args.requestId);
 });
 
-test('closing a form after an uncertain answer reloads the card, and replays the same requestId once when no row carries it', async ({ page }) => {
-  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'in_progress' }] });
+test('a void with no answer: "רישום תשלום" and the other undo buttons wait, described by the notice; "בדיקה שוב" sends the same requestId and clears it', async ({ page }) => {
+  const calls = await fakeConsole(page, { cards: [card({ payments: [pay('dep-1', 500), pay('rest-1', 1300)] })], void: [{ ok: false, error: 'server_error' }] });
   await openCard(page);
-  await page.getByRole('button', { name: 'רישום תשלום' }).click();
-  await page.locator('#pay-amount').fill('700');
-  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
-  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
-  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
-  await page.locator('#pay-form').getByRole('button', { name: 'סגירה' }).click();
-  await expect(money(page)).toContainText('הרישום נשמר.');
-  const sent = calls.filter((c) => c.op === 'addPayment');
-  expect(sent).toHaveLength(2);
-  expect(sent[1].args).toEqual(sent[0].args);
-  expect(calls.filter((c) => c.op === 'getBooking').length).toBeGreaterThanOrEqual(2);
-  await expect(money(page)).toContainText('שולם₪1,200');
-});
-
-test('a replay still in progress keeps waiting: no new form, and "בדיקה שוב" checks again with the same requestId', async ({ page }) => {
-  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }, { ok: false, error: 'in_progress' }] });
-  await openCard(page);
-  await page.getByRole('button', { name: 'רישום תשלום' }).click();
-  await page.locator('#pay-amount').fill('700');
-  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
-  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
-  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
-  await page.locator('#pay-form').getByRole('button', { name: 'סגירה' }).click();
-  await expect(money(page)).toContainText('הרישום עוד מתבצע');
+  await page.getByRole('button', { name: 'רישום שגוי – לבטל: תשלום ₪1,300 מ-10.11.2026' }).click();
+  await page.getByRole('button', { name: 'כן, לבטל את הרישום' }).click();
+  await expect(pending(page)).toContainText('לא ידוע אם ביטול הרישום נשמר');
   const open = page.getByRole('button', { name: 'רישום תשלום' });
   await expect(open).toHaveAttribute('aria-disabled', 'true');
+  await expect(open).toHaveAttribute('aria-describedby', 'pay-pending');
+  await expect(page.getByRole('button', { name: 'רישום שגוי – לבטל: תשלום ₪500 מ-10.11.2026' })).toHaveAttribute('aria-disabled', 'true');
   await open.click({ force: true });
-  await expect(page.locator('#pay-form'), 'no new form while it may still be recorded').toHaveCount(0);
+  await expect(page.locator('#pay-form'), 'no new write while one is unclear').toHaveCount(0);
   await page.getByRole('button', { name: 'בדיקה שוב' }).click();
-  await expect(money(page)).toContainText('הרישום נשמר.');
+  await expect(page.locator('#status')).toContainText('הרישום בוטל.');
+  await expect(pending(page)).toHaveCount(0);
+  await expect(labels(page)).toContainText('תשלום: שולמה מקדמה');
+  const voids = calls.filter((c) => c.op === 'voidPayment');
+  expect(voids).toHaveLength(2);
+  expect(voids[1].args).toEqual(voids[0].args);
+  await expect(open).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('a payment with no answer whose card reload then fails: the notice says so with "בדיקה שוב", and nothing is frozen', async ({ page }) => {
+  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }], getBookingFail: [false, true] });
+  await openCard(page);
+  await payForm(page, '700');
+  await expect(pending(page)).toContainText('לא ידוע אם הרישום נשמר');
+  await expect(pending(page)).toContainText('אין חיבור.');
+  await expect(page.getByRole('button', { name: 'בדיקה שוב' })).toBeEnabled();
+  await expect(page.locator('#pay-form')).toHaveCount(0);
+  await expect(page.getByText('שומרים…')).toHaveCount(0);
+  await page.getByRole('button', { name: 'בדיקה שוב' }).click();
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
   await expect(money(page)).toContainText('שולם₪1,200');
+  expect(new Set(calls.filter((c) => c.op === 'addPayment').map((c) => c.args.requestId)).size).toBe(1);
+});
+
+test('a replay with no answer keeps the entry: the notice stays and "בדיקה שוב" asks again', async ({ page }) => {
+  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }, { ok: false, error: 'in_progress' }] });
+  await openCard(page);
+  await payForm(page, '700');
+  await expect(pending(page)).toContainText('לא ידוע אם הרישום נשמר');
+  await page.getByRole('button', { name: 'בדיקה שוב' }).click();
+  await expect.poll(() => calls.filter((c) => c.op === 'addPayment').length).toBe(2);
+  await expect(pending(page)).toContainText('לא ידוע אם הרישום נשמר');
+  await expect(page.getByRole('button', { name: 'רישום תשלום' })).toHaveAttribute('aria-disabled', 'true');
+  await page.getByRole('button', { name: 'בדיקה שוב' }).click();
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
   const sent = calls.filter((c) => c.op === 'addPayment');
   expect(sent).toHaveLength(3);
   expect(new Set(sent.map((c) => c.args.requestId)).size).toBe(1);
-  await expect(page.getByRole('button', { name: 'רישום תשלום' })).not.toHaveAttribute('aria-disabled', 'true');
 });
 
-test('"רישום שגוי – לבטל" while the payment form is uncertain parks it first: the card reloads and replays it once', async ({ page }) => {
+test('closing and reopening the card keeps an unclear payment, and opening checks it once by itself', async ({ page }) => {
   const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }] });
   await openCard(page);
-  await page.getByRole('button', { name: 'רישום תשלום' }).click();
-  await page.locator('#pay-amount').fill('700');
-  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
-  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
-  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
-  await page.getByRole('button', { name: 'רישום שגוי – לבטל: תשלום ₪500 מ-10.11.2026' }).click();
-  await expect(money(page)).toContainText('הרישום נשמר.');
+  await payForm(page, '700');
+  await expect(pending(page)).toContainText('לא ידוע אם הרישום נשמר');
+  await page.locator('#booking-card [data-card="close"]').click();
+  await expect(page.locator('#card-money')).toHaveCount(0);
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
+  await expect(money(page)).toContainText('שולם₪1,200');
   const sent = calls.filter((c) => c.op === 'addPayment');
   expect(sent).toHaveLength(2);
   expect(sent[1].args).toEqual(sent[0].args);
-  await expect(money(page)).toContainText('שולם₪1,200');
-  await expect(page.getByRole('button', { name: 'כן, לבטל את הרישום' }), 'the void confirm is open').toBeVisible();
 });
 
-test('a void confirmed before the parked payment’s reload answers still completes on the reloaded card', async ({ page }) => {
-  // The second getBooking is the parked payment's reload; the void answers after it has replaced the card.
-  const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }], delays: { getBooking: [0, 1500], voidPayment: [4000] } });
+test('an answer that arrives after the card was closed and reopened lands on the card open now (by booking id)', async ({ page }) => {
+  await fakeConsole(page, { delays: { addPayment: [3000] } });
   await openCard(page);
-  await page.getByRole('button', { name: 'רישום תשלום' }).click();
-  await page.locator('#pay-amount').fill('700');
-  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
-  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
-  await expect(page.locator('#pay-error')).toContainText('לא ידוע אם נרשם');
-  await page.getByRole('button', { name: 'רישום שגוי – לבטל: תשלום ₪500 מ-10.11.2026' }).click();
-  await page.getByRole('button', { name: 'כן, לבטל את הרישום' }).click();
-  await expect(page.getByRole('button', { name: 'מבטלים…' })).toBeVisible();
-  await expect(page.locator('#status')).toContainText('הרישום בוטל.', { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'מבטלים…' }), 'not stuck').toHaveCount(0);
-  await expect(money(page).locator('ul.pays .voided')).toContainText('₪500');
-  await expect(money(page)).toContainText('שולם₪700', { timeout: 15_000 });
-  expect(calls.filter((c) => c.op === 'addPayment')).toHaveLength(2);
+  await payForm(page, '700');
+  await expect(pending(page)).toContainText('הרישום נשלח');
+  await expect(page.getByRole('button', { name: 'בדיקה שוב' })).toHaveAttribute('aria-disabled', 'true');
+  await page.locator('#booking-card [data-card="close"]').click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(pending(page), 'still in flight on the reopened card').toContainText('הרישום נשלח');
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
+  await expect(pending(page)).toHaveCount(0);
+  await expect(money(page)).toContainText('שולם₪1,200');
 });
 
-test('"רישום שגוי – לבטל" asks before dropping a payment typed in and not saved; "רישום תשלום" waits while a void runs', async ({ page }) => {
+test('"רישום שגוי – לבטל" asks before dropping a payment typed in and not saved; "רישום תשלום" waits while a void is sent', async ({ page }) => {
   const calls = await fakeConsole(page, { delays: { voidPayment: [3000] } });
   await openCard(page);
   await page.getByRole('button', { name: 'רישום תשלום' }).click();
@@ -296,8 +308,10 @@ test('"רישום שגוי – לבטל" asks before dropping a payment typed in
   await voidBtn.click();
   await expect(page.locator('#pay-form')).toHaveCount(0);
   await page.getByRole('button', { name: 'כן, לבטל את הרישום' }).click();
+  await expect(pending(page)).toContainText('ביטול הרישום נשלח');
+  await expect(page.getByRole('button', { name: 'רישום תשלום' })).toHaveAttribute('aria-disabled', 'true');
   await page.getByRole('button', { name: 'רישום תשלום' }).click({ force: true });
-  await expect(page.locator('#pay-form'), 'no form while the void runs').toHaveCount(0);
+  await expect(page.locator('#pay-form'), 'no form while the void is sent').toHaveCount(0);
   await expect(page.locator('#status')).toContainText('הרישום בוטל.');
   expect(calls.filter((c) => c.op === 'voidPayment')).toHaveLength(1);
 });
