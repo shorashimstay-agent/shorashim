@@ -1,101 +1,184 @@
 /**
  * Every email the script sends goes through sendMail_: guest emails (guestEmail_, GuestMail.js), the
  * owner's notification of a new request (notifyOwner_, Code.js), the price-sheet alert (Prices.js) and
- * the bot alerts (BotStatus.js). Calendar invitations and cancellations are sent by Google Calendar,
- * not here, and do not count against MailApp's daily quota.
+ * the bot alerts (BotStatus.js). Every Calendar write that can notify attendees goes through
+ * calendarCall_ (Code.js) with its sendUpdates flag.
  *
- * Production (CONFIG.testHooks false) always sends. Staging (CONFIG.testHooks true) sends nothing: it
- * records each message in a short-lived mailbox in the script cache (MAILBOX_SLOTS messages, six
- * hours) and answers as if it had sent it, so the regression suite (tests/e2e) checks what every email
- * says through the signed testMailbox hook without spending the staging account's ~100 emails a day.
- * The one exception is the suite's delivery smoke: the owner's notification of a request named
- * "E2E-… דואר" (realTestMail_) is sent for real, so a full run sends one email.
+ * Production (CONFIG.testHooks false) always sends, and passes sendUpdates to Calendar as asked.
+ * Staging (CONFIG.testHooks true) sends nothing: it records each message, checked as MailApp would
+ * check it, in a short-lived mailbox in the script cache and answers as if it had sent it; and it
+ * records the sendUpdates each Calendar write asked for and tells Calendar 'none'. The regression
+ * suite (tests/e2e) checks our side through the signed testMailbox and testCalendarWrites hooks, so
+ * a full run sends no email and no invitation, and spends none of the staging account's quota.
+ * deploy.py refuses to deploy production with testHooks set.
  */
 
 var MAILBOX_PREFIX = 'mailbox:';
-var MAILBOX_NEXT_KEY = 'mailbox:next';
-var MAILBOX_SLOTS = 100;
-var MAILBOX_SECONDS = 21600;
+var CALENDAR_WRITES_PREFIX = 'calwrites:';
+var CAPTURE_SLOTS = 100;
+var CAPTURE_SPARE_SLOTS = 20;
+var CAPTURE_SECONDS = 21600;
 var MAILBOX_HTML_CHARS = 20000;
+// What MailApp refuses (Apps Script quotas, 2026): at most 50 recipients a message, a body (plain or
+// HTML) of at most 200 KB.
+var MAIL_MAX_RECIPIENTS = 50;
+var MAIL_MAX_BODY_BYTES = 200 * 1024;
+var MAIL_MAX_NAME_CHARS = 256;
+var MAIL_ADDRESS = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
 
-/** Whether this deployment records emails instead of sending them (staging only). */
+/** Whether this deployment records emails and Calendar notifications instead of sending them (staging only). */
 function mailCaptured_() {
   return CONFIG.testHooks === true;
 }
 
 /**
- * Staging only: the suite's opt-in to one real delivery, for a request named "E2E-…" that says
- * "דואר" (only test R+E uses such a name).
- */
-function realTestMail_(req) {
-  var name = String((req && req.name) || '');
-  return CONFIG.testHooks === true && /^E2E-/.test(name) && name.indexOf('דואר') >= 0;
-}
-
-/**
  * Sends one email (MailApp.sendEmail's options: to, subject, body, htmlBody, name, replyTo), or on
- * staging records it. `real` (staging only) sends it anyway: the suite's delivery smoke. Throws what
- * MailApp throws (the quota), as a direct call would.
+ * staging records it. Throws what MailApp throws (an invalid address, too large a body, the quota),
+ * on staging too, so the callers' error paths behave the same.
  * @returns {{ captured: boolean }}
  */
-function sendMail_(options, real) {
-  if (!mailCaptured_() || real === true) {
+function sendMail_(options) {
+  if (!mailCaptured_()) {
     MailApp.sendEmail(options);
     return { captured: false };
   }
-  mailboxRecord_(options);
+  checkMail_(options);
+  var html = String(options.htmlBody || '');
+  captureRecord_(MAILBOX_PREFIX, {
+    to: String(options.to || ''),
+    subject: String(options.subject || ''),
+    text: String(options.body || ''),
+    html: html.length > MAILBOX_HTML_CHARS ? html.slice(0, MAILBOX_HTML_CHARS) : html,
+    from: String(options.name || ''),
+    replyTo: String(options.replyTo || ''),
+  });
   return { captured: true };
 }
 
-/**
- * Staging only: keeps one message in the next of MAILBOX_SLOTS cache slots (the oldest is
- * overwritten). Never throws: recording must not fail the work that sent the email. Like
- * countLogNoise_, two sends at the same moment may share a slot and lose one; the suite sends one at a
- * time.
- */
-function mailboxRecord_(options) {
-  try {
-    var cache = CacheService.getScriptCache();
-    var next = Number(cache.get(MAILBOX_NEXT_KEY)) || 0;
-    if (!(next >= 0)) next = 0;
-    var html = String(options.htmlBody || '');
-    var record = {
-      to: String(options.to || ''),
-      subject: String(options.subject || ''),
-      text: String(options.body || ''),
-      html: html.length > MAILBOX_HTML_CHARS ? html.slice(0, MAILBOX_HTML_CHARS) : html,
-      from: String(options.name || ''),
-      replyTo: String(options.replyTo || ''),
-      at: new Date().toISOString(),
-      seq: next,
-    };
-    cache.put(MAILBOX_PREFIX + (next % MAILBOX_SLOTS), JSON.stringify(record), MAILBOX_SECONDS);
-    cache.put(MAILBOX_NEXT_KEY, String(next + 1), MAILBOX_SECONDS);
-  } catch (err) {
-    console.error('staging mailbox: message not recorded', err);
-  }
+function utf8Bytes_(text) {
+  return unescape(encodeURIComponent(String(text || ''))).length;
+}
+
+/** Throws, as MailApp does, for a message it would refuse. */
+function checkMail_(options) {
+  var to = String((options && options.to) || '').split(',').map(function (a) {
+    return a.trim();
+  }).filter(Boolean);
+  if (!to.length) throw new Error('Failed to send email: no recipient');
+  if (to.length > MAIL_MAX_RECIPIENTS) throw new Error('Failed to send email: too many recipients');
+  to.forEach(function (a) {
+    if (!MAIL_ADDRESS.test(a)) throw new Error('Invalid email: ' + a);
+  });
+  if (options.replyTo && !MAIL_ADDRESS.test(String(options.replyTo).trim())) throw new Error('Invalid email: ' + options.replyTo);
+  if (!String(options.subject || '').trim()) throw new Error('Failed to send email: no subject');
+  if (utf8Bytes_(options.body) > MAIL_MAX_BODY_BYTES || utf8Bytes_(options.htmlBody) > MAIL_MAX_BODY_BYTES) throw new Error('Argument too large: body');
+  if (String(options.name || '').length > MAIL_MAX_NAME_CHARS) throw new Error('Argument too large: name');
 }
 
 /**
- * Staging only: the recorded messages whose recipient, subject or text contains `q` (all of them for
- * an empty `q`), oldest first. [] in production.
+ * Staging only: what a Calendar write asked Google to send (its sendUpdates), or '' when there is
+ * nothing to record (production, or a call without sendUpdates).
  */
-function mailboxSearch_(q) {
+function calendarNotifyAsked_(url) {
+  if (!mailCaptured_()) return '';
+  var m = /[?&]sendUpdates=([^&]*)/.exec(String(url || ''));
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
+/** Staging only: records one Calendar write's sendUpdates, with the attendees it wrote, if any. */
+function calendarWriteRecord_(request, asked, response) {
+  var path = /\/events\/([^?]+)/.exec(String(request.url || ''));
+  var attendees = null;
+  try {
+    var payload = request.payload ? JSON.parse(request.payload) : null;
+    if (payload && Array.isArray(payload.attendees)) {
+      attendees = payload.attendees.map(function (a) {
+        return String((a && a.email) || '');
+      });
+    }
+  } catch (e) {
+    attendees = null;
+  }
+  captureRecord_(CALENDAR_WRITES_PREFIX, {
+    method: String(request.method || '').toLowerCase(),
+    eventId: path ? decodeURIComponent(path[1]) : String((response && response.id) || ''),
+    iCalUID: String((response && response.iCalUID) || ''),
+    sendUpdates: asked,
+    attendees: attendees,
+  });
+}
+
+/**
+ * Staging only: keeps one record in the next of CAPTURE_SLOTS cache slots (the oldest is
+ * overwritten), under the user lock, so two sends at once never share a slot and hide one. Without
+ * the lock (busy for 3 s) the record goes to one of CAPTURE_SPARE_SLOTS slots picked by time.
+ * Never throws: recording must not fail the work that sent the email.
+ */
+function captureRecord_(prefix, record) {
+  try {
+    var cache = CacheService.getScriptCache();
+    record.t = Date.now();
+    record.at = new Date(record.t).toISOString();
+    var lock = null;
+    try {
+      lock = LockService.getUserLock();
+      if (!lock.tryLock(3000)) lock = null;
+    } catch (lockErr) {
+      lock = null;
+    }
+    if (!lock) {
+      record.seq = -1;
+      cache.put(prefix + 'spare:' + (record.t % CAPTURE_SPARE_SLOTS), JSON.stringify(record), CAPTURE_SECONDS);
+      return;
+    }
+    try {
+      var next = Number(cache.get(prefix + 'next')) || 0;
+      if (!(next >= 0)) next = 0;
+      record.seq = next;
+      cache.put(prefix + (next % CAPTURE_SLOTS), JSON.stringify(record), CAPTURE_SECONDS);
+      cache.put(prefix + 'next', String(next + 1), CAPTURE_SECONDS);
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    console.error('staging capture: not recorded', err);
+  }
+}
+
+/** Staging only: every record under `prefix` that `keep` accepts, oldest first ([] in production). */
+function captureRead_(prefix, keep) {
   if (!mailCaptured_()) return [];
-  q = String(q || '');
   var keys = [];
-  for (var i = 0; i < MAILBOX_SLOTS; i++) keys.push(MAILBOX_PREFIX + i);
+  for (var i = 0; i < CAPTURE_SLOTS; i++) keys.push(prefix + i);
+  for (var j = 0; j < CAPTURE_SPARE_SLOTS; j++) keys.push(prefix + 'spare:' + j);
   var found = CacheService.getScriptCache().getAll(keys) || {};
   var out = [];
   Object.keys(found).forEach(function (k) {
     try {
-      var m = JSON.parse(found[k]);
-      if (!q || m.to.indexOf(q) >= 0 || m.subject.indexOf(q) >= 0 || m.text.indexOf(q) >= 0) out.push(m);
+      var r = JSON.parse(found[k]);
+      if (r && keep(r)) out.push(r);
     } catch (e) {
       // A slot that does not read is skipped.
     }
   });
+  // By time; the sequence breaks ties within a millisecond (it restarts when the cache drops it).
   return out.sort(function (a, b) {
-    return a.seq - b.seq;
+    return (a.t || 0) - (b.t || 0) || (a.seq || 0) - (b.seq || 0);
+  });
+}
+
+/** Staging only: the recorded messages whose recipient, subject or text contains `q` (all for an empty `q`). */
+function mailboxSearch_(q) {
+  q = String(q || '');
+  return captureRead_(MAILBOX_PREFIX, function (m) {
+    return !q || String(m.to).indexOf(q) >= 0 || String(m.subject).indexOf(q) >= 0 || String(m.text).indexOf(q) >= 0;
+  });
+}
+
+/** Staging only: the recorded Calendar writes of one event (by its id or iCalUID). */
+function calendarWritesFor_(id) {
+  id = String(id || '');
+  return captureRead_(CALENDAR_WRITES_PREFIX, function (w) {
+    return !!id && (w.eventId === id || w.iCalUID === id);
   });
 }

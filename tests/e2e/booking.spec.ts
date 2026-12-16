@@ -12,7 +12,7 @@ import {
   israelToday,
   nights,
   owner,
-  ownerNotification,
+  calendarWrites,
   capturedOwnerNotification,
   isHoldReminder,
   isSummary,
@@ -135,9 +135,9 @@ test('A + G1: a manual block shows in the web app, the snapshot and the date pic
 });
 
 test('R + E: guest books on the site, owner is emailed and approves from the email', async ({ page }) => {
-  // 'דואר': the suite's one real email (realTestMail_, apps-script/src/Mail.js). The staging backend
-  // records every other email in its mailbox instead of sending it; R3 proves delivery to a real inbox.
-  const name = guestName('אורחת א דואר');
+  // The staging backend records its emails and Calendar notifications instead of sending them
+  // (apps-script/src/Mail.js): the suite checks what our code sends, never Google's delivery.
+  const name = guestName('אורחת א אישור');
   const [checkIn, checkOut] = [slot(1), addDays(slot(1), 2)];
   const stay = nights(checkIn, checkOut);
   let ref = '';
@@ -158,8 +158,13 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
     expect(JSON.parse(props.request)).toMatchObject({ ref, name, stayType: 'couple', checkIn, checkOut, adults: 2, email: e2e.guestA.email });
   });
   await test.step('R3: owner email with the details and a link to the request in the console', async () => {
-    const n = await ownerNotification(cfg, ref);
-    expect(n.mail.to).toContain(cfg.notifyEmail ?? cfg.ownerEmail);
+    // MailApp is authorised for the script: the quota can only be read when it is.
+    const { mailQuota, testHooks } = await api.diag();
+    expect(typeof mailQuota, 'MailApp authorised').toBe('number');
+    expect(mailQuota).toBeGreaterThanOrEqual(0);
+    expect(testHooks).toBe(true);
+    const n = await capturedOwnerNotification(cfg, ref);
+    expect(n.mail.to).toBe(cfg.notifyEmail ?? cfg.ownerEmail);
     expect(n.mail.subject).toBe(`בקשת הזמנה ${ref}: ${heDate(checkIn)}–${heDate(checkOut)} · ${name}`);
     for (const line of [`שם: ${name}`, `הגעה: ${heDate(checkIn)}`, `עזיבה: ${heDate(checkOut)}`, `אימייל: ${e2e.guestA.email}`, `מספר בקשה: ${ref}`]) expect(n.mail.text).toContain(line);
     expect(n.link).toBeTruthy();
@@ -183,9 +188,7 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
     expect(row.confirm).toBe(false);
   });
   await test.step('R6: the guest has had no email yet', async () => {
-    expect(await mailboxNow(cfg, ref, (m) => m.to.includes(e2e.guestA.email)), 'none recorded by the staging backend').toHaveLength(0);
-    test.skip(!guestA, 'no token for guest A');
-    expect(await guestA!.messages(`"${runTag}" newer_than:1d`)).toHaveLength(0);
+    expect(await mailboxNow(cfg, ref, (m) => m.to.includes(e2e.guestA.email))).toHaveLength(0);
   });
 
   await test.step('E1/E2: owner opens the signed decision page and approves', async () => {
@@ -206,21 +209,12 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
     expect(booking.description).toContain(`מספר הזמנה: ${ref}`);
     expect(booking.description).not.toContain('טלפון:');
   });
-  await test.step('E4: guest A receives a calendar invitation for the stay', async () => {
-    test.skip(!guestA, 'no token for guest A');
-    const invite = await waitFor('invite email to guest A', async () =>
-      // The invitation is the message with a calendar part: the booking summary (P1) also mentions the
-      // name and says "הזמנה" in its subject.
-      (await guestA!.messages(`"${name}" newer_than:1d`)).find((m) => m.types.includes('text/calendar')), 180_000);
-    expect(invite.from).toContain(cfg.ownerEmail);
-    expect(invite.types).toContain('text/calendar');
-    // Google adds invitations from unknown senders to the guest's calendar only after they respond to
-    // the email (Gmail's anti-spam default), so the calendar copy is checked only when it is there.
-    if (e2e.guestA.calendar) {
-      const copies = await guestA!.events('primary', { q: name });
-      if (copies.length) expect([copies[0].start.date, copies[0].end.date]).toEqual([checkIn, checkOut]);
-      else test.info().annotations.push({ type: 'note', description: 'invite not auto-added to guest calendar (unknown sender)' });
-    }
+  await test.step('E4: guest A, and only guest A, is invited to the stay by Calendar', async () => {
+    // What our code asked Calendar to send (staging records it and tells Calendar 'none').
+    const [booking] = await bookingEvents(cfg, name);
+    const writes = await calendarWrites(cfg, booking.id);
+    expect([writes[0].method, writes[0].sendUpdates, writes[0].attendees]).toEqual(['post', 'all', [e2e.guestA.email]]);
+    expect(writes.filter((w) => w.sendUpdates !== 'none'), 'no other notice').toHaveLength(1);
   });
   await test.step('E5: the admin sheet shows it approved and lists the booking', async () => {
     await waitFor('approved row', async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status === 'אושרה ✓'), 240_000);
@@ -235,7 +229,6 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
     expect(await api.decide('decline', id)).toMatchObject({ ok: false, error: 'not_found' });
   });
   await test.step('E8: guest A is sent the booking summary: Hebrew, right to left, the number and the hours, no price', async () => {
-    // Recorded by the staging backend instead of sent (R3 is the one real delivery).
     const [mail] = await mailbox(cfg, ref, isSummary(ref));
     expect(mail.to).toBe(e2e.guestA.email);
     expect(mail.from).toBe('שורשים');
@@ -263,7 +256,7 @@ test('C1: a request from an ad keeps its campaign tag apart, shows it to the own
   const shared = ev.extendedProperties?.shared ?? {};
   expect(JSON.parse(shared.campaign), 'the tag is its own property').toEqual(campaign);
   expect(JSON.parse(shared.request).campaign, 'and never inside the request').toBeUndefined();
-  // Recorded by the staging backend instead of sent (R3 is the one real delivery).
+  // Recorded by the staging backend instead of sent (apps-script/src/Mail.js).
   const { mail } = await capturedOwnerNotification(cfg, res.ref);
   expect(mail.text, 'the owner sees where the request came from').toContain('מקור: meta / כלות אוקטובר / וידאו');
   expect(await api.decide('approve', ev.iCalUID)).toMatchObject({ ok: true, result: 'approved' });
@@ -283,8 +276,8 @@ test('D: owner declines from the email; the nights open again and the guest gets
   const [checkIn, checkOut] = [slot(2), addDays(slot(2), 1)];
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'couple', checkIn, checkOut, adults: 1, name, phone: randomPhone(), email: e2e.guestB.email });
-  // The owner's notification, recorded by the staging backend instead of sent (R3 is the one real
-  // delivery); the decision page is opened for the request its link names.
+  // The owner's notification, recorded by the staging backend instead of sent; the decision page is
+  // opened for the request its link names.
   const { id, mail } = await capturedOwnerNotification(cfg, ref);
   expect(mail.to).toBe(cfg.notifyEmail ?? cfg.ownerEmail);
   expect(mail.subject).toContain(ref);
@@ -302,8 +295,7 @@ test('D: owner declines from the email; the nights open again and the guest gets
     expect(await bookingEvents(cfg, name)).toHaveLength(0);
     await waitFor('nights freed in the web app', () => free([checkIn]), 150_000);
     await snapshotShows([checkIn], false);
-    if (guestB) expect(await guestB.messages(`to:${e2e.guestB.email} "${name}" newer_than:1d`)).toHaveLength(0);
-    // Nor any email recorded for him in the staging mailbox.
+    // No email recorded for him in the staging mailbox.
     expect(await mailboxNow(cfg, ref, (m) => m.to.includes(e2e.guestB.email))).toHaveLength(0);
   });
   await test.step('D3: the admin sheet shows it declined', async () => {
@@ -325,7 +317,7 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
     expect(fired.ok).toBe(true);
   });
   await test.step('H2: the guest is sent it, in Hebrew, with the number and the request, once', async () => {
-    // Recorded by the staging backend instead of sent (R3 is the one real delivery).
+    // Recorded by the staging backend instead of sent (apps-script/src/Mail.js).
     const mails = await mailbox(cfg, ref, isHoldReminder(ref), 1, 180_000);
     expect(mails).toHaveLength(1);
     // Once: no second copy is recorded in the next 30 seconds either.
@@ -372,8 +364,10 @@ test('S1: owner approves from the admin sheet', async ({ page }) => {
   // The checkbox path refreshes the sheet before returning.
   expect((await requestRows(cfg)).find((r) => r.ref === ref)?.status).toBe('אושרה ✓');
   expect((await bookingRows(cfg)).some((r) => r.ref === ref)).toBe(true);
-  // The invitation is the message with a calendar part (the summary names the guest too).
-  if (guestA) await waitFor('invite email to guest A', async () => (await guestA!.messages(`"${name}" newer_than:1d`)).find((m) => m.types.includes('text/calendar')), 180_000);
+  // Calendar was asked to invite guest A and no one else (staging records it, apps-script/src/Mail.js).
+  const writes = await calendarWrites(cfg, booking.id);
+  expect([writes[0].method, writes[0].sendUpdates, writes[0].attendees]).toEqual(['post', 'all', [e2e.guestA.email]]);
+  expect(writes.filter((w) => w.sendUpdates !== 'none')).toHaveLength(1);
 });
 
 test('S3 + S2: ticking ביצוע without an action does nothing; then the owner declines from the sheet', async ({ page }) => {
@@ -812,7 +806,7 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
     const shared = bookings[0].extendedProperties?.shared ?? {};
     expect(Object.keys(shared), 'nothing private where the invited guest can read it').toEqual(['source']);
   });
-  // Recorded by the staging backend instead of sent (R3 is the one real delivery), so each summary
+  // Recorded by the staging backend instead of sent (apps-script/src/Mail.js), so each summary
   // here is counted exactly and costs no email quota.
   const summaries = (count: number) => mailbox(cfg, ref, isSummary(ref), count);
   await test.step('M3: the guest gets the summary with the number and the hours, and no price', async () => {

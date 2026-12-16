@@ -136,6 +136,14 @@ def project_files(cfg):
     return files
 
 
+def refuse_test_hooks(env, cfg):
+    """Production must never run with the staging test hooks: with testHooks on, the script records
+    every email instead of sending it and Calendar is told to notify nobody (apps-script/src/Mail.js),
+    so guests and the owner would silently stop hearing anything."""
+    if env == "production" and cfg.get("testHooks") is not False and cfg.get("testHooks") not in (None, ""):
+        sys.exit("The production config has testHooks set: production would record its emails instead of sending them. Remove it.")
+
+
 def push_version(s, cfg, description):
     script = f"{API}/projects/{cfg['scriptId']}"
     call(s, "PUT", f"{script}/content", json={"files": project_files(cfg)})
@@ -210,6 +218,7 @@ def main():
     spec = ENVS[args.env]
     config_path = local_file(spec["config"])
     cfg = json.loads(config_path.read_text())
+    refuse_test_hooks(args.env, cfg)
     s = session(args.env)
 
     if not cfg.get("scriptId"):

@@ -12,6 +12,12 @@ export function sign(cfg: BackendConfig, id: string): string {
   return crypto.createHmac('sha256', cfg.hmacSecret).update(id).digest('base64url');
 }
 
+/** A staging test hook's time and signature, over its own action (the script's validTestSig_). */
+export function testSig(cfg: BackendConfig, action: string): { t: string; sig: string } {
+  const t = String(Date.now());
+  return { t, sig: sign(cfg, `test:${action}:${t}`) };
+}
+
 /**
  * Google's redirect in front of Apps Script sometimes returns an HTML error page or turns a POST into
  * a GET (which answers with doGet's default). Retry until the answer has the shape the caller expects.
@@ -69,28 +75,23 @@ export const webApp = (cfg: BackendConfig) => ({
   post: (body: Record<string, unknown>) => call(cfg, { body }, notDefault),
   decide: (action: 'approve' | 'decline', id: string, sig = sign(cfg, id)) => call(cfg, { body: { action, id, sig } }, notDefault),
   fireSheetEdit: (row: number) => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testFireSheetEdit', row, t, sig: sign(cfg, 'test:' + t) } }, (j) => 'confirmTicked' in j);
+    return call(cfg, { body: { action: 'testFireSheetEdit', row, ...testSig(cfg, 'testFireSheetEdit') } }, (j) => 'confirmTicked' in j);
   },
   /** Staging only: makes one request's hold reminder due now and runs it (apps-script/src/Reminders.js). */
   fireHoldReminder: (ref: string) => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testFireHoldReminder', ref, t, sig: sign(cfg, 'test:' + t) } }, (j) => 'ok' in j && ('state' in j || j.ok === false));
+    return call(cfg, { body: { action: 'testFireHoldReminder', ref, ...testSig(cfg, 'testFireHoldReminder') } }, (j) => 'ok' in j && ('state' in j || j.ok === false));
   },
   /** Staging only: the prices the web app uses instead of reading its prices sheet; null clears them. */
   setPrices: (file: unknown) => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testSetPrices', file, t, sig: sign(cfg, 'test:' + t) } }, (j) => j.ok === false || 'version' in j || 'cleared' in j);
+    return call(cfg, { body: { action: 'testSetPrices', file, ...testSig(cfg, 'testSetPrices') } }, (j) => j.ok === false || 'version' in j || 'cleared' in j);
   },
   /** Staging only: runs the prices sheet's change handler, as a hand edit in the Sheets UI would. */
   firePriceEdit: () => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testFirePriceEdit', t, sig: sign(cfg, 'test:' + t) } }, (j) => 'version' in j);
+    return call(cfg, { body: { action: 'testFirePriceEdit', ...testSig(cfg, 'testFirePriceEdit') } }, (j) => 'version' in j);
   },
   /** Staging only: clears the pending price edits and republishes the sheet as an operator change. */
   resetPrices: () => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testResetPrices', t, sig: sign(cfg, 'test:' + t) } }, (j) => 'ok' in j);
+    return call(cfg, { body: { action: 'testResetPrices', ...testSig(cfg, 'testResetPrices') } }, (j) => 'ok' in j);
   },
   /** The signed operator action that writes price changes (Prices.js applyPriceChanges). */
   applyPrices: (changes: unknown, requestId: string, dryRun = false, quotes?: { stayType: string; start: string; nights?: number; adults?: number }[]) => {
@@ -111,14 +112,12 @@ export const webApp = (cfg: BackendConfig) => ({
   },
   /** Staging only: the published version, the sheet's status and the pending hand edits. */
   priceState: () => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testPriceState', t, sig: sign(cfg, 'test:' + t) } }, (j) => 'version' in j);
+    return call(cfg, { body: { action: 'testPriceState', ...testSig(cfg, 'testPriceState') } }, (j) => 'version' in j);
   },
   /** Staging only: removes the ביטולים lines whose guest name carries `tag`. */
   pruneCancellations: (tag: string) => {
-    const t = String(Date.now());
     // A backend without the hook answers bad_request: accept it, so the rest of the cleanup still runs.
-    return call(cfg, { body: { action: 'testPruneCancellations', tag, t, sig: sign(cfg, 'test:' + t) } }, (j) => 'removed' in j || j.ok === false);
+    return call(cfg, { body: { action: 'testPruneCancellations', tag, ...testSig(cfg, 'testPruneCancellations') } }, (j) => 'removed' in j || j.ok === false);
   },
   pruneDecisions: (refs: string[]) => {
     const t = String(Date.now());
@@ -144,26 +143,28 @@ export const webApp = (cfg: BackendConfig) => ({
   consoleWithToken: (op: string, token: string) => call(cfg, { body: { action: 'console', op, token } }, notDefault),
   /** Staging only: the event log's test hook (flush, break, repair, fill, status; EventLog.js testEventLog_). */
   eventLog: (op: 'flush' | 'break' | 'repair' | 'fill' | 'status', count?: number) => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testEventLog', op, count, t, sig: sign(cfg, 'test:' + t) } }, (j) => 'status' in j || j.ok === false);
+    return call(cfg, { body: { action: 'testEventLog', op, count, ...testSig(cfg, 'testEventLog') } }, (j) => 'status' in j || j.ok === false);
   },
   /**
    * Staging only: the emails the backend recorded instead of sending (apps-script/src/Mail.js) whose
    * recipient, subject or text contains `q` (a ref, or the run's tag), oldest first.
    */
   mailbox: (q: string) => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testMailbox', q, t, sig: sign(cfg, 'test:' + t) } }, (j) => Array.isArray(j.mails) || j.ok === false);
+    return call(cfg, { body: { action: 'testMailbox', q, ...testSig(cfg, 'testMailbox') } }, (j) => Array.isArray(j.mails) || j.ok === false);
   },
+  /**
+   * Staging only: each Calendar write of one event (by id or iCalUID) with the sendUpdates our code
+   * asked for and the attendees it wrote; Calendar itself was told 'none' (apps-script/src/Mail.js).
+   */
+  calendarWrites: (id: string) =>
+    call(cfg, { body: { action: 'testCalendarWrites', id, ...testSig(cfg, 'testCalendarWrites') } }, (j) => Array.isArray(j.writes) || j.ok === false),
   /** Staging only: the next approval fails after creating the booking, before deleting the request. */
   failRequestDelete: () => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testFailRequestDelete', t, sig: sign(cfg, 'test:' + t) } }, (j) => 'ok' in j);
+    return call(cfg, { body: { action: 'testFailRequestDelete', ...testSig(cfg, 'testFailRequestDelete') } }, (j) => 'ok' in j);
   },
   /** Staging only: clears the console's wrong-password lockout. */
   resetConsoleLock: () => {
-    const t = String(Date.now());
-    return call(cfg, { body: { action: 'testResetConsoleLock', t, sig: sign(cfg, 'test:' + t) } }, (j) => 'reset' in j);
+    return call(cfg, { body: { action: 'testResetConsoleLock', ...testSig(cfg, 'testResetConsoleLock') } }, (j) => 'reset' in j);
   },
   decideUrl: (id: string, sig = sign(cfg, id)) => `${cfg.webAppUrl}?action=decide&id=${encodeURIComponent(id)}&sig=${sig}`,
 });
@@ -242,27 +243,14 @@ export async function bookingRows(cfg: BackendConfig): Promise<{ title: string; 
   return values.map((v) => ({ title: String(v[0] ?? ''), start: String(v[1] ?? ''), end: String(v[2] ?? ''), ref: String(v[10] ?? '') }));
 }
 
-/**
- * The owner's notification email for a request reference, the console link inside it, and the
- * request's event id from that link, from the real inbox. On staging only the suite's delivery smoke
- * (R3, a request named "…דואר") is really sent; read every other email with `mailbox`.
- */
-export async function ownerNotification(cfg: BackendConfig, ref: string, timeoutMs = 120_000) {
-  const to = cfg.notifyEmail ?? cfg.ownerEmail;
-  const mail = await waitFor(`owner email for ${ref}`, async () => (await owner.messages(`to:${to} subject:${ref} newer_than:1d`))[0], timeoutMs);
-  const link = mail.text.match(/https:\/\/shorashimstay\.com\/admin\/\?request=[^\s]+/)?.[0];
-  const id = link ? new URL(link).searchParams.get('request') ?? undefined : undefined;
-  return { mail, link, id };
-}
 
 /** An email the staging backend recorded instead of sending it (apps-script/src/Mail.js). */
 export type CapturedMail = { to: string; subject: string; text: string; html: string; from: string; replyTo: string; at: string; seq: number };
 
 /**
  * The staging mailbox's messages containing `q` that also pass `match`, oldest first, once there are
- * at least `count`. Every email on staging is recorded there instead of sent, except the suite's one
- * delivery smoke (R3's owner notification). The backend records before it answers, so the wait only
- * covers the cache and the hold reminder's run.
+ * at least `count`. Every email on staging is recorded there instead of sent. The backend records
+ * before it answers, so the wait only covers the cache and the hold reminder's run.
  */
 export async function mailbox(cfg: BackendConfig, q: string, match: (m: CapturedMail) => boolean = () => true, count = 1, timeoutMs = 60_000): Promise<CapturedMail[]> {
   return waitFor(`${count} recorded email(s) for ${q}`, async () => {
@@ -291,43 +279,38 @@ export async function capturedOwnerNotification(cfg: BackendConfig, ref: string)
   return { mail, link, id };
 }
 
+// ---- Calendar notifications (staging records what our code asked Calendar to send)
+
+/** One Calendar write as staging recorded it: the sendUpdates our code asked for, and the attendees it wrote (null when it wrote none). */
+export type CalendarWrite = { method: string; eventId: string; iCalUID: string; sendUpdates: string; attendees: string[] | null; at: string };
+
+/** The recorded Calendar writes of one event (by id or iCalUID), oldest first, once there are at least `count`. */
+export async function calendarWrites(cfg: BackendConfig, id: string, count = 1, timeoutMs = 60_000): Promise<CalendarWrite[]> {
+  return waitFor(`${count} recorded Calendar write(s) for ${id}`, async () => {
+    const res = await webApp(cfg).calendarWrites(id);
+    if (res.ok === false) throw new Error(`testCalendarWrites: ${res.error}`);
+    return res.writes.length >= count ? (res.writes as CalendarWrite[]) : null;
+  }, timeoutMs, 3_000);
+}
+
 // ---- Cleanup
 
-const CANCELLATION = /cancel|בוטל/i;
-
 /**
- * Removes everything test runs created: staging events tagged E2E- (bookings deleted with
- * sendUpdates=all so guest copies go too), matching mails in the owner's and guests' mailboxes
- * (inbox, sent and spam; they go to the trash, which Gmail empties after 30 days), the invites in
- * guest calendars, and the references in the recent-decisions list.
- *
- * Deleting a booking with a guest makes Google send that guest a cancellation, which arrives after
- * the deletion. The cleanup waits for those (up to `waitMs`) and trashes them too, then checks that
- * nothing tagged is left; anything still there is logged as LEFT OVER, and the next run's preflight
- * cleanup removes it.
+ * Removes everything test runs created: staging events tagged E2E- (deleted with sendUpdates=none:
+ * staging never invites anyone, apps-script/src/Mail.js), the references in the recent-decisions
+ * list, the ביטולים lines, and any calendar copies earlier runs left in the guests' calendars. It
+ * reads no mailbox: staging records its emails and invitations instead of sending them.
  */
-export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX, waitMs = 180_000): Promise<string[]> {
+export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<string[]> {
   const log: string[] = [];
   const from = new Date(Date.now() - 400 * 86400000).toISOString();
   const refs = new Set<string>();
-  const guests = [
-    ['guestA', guestA, e2e.guestA],
-    ['guestB', guestB, e2e.guestB],
-  ] as const;
-  // Cancellations still to arrive, per guest address (both guests can share one mailbox).
-  const expected: Record<string, number> = {};
   for (const key of ['requests', 'bookings', 'channels'] as const) {
     for (const ev of await owner.events(cfg.calendars[key], { q: tag, timeMin: from })) {
       const req = ev.extendedProperties?.shared?.request;
       if (req) refs.add(JSON.parse(req).ref);
-      const notify = key === 'bookings' && !!ev.attendees?.length;
-      await owner.deleteEvent(cfg.calendars[key], ev.id, notify ? 'all' : 'none');
+      await owner.deleteEvent(cfg.calendars[key], ev.id, 'none');
       log.push(`deleted ${key} event "${ev.summary}"`);
-      if (!notify) continue;
-      for (const a of ev.attendees ?? []) {
-        const email = (a.email ?? '').toLowerCase();
-        if (guests.some(([, account, conf]) => account && conf.email.toLowerCase() === email)) expected[email] = (expected[email] ?? 0) + 1;
-      }
     }
   }
   if (refs.size) {
@@ -338,54 +321,13 @@ export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX, waitMs = 180
   const cancelled = await webApp(cfg).pruneCancellations(tag);
   if (cancelled.ok === false) log.push(`LEFT OVER: ביטולים lines (the backend answered ${cancelled.error})`);
   else if (cancelled.removed) log.push(`removed ${cancelled.removed} cancellation line(s)`);
-  for (const [label, guest, conf] of guests) {
+  // Copies from runs before staging stopped inviting (16.12.2026).
+  for (const [label, guest, conf] of [['guestA', guestA, e2e.guestA], ['guestB', guestB, e2e.guestB]] as const) {
     if (!guest || !conf.calendar) continue;
     for (const ev of await guest.events('primary', { q: tag, timeMin: from })) {
       await guest.deleteEvent('primary', ev.id);
       log.push(`deleted ${label} calendar copy "${ev.summary}"`);
     }
-  }
-
-  const to = cfg.notifyEmail ?? cfg.ownerEmail;
-  const seen = new Set<string>();
-  const got: Record<string, number> = {};
-  /** Trashes every tagged mail in every mailbox, counting the guests' cancellations by recipient. */
-  const sweep = async () => {
-    const mailboxes: [string, GoogleAccount, string][] = [
-      ['owner', owner, `to:${to} newer_than:30d`],
-      // Replies and bounces about test invites, and the sent copies, are in the owner's mailbox too.
-      ['owner', owner, `"${tag}" newer_than:30d`],
-      ...guests.filter(([, g]) => g).map(([label, g]) => [label, g!, `"${tag}" newer_than:30d`] as [string, GoogleAccount, string]),
-    ];
-    for (const [label, account, q] of mailboxes) {
-      for (const m of await account.messages(q, { spam: true })) {
-        if (!(m.text.includes(tag) || m.subject.includes(tag))) continue;
-        const key = `${label}:${m.id}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (CANCELLATION.test(m.subject)) {
-          for (const email of Object.keys(expected)) if (m.to.toLowerCase().includes(email)) got[email] = (got[email] ?? 0) + 1;
-        }
-        await account.trash(m.id);
-        log.push(`trashed ${label} mail "${m.subject}"`);
-      }
-    }
-  };
-  const deadline = Date.now() + waitMs;
-  for (;;) {
-    await sweep();
-    const waiting = Object.keys(expected).filter((k) => (got[k] ?? 0) < expected[k]);
-    if (!waiting.length || Date.now() > deadline) {
-      for (const k of waiting) log.push(`LEFT OVER: ${k} got ${got[k] ?? 0} of ${expected[k]} cancellation mail(s) within ${waitMs / 1000}s`);
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 10_000));
-  }
-  // A late duplicate (a second shared mailbox, a reply) is caught by one more look.
-  await sweep();
-  for (const [label, account] of [['owner', owner], ...guests.filter(([, g]) => g).map(([l, g]) => [l, g!])] as [string, GoogleAccount][]) {
-    const left = (await account.messages(`"${tag}" newer_than:30d`, { spam: true })).filter((m) => m.text.includes(tag) || m.subject.includes(tag));
-    for (const m of left) log.push(`LEFT OVER: ${label} mail "${m.subject}"`);
   }
   return log;
 }

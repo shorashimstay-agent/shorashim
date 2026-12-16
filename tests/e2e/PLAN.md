@@ -2,7 +2,7 @@
 
 This suite checks the whole booking flow end to end. A guest books on the website. The owner is
 emailed and approves or declines, either from the email link or from the admin sheet. Events move
-between the calendars, the guest receives a calendar invite, and the site and both spreadsheets
+between the calendars, the guest is invited to the stay, and the site and both spreadsheets
 follow. The goal is to run it after every change, so it has to be repeatable, isolated from real
 bookings, and clean up after itself.
 
@@ -12,12 +12,12 @@ Tests never write to production. There is one backend codebase and two deploymen
 
 | | Production | Staging (what the suite writes to) |
 |---|---|---|
-| Google account | shorashimstay@gmail.com | shorashimzichron@gmail.com, so test runs never use production's daily Gmail quota (one email a run, see below) |
+| Google account | shorashimstay@gmail.com | shorashimzichron@gmail.com, so test runs never use production's daily Gmail quota (and staging sends none, see below) |
 | Apps Script project | "Shorashim Booking" | "Shorashim Booking (staging)" — same code, different `Config.js` |
 | Config file | `SHORASHIM_PROD_CONFIG` in `.env` | `SHORASHIM_STAGING_CONFIG` in `.env` |
 | Calendars | שורשים – הזמנות / בקשות / ערוצים | בדיקות – הזמנות / בקשות / ערוצים, in the staging account |
 | Sheets | ניהול הזמנות, זמינות לאתר, מחירים | the same three, named "בדיקות – …", in the staging account |
-| Owner notifications | the owner's address | the staging account's `+test` alias (the suite deletes these emails when it finishes); nothing reaches the real owner inbox except guest A's invites |
+| Owner notifications | the owner's address | recorded in the staging mailbox, addressed to the staging account's `+test` alias; nothing is sent |
 | Test hooks | off | on (`testHooks: true`) |
 | Website under test | https://shorashimstay.com | the current working tree, built with the staging endpoints and served on `localhost` (an allowed reCAPTCHA domain) |
 | Browser | — | Chrome 147 (`E2E_CHROME` in `.env`): Playwright's bundled Chromium 153 renders no frames under WSL here, so IntersectionObserver never fires and reCAPTCHA never loads |
@@ -34,25 +34,32 @@ logic, the sheet reads and the writes are all the production code. The only part
 Google's trigger dispatch. The suite checks separately, through signed `diag`, that the real
 `onSheetEdit` trigger is installed.
 
-### Why staging records its emails instead of sending them
-The staging account sends about 100 emails a day (MailApp); calendar invitations and cancellations
-are sent by Google Calendar and do not count. Every email the script sends goes through one function,
-`sendMail_` (`apps-script/src/Mail.js`): the owner's notification, the booking summary, the hold
-reminder, the price-sheet alert and the bot alerts. Production always sends. Staging
-(`testHooks: true`) records each message (to, subject, text, html, time) in a mailbox in the script
-cache (the newest 100, kept six hours) and answers as if it had sent it, so the answers, event log,
-markers and console behave as after a real send. The suite reads the mailbox through the
-staging-only, HMAC-signed `testMailbox` hook (`mailbox` in `tests/e2e/lib/backend.ts`) and checks
-each email's recipient, subject and content there. One email a run is really sent, as the delivery
-smoke: R3's owner notification (its request is named "…דואר", `realTestMail_`), read from the real
-inbox with its console link.
+### Why staging sends no email and no invitation
+The suite tests our logic, not Google's delivery. Every email the script sends goes through one
+function, `sendMail_` (`apps-script/src/Mail.js`): the owner's notification, the booking summary,
+the hold reminder, the price-sheet alert and the bot alerts. Every Calendar write that can notify
+goes through `calendarCall_` with its `sendUpdates`. Production always sends, and passes
+`sendUpdates` as asked. Staging (`testHooks: true`):
+- checks each email as MailApp would (addresses, subject, sizes; it throws the same errors) and
+  records it (to, subject, text, html, sender, reply-to, time) in a mailbox in the script cache (the
+  newest 100, kept six hours), answering as if it had sent it, so the answers, event log, history,
+  markers and console behave as after a real send (the console says "sent"; nothing arrives);
+- records the `sendUpdates` each Calendar write asked for, with the attendees it wrote, and tells
+  Calendar `none`, so no invitation or cancellation is sent.
+
+The suite reads both through staging-only test hooks signed over their own action (`testMailbox`,
+`testCalendarWrites`; `mailbox` and `calendarWrites` in `tests/e2e/lib/backend.ts`) and checks who
+is sent what and who Calendar is asked to tell. A full run sends no email and reads no inbox. That
+MailApp is authorised for the script is checked through signed `diag` (`mailQuota` is a number ≥ 0
+only when it is), on staging in R3 and on production in the smoke run, which also checks that
+production's `testHooks` is off. `deploy.py` refuses to deploy production with `testHooks` set.
 
 ## 2. Actors and accounts
 
 | Role | Account | How the suite acts as it |
 |---|---|---|
-| Owner | the staging account (shorashimzichron@gmail.com), which the staging backend runs as | OAuth token `SHORASHIM_STAGING_TOKEN`: reads the notification emails, edits the admin sheet, checks the calendars |
-| Guest A | the main Shorashim account (shorashimstay@gmail.com) | its OAuth token (`E2E_GUEST_A_TOKEN`): receives the calendar invite (Gmail + Calendar). Receiving uses no sending quota |
+| Owner | the staging account (shorashimzichron@gmail.com), which the staging backend runs as | OAuth token `SHORASHIM_STAGING_TOKEN`: edits the admin sheet, checks the calendars |
+| Guest A | the main Shorashim account (shorashimstay@gmail.com) | the address the suite's bookings carry; its token (`E2E_GUEST_A_TOKEN`) is used only to check the account and to remove calendar copies left by runs from before staging stopped inviting |
 | Guest B | the main account's `+guestb` alias | the same token; its mail is told apart by the `To:` address |
 | Website visitor | headless Chromium (Playwright) | fills in and submits the real booking form |
 
@@ -91,13 +98,14 @@ The account addresses and token paths live in the project's git-ignored `.env` (
 **R — Booking request (guest A, couple stay, 2 nights)** `[UI]`
 - R1: the form submits and the success screen shows a reference `SH-XXXXX`.
 - R2: בקשות has one ⏳ event with those dates, `status=pending`, and `request` JSON matching the form.
-- R3: the owner receives "בקשת הזמנה SH-XXXXX…" at the `+test` address, with every detail line and
-  a link to the request in the console (`https://shorashimstay.com/admin/?request=<id>&ref=<ref>`;
-  the console side is O9).
+- R3: `diag` reports MailApp authorised (`mailQuota` ≥ 0) and `testHooks` on; the owner is sent
+  "בקשת הזמנה SH-XXXXX…" at the `+test` address (staging mailbox), with every detail line and a link
+  to the request in the console (`https://shorashimstay.com/admin/?request=<id>&ref=<ref>`, naming the
+  request's event; the console side is O9).
 - R4: those nights are now blocked in the web app, in the snapshot and in the site's date picker.
 - R5: the admin sheet בקשות has a row "ממתינה – התאריכים שמורים" with a פעולה dropdown and a ביצוע
   checkbox.
-- R6: the guest has received no email yet.
+- R6: the guest has been sent no email yet.
 
 **E — Owner approves on the signed decision page** (continues R). Owner emails now link to the
 console (O9); emails sent before that open this page, so it stays covered.
@@ -105,7 +113,7 @@ console (O9); emails sent before that open this page, so it stays covered.
 - E2: click אישור ההזמנה; the page says it was approved and that the guest was invited.
 - E3: the ⏳ event is gone from בקשות; הזמנות has "שורשים · <name>" with guest A as attendee and the
   `source=website` tag.
-- E4: guest A receives the calendar invite email, and the event appears in guest A's calendar.
+- E4: the booking was written with guest A as its only attendee and `sendUpdates=all`, and no other write of it asked Calendar to notify anyone.
 - E5: the admin sheet shows the row as "אושרה ✓" and הזמנות lists the booking.
 - E6: the nights stay blocked.
 - E7: opening the page again shows "הבקשה כבר טופלה". Repeating approve returns the same result;
@@ -215,9 +223,10 @@ are inserted straight into the בקשות calendar, as in G7, so no reCAPTCHA is
   (`replaceId`); a hold whose `expiresAt` passed cannot be extended, stops blocking, and the next
   availability rebuild deletes it.
 - O13: cancelling bookings. A website booking with a guest email is cancelled in the console as
-  the guest's request with the email chosen: the event is deleted with updates, the guest gets
-  Google's cancellation, the nights are free on the site, and a ביטולים line records it. A phone
-  booking without an email is cancelled through the signed API as ours, with no email. Refusals:
+  the guest's request with the email chosen: the event is deleted with `sendUpdates=all` (so Calendar
+  tells the guest), the nights are free on the site, and a ביטולים line records it. A phone booking
+  without an email is cancelled through the signed API as ours: none of its writes asks Calendar to
+  notify anyone. Refusals:
   `notify` left out, a stay that started yesterday (`started`), a closing, a hold and a manual event
   (`not_cancellable`), an unknown id (`not_found`); a retried `requestId` returns the first answer.
   The staging-only `testPruneCancellations` hook removes the run's ביטולים lines in cleanup.
@@ -243,21 +252,19 @@ key and fill the buffer.
   Cleanup deletes the `test.fill` events.
 
 **C — Cleanup** (runs even when tests fail)
-- Delete every `E2E-` event from the staging calendars. Bookings are deleted with `sendUpdates=all`,
-  so the guest copies go away too.
-- Trash the matching emails in the owner and guest mailboxes (inbox, sent and spam; Gmail empties the
-  trash after 30 days), and delete the invites from guest A's calendar.
-- Deleting a booking with a guest makes Google send the guest a cancellation a few seconds later:
-  wait for one per deleted booking and guest (up to 3 minutes) and trash it too. Then search every
-  mailbox again and log anything tagged that is still there as LEFT OVER.
+- Delete every `E2E-` event from the staging calendars, with `sendUpdates=none` (staging never
+  invites anyone, so there is nothing to tell).
 - Prune the run's references from the recent-decisions list, then refresh the sheets.
 - Remove the run's lines from the admin sheet's ביטולים tab (staging-only `testPruneCancellations`).
+- Delete calendar copies that runs from before staging stopped inviting left in the guests'
+  calendars. No mailbox is read: the staging mailbox and Calendar records expire on their own.
 
 ## 5. Production smoke (read-only, after every production deploy)
 - The site returns 200 on the apex, `www` and `http`, all ending up at `https://shorashimstay.com/`,
   and the page's JS/CSS load.
 - `availability` returns `ok` and the snapshot is fresh (under 15 minutes old).
-- Signed `diag` lists all the production triggers.
+- Signed `diag` lists all the production triggers, reports MailApp authorised (`mailQuota` ≥ 0) and
+  `testHooks` off. Nothing is sent.
 - Signed `diag` reports the event log as configured and not backing off (Firestore reachable).
 - The prices sheet's CSV is public and passes the checks, and signed `diag`, given its version,
   reports that same version: the site and the web app read the same prices.
