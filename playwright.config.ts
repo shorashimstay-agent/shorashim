@@ -71,7 +71,11 @@ export default defineConfig({
         // Builds only when the site's inputs changed (scripts/e2e-site.ts), then serves the build. The
         // stamps (only with E2E_STAMPS, from scripts/e2e.sh) time the two steps for the summary.
         command: `${shellStamp('webServer: command starts')} && npx tsx scripts/e2e-site.ts build && ${shellStamp('webServer: vite preview starts')} && npx vite preview --outDir .e2e-dist --port ${PORT} --strictPort`,
-        url: `http://localhost:${PORT}`,
+        // Ready when Vite prints its address, not by polling a url: under WSL's mirrored networking a
+        // connection to 127.0.0.1 on a port nobody listens on is dropped, not refused, so Playwright's
+        // check that the port is free (made before it starts the command) hung ~2.5 min until the
+        // kernel gave up. --strictPort still fails the start when the port is taken.
+        wait: { stdout: new RegExp(`Local:\\s+http://localhost:${PORT}/`) },
         reuseExistingServer: false,
         timeout: 5 * 60_000,
       },
