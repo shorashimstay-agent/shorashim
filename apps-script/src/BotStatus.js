@@ -103,10 +103,11 @@ function botWatch() {
     var text = problem === 'silent'
       ? 'בוט הוואטסאפ של שורשים לא דיווח מעל שעה, אף שהוא אמור לפעול. כדאי לבדוק שהמחשב דולק ושהבוט רץ.'
       : 'הוואטסאפ של הבוט לא מחובר מעל רבע שעה (' + String(status.whatsapp) + '). כדאי לפתוח את וואטסאפ בטלפון העסקי.';
-    if (to) MailApp.sendEmail(to, 'בוט שורשים: ' + (problem === 'silent' ? 'אין דיווח' : 'וואטסאפ לא מחובר'), text + '\n\n' + CONSOLE_URL);
+    // Recorded instead of sent on staging (Mail.js).
+    if (to) sendMail_({ to: to, subject: 'בוט שורשים: ' + (problem === 'silent' ? 'אין דיווח' : 'וואטסאפ לא מחובר'), body: text + '\n\n' + CONSOLE_URL });
     props.setProperty(BOT_WATCH_STATE_KEY, problem);
   } else {
-    if (to) MailApp.sendEmail(to, 'בוט שורשים: חזר לפעול', 'הבוט מדווח שוב כרגיל.\n\n' + CONSOLE_URL);
+    if (to) sendMail_({ to: to, subject: 'בוט שורשים: חזר לפעול', body: 'הבוט מדווח שוב כרגיל.\n\n' + CONSOLE_URL });
     props.deleteProperty(BOT_WATCH_STATE_KEY);
   }
   logEvent_('bot.watch', { result: problem || 'recovered' });

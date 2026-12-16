@@ -431,8 +431,9 @@ function pricesEmailDue_() {
     }
     body.push('', 'הגיליון: https://docs.google.com/spreadsheets/d/' + CONFIG.pricesSheetId + '/edit');
     body.push('את המחירים מנהלים מהדשבורד; עדיף לא לערוך את הגיליון ידנית.');
-    // Sent first: if it throws (the mail quota), the pending items stay for the next run.
-    MailApp.sendEmail({ to: CONFIG.ownerEmail, subject: 'שורשים: שינוי בגיליון המחירים', body: body.join('\n'), name: 'שורשים – מחירים' });
+    // Sent first: if it throws (the mail quota), the pending items stay for the next run. Recorded
+    // instead of sent on staging (Mail.js).
+    sendMail_({ to: CONFIG.ownerEmail, subject: 'שורשים: שינוי בגיליון המחירים', body: body.join('\n'), name: 'שורשים – מחירים' });
     props.deleteProperty(PRICES_PENDING_KEY);
     props.setProperty(PRICES_EMAIL_DAY_KEY, day + ':' + (count + 1));
     if (baseline) chunkedEntries_(props, PRICES_EMAIL_BASELINE, JSON.stringify(baseline));

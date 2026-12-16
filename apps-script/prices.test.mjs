@@ -166,6 +166,7 @@ function env({ cells = sourceCells([], { header: false }), testHooks = false } =
   load('../shared/rules.js');
   load('src/Code.js');
   load('src/Prices.js');
+  load('src/Mail.js');
   ctx.today_ = () => TODAY;
   ctx.logEvent_ = (name, fields) => logged.push({ name, fields });
   ctx.countLogNoise_ = () => {};

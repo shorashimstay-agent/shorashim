@@ -22,7 +22,8 @@ function guestEmail_(to, lang, subject, lines, opts) {
   var options = { to: String(to), subject: String(subject), body: text, htmlBody: guestEmailHtml_(lang, lines, rows), name: 'שורשים' };
   if (CONFIG.ownerEmail) options.replyTo = CONFIG.ownerEmail;
   try {
-    MailApp.sendEmail(options);
+    // Recorded instead of sent on staging (Mail.js); the answer is the same either way.
+    sendMail_(options);
     return { ok: true };
   } catch (err) {
     console.error('guest email failed', err);

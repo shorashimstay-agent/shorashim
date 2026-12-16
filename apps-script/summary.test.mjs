@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 function load(globals = {}) {
   const ctx = vm.createContext({ console: { log() {}, warn() {}, error() {} }, CONFIG: { adminSheetId: 'sheet', ownerEmail: 'owner@example.com' }, ...globals });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
-  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  for (const f of ['Code.js', 'EventLog.js', 'Mail.js', 'GuestMail.js', 'Summary.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
   return ctx;
 }
 
@@ -455,13 +455,13 @@ test('with no email quota left the summary says so without trying', () => {
   assert.equal(props.map.size, 0, 'no marker left behind');
 });
 
-test('staging sends the owner no notification for the suite\'s requests unless they ask for one', () => {
+test('staging opts into one real delivery only for a suite request named דואר', () => {
   const ctx = load({ CONFIG: { testHooks: true } });
-  assert.equal(ctx.quietTestRequest_({ name: 'E2E-ABC אורחת' }), true);
-  assert.equal(ctx.quietTestRequest_({ name: 'E2E-ABC אורחת א דואר' }), false);
-  assert.equal(ctx.quietTestRequest_({ name: 'דנה' }), false, 'a real-looking name is notified');
+  assert.equal(ctx.realTestMail_({ name: 'E2E-ABC אורחת' }), false);
+  assert.equal(ctx.realTestMail_({ name: 'E2E-ABC אורחת א דואר' }), true);
+  assert.equal(ctx.realTestMail_({ name: 'דנה דואר' }), false, 'only the suite\'s names');
   const prod = load({ CONFIG: { testHooks: false } });
-  assert.equal(prod.quietTestRequest_({ name: 'E2E-ABC אורחת' }), false, 'production always notifies');
+  assert.equal(prod.realTestMail_({ name: 'E2E-ABC אורחת א דואר' }), false, 'no opt-in in production (it always sends)');
 });
 
 test('an agreed price must be a number or a string of digits', () => {

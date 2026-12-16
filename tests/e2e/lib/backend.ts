@@ -147,6 +147,14 @@ export const webApp = (cfg: BackendConfig) => ({
     const t = String(Date.now());
     return call(cfg, { body: { action: 'testEventLog', op, count, t, sig: sign(cfg, 'test:' + t) } }, (j) => 'status' in j || j.ok === false);
   },
+  /**
+   * Staging only: the emails the backend recorded instead of sending (apps-script/src/Mail.js) whose
+   * recipient, subject or text contains `q` (a ref, or the run's tag), oldest first.
+   */
+  mailbox: (q: string) => {
+    const t = String(Date.now());
+    return call(cfg, { body: { action: 'testMailbox', q, t, sig: sign(cfg, 'test:' + t) } }, (j) => Array.isArray(j.mails) || j.ok === false);
+  },
   /** Staging only: the next approval fails after creating the booking, before deleting the request. */
   failRequestDelete: () => {
     const t = String(Date.now());
@@ -236,11 +244,48 @@ export async function bookingRows(cfg: BackendConfig): Promise<{ title: string; 
 
 /**
  * The owner's notification email for a request reference, the console link inside it, and the
- * request's event id from that link.
+ * request's event id from that link, from the real inbox. On staging only the suite's delivery smoke
+ * (R3, a request named "…דואר") is really sent; read every other email with `mailbox`.
  */
 export async function ownerNotification(cfg: BackendConfig, ref: string, timeoutMs = 120_000) {
   const to = cfg.notifyEmail ?? cfg.ownerEmail;
   const mail = await waitFor(`owner email for ${ref}`, async () => (await owner.messages(`to:${to} subject:${ref} newer_than:1d`))[0], timeoutMs);
+  const link = mail.text.match(/https:\/\/shorashimstay\.com\/admin\/\?request=[^\s]+/)?.[0];
+  const id = link ? new URL(link).searchParams.get('request') ?? undefined : undefined;
+  return { mail, link, id };
+}
+
+/** An email the staging backend recorded instead of sending it (apps-script/src/Mail.js). */
+export type CapturedMail = { to: string; subject: string; text: string; html: string; from: string; replyTo: string; at: string; seq: number };
+
+/**
+ * The staging mailbox's messages containing `q` that also pass `match`, oldest first, once there are
+ * at least `count`. Every email on staging is recorded there instead of sent, except the suite's one
+ * delivery smoke (R3's owner notification). The backend records before it answers, so the wait only
+ * covers the cache and the hold reminder's run.
+ */
+export async function mailbox(cfg: BackendConfig, q: string, match: (m: CapturedMail) => boolean = () => true, count = 1, timeoutMs = 60_000): Promise<CapturedMail[]> {
+  return waitFor(`${count} recorded email(s) for ${q}`, async () => {
+    const found = await mailboxNow(cfg, q, match);
+    return found.length >= count ? found : null;
+  }, timeoutMs, 3_000);
+}
+
+/** The staging mailbox's messages for `q` and `match` now, without waiting. */
+export async function mailboxNow(cfg: BackendConfig, q: string, match: (m: CapturedMail) => boolean = () => true): Promise<CapturedMail[]> {
+  const res = await webApp(cfg).mailbox(q);
+  if (res.ok === false) throw new Error(`testMailbox: ${res.error}`);
+  return (res.mails as CapturedMail[]).filter(match);
+}
+
+/** Which recorded email is which. */
+export const isOwnerNotice = (ref: string) => (m: CapturedMail) => m.subject.startsWith(`בקשת הזמנה ${ref}:`);
+export const isSummary = (ref: string) => (m: CapturedMail) => m.subject === `פרטי ההזמנה שלכם בשורשים · מספר ${ref}`;
+export const isHoldReminder = (ref: string) => (m: CapturedMail) => m.subject.includes('שמורים עבורך') && m.text.includes(ref);
+
+/** A recorded owner notification, its console link and the request's event id, as ownerNotification gives them. */
+export async function capturedOwnerNotification(cfg: BackendConfig, ref: string) {
+  const [mail] = await mailbox(cfg, ref, isOwnerNotice(ref));
   const link = mail.text.match(/https:\/\/shorashimstay\.com\/admin\/\?request=[^\s]+/)?.[0];
   const id = link ? new URL(link).searchParams.get('request') ?? undefined : undefined;
   return { mail, link, id };
