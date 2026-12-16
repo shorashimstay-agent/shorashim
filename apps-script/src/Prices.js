@@ -1436,7 +1436,7 @@ function pricesSignedAction_(body) {
     flagged.minimumsEnabled = !!body.value;
     return flagged;
   }
-  if (CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig)) {
+  if (validTestSig_(body)) {
     if (body.action === 'testFirePriceEdit') {
       PropertiesService.getScriptProperties().deleteProperty(PRICES_LAST_RUN_KEY);
       onPricesSheetChange({ force: true });

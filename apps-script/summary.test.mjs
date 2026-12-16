@@ -455,15 +455,6 @@ test('with no email quota left the summary says so without trying', () => {
   assert.equal(props.map.size, 0, 'no marker left behind');
 });
 
-test('staging opts into one real delivery only for a suite request named דואר', () => {
-  const ctx = load({ CONFIG: { testHooks: true } });
-  assert.equal(ctx.realTestMail_({ name: 'E2E-ABC אורחת' }), false);
-  assert.equal(ctx.realTestMail_({ name: 'E2E-ABC אורחת א דואר' }), true);
-  assert.equal(ctx.realTestMail_({ name: 'דנה דואר' }), false, 'only the suite\'s names');
-  const prod = load({ CONFIG: { testHooks: false } });
-  assert.equal(prod.realTestMail_({ name: 'E2E-ABC אורחת א דואר' }), false, 'no opt-in in production (it always sends)');
-});
-
 test('an agreed price must be a number or a string of digits', () => {
   const { ctx, calls } = decideHarness({ ok: true, result: 'approved', invited: false, ref: '1080', booked: {} }, { ok: true, emailed: true });
   for (const bad of [true, '12a', '1e3', [5]]) assert.equal(ctx.decideAndRecord_('approve', 'r20', false, 'console', { agreedPrice: bad }).error, 'invalid', String(bad));

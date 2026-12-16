@@ -54,7 +54,7 @@ function doPost(e) {
     if (body.action === 'pruneDecisions' && validSig_('prune:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
       return json_(pruneDecisions_(body.refs));
     }
-    if (body.action === 'testFireSheetEdit' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+    if (body.action === 'testFireSheetEdit' && validTestSig_(body)) {
       return json_(testFireSheetEdit_(body.row));
     }
     // Signed price actions (Prices.js): publishPrices, applyPriceChanges, restoreStructure,
@@ -66,28 +66,32 @@ function doPost(e) {
     if (body.action === 'botStatus') return json_(receiveBotStatus_(body));
     // The bot's signed bridge: hold reminders (Reminders.js).
     if (body.action === 'bot') return json_(receiveBotBridge_(body));
-    if (body.action === 'testFireHoldReminder' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+    if (body.action === 'testFireHoldReminder' && validTestSig_(body)) {
       return json_(testFireHoldReminder_(String(body.ref || '')));
     }
     // Staging only: the emails recorded instead of sent (Mail.js), by a ref or the run's tag.
-    if (body.action === 'testMailbox' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+    if (body.action === 'testMailbox' && validTestSig_(body)) {
       return json_({ ok: true, mails: mailboxSearch_(String(body.q || '')) });
     }
-    if (body.action === 'testFailRequestDelete' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+    // Staging only: what each Calendar write of one event asked Google to send (Mail.js).
+    if (body.action === 'testCalendarWrites' && validTestSig_(body)) {
+      return json_({ ok: true, writes: calendarWritesFor_(String(body.id || '')) });
+    }
+    if (body.action === 'testFailRequestDelete' && validTestSig_(body)) {
       PropertiesService.getScriptProperties().setProperty(TEST_FAIL_REQUEST_DELETE_KEY, String(Date.now()));
       return json_({ ok: true });
     }
-    if (body.action === 'testResetConsoleLock' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+    if (body.action === 'testResetConsoleLock' && validTestSig_(body)) {
       CacheService.getScriptCache().remove(CONSOLE_FAILS_KEY);
       return json_({ ok: true, reset: true });
     }
-    if (body.action === 'testPruneCancellations' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+    if (body.action === 'testPruneCancellations' && validTestSig_(body)) {
       return json_(testPruneCancellations_(body.tag));
     }
-    if (body.action === 'testSetPrices' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+    if (body.action === 'testSetPrices' && validTestSig_(body)) {
       return json_(testSetPrices_(body.file));
     }
-    if (body.action === 'testEventLog' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+    if (body.action === 'testEventLog' && validTestSig_(body)) {
       return json_(testEventLog_(body.op, body.count));
     }
     return json_({ ok: false, error: 'bad_request' });
@@ -105,6 +109,8 @@ function doPost(e) {
 function diagnose_(pricesVersion) {
   var out = {};
   out.pricesVersion = currentPrices_(String(pricesVersion || '')).version;
+  // Staging's test hooks: on, every email is recorded instead of sent (Mail.js). Production must say false.
+  out.testHooks = CONFIG.testHooks === true;
   // Emails left today (MailApp): a consumer account sends to about 100 recipients a day.
   try {
     out.mailQuota = MailApp.getRemainingDailyQuota();
@@ -219,7 +225,12 @@ function calendarCall_(request) {
   Object.keys(request).forEach(function (name) {
     if (name !== 'url') params[name] = request[name];
   });
-  return calendarResponse_(UrlFetchApp.fetch(request.url, params));
+  // Staging only (Mail.js): the sendUpdates our code asked for is recorded, and Calendar notifies nobody.
+  var asked = calendarNotifyAsked_(request.url);
+  var url = asked ? request.url.replace(/([?&]sendUpdates=)[^&]*/, '$1none') : request.url;
+  var out = calendarResponse_(UrlFetchApp.fetch(url, params));
+  if (asked) calendarWriteRecord_(request, asked, out);
+  return out;
 }
 
 /** Events per calendar key between two Dates, with the calendars fetched in parallel. */
@@ -2031,7 +2042,7 @@ function createRequestOnce_(body) {
   scheduleMirrorRefresh_();
   mark('scheduleRefresh');
   try {
-    // Staging records it instead of sending it, except the suite's delivery smoke (Mail.js).
+    // Staging records it instead of sending it (Mail.js).
     notifyOwner_(eventId, req, check.campaign, priceNote);
   } catch (err) {
     console.error('owner notification failed', err);
@@ -2203,6 +2214,14 @@ function validSig_(id, sig) {
   return !!id && !!sig && sign_(id) === String(sig);
 }
 
+/**
+ * Staging only: a test hook's call, signed over 'test:' + its action + ':' + a timestamp at most five
+ * minutes old, so a signature for one hook never opens another.
+ */
+function validTestSig_(body) {
+  return CONFIG.testHooks === true && !!body && validSig_('test:' + body.action + ':' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000;
+}
+
 /** The owner console, opened on one request. It needs the console login, so the link carries no signature. */
 function consoleRequestUrl_(eventId, ref) {
   return CONSOLE_URL + '?request=' + encodeURIComponent(eventId) + '&ref=' + encodeURIComponent(ref);
@@ -2230,7 +2249,7 @@ function notifyOwner_(eventId, req, campaign, priceNote) {
     body: ownerLines_(req, campaign, priceNote).join('\n') + '\n\nלאישור או דחייה: ' + consoleRequestUrl_(eventId, req.ref),
     htmlBody: html,
     name: 'שורשים – הזמנות',
-  }, realTestMail_(req));
+  });
 }
 
 function decisionPage_(id, sig) {

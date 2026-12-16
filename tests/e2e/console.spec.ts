@@ -6,9 +6,9 @@ import {
   addDays,
   bookingEvents,
   bookingRows,
+  calendarWrites,
   cancellationRows,
   cleanup,
-  guestA,
   israelToday,
   nights,
   owner,
@@ -139,6 +139,8 @@ test('O2: approving in the console books the stay, invites the guest and updates
   const booked = await bookingEvents(cfg, r.name);
   expect(booked).toHaveLength(1);
   expect(booked[0].attendees?.map((a) => a.email)).toEqual([e2e.guestA.email]);
+  // Calendar was asked to invite guest A (staging records it and tells Calendar 'none').
+  expect((await calendarWrites(cfg, booked[0].id))[0]).toMatchObject({ method: 'post', sendUpdates: 'all', attendees: [e2e.guestA.email] });
   await waitFor('booking in the admin sheet', async () => (await bookingRows(cfg)).some((row) => row.ref === r.ref), 240_000, 10_000);
   const o = await api.console('overview');
   expect(o.decisions.find((d: any) => d.ref === r.ref)).toMatchObject({ result: 'approved' });
@@ -456,17 +458,17 @@ test('O13: cancelling bookings logs them, frees the nights, and emails the guest
   const line = (await cancellationRows(cfg)).find((x) => x.id === booked.iCalUID);
   expect(line).toMatchObject({ ref: r.ref, name: r.name, by: 'האורח', emailed: 'נשלח', reason: `${runTag} שינוי תוכניות` });
   expect(line!.fee).toContain('ללא חיוב');
-  const guest = guestA;
-  if (guest) {
-    await waitFor('Google\'s cancellation in the guest\'s mailbox', async () =>
-      (await guest.messages(`"${r.name}" newer_than:1d`)).find((m) => /cancel|בוטל/i.test(m.subject)), 180_000, 10_000);
-  }
+  // The guest is told by Calendar: our code deleted the event with sendUpdates 'all' (staging records
+  // it and tells Calendar 'none', apps-script/src/Mail.js).
+  const cancelWrites = await calendarWrites(cfg, booked.id, 2);
+  expect(cancelWrites.at(-1)).toMatchObject({ method: 'delete', sendUpdates: 'all' });
 
   // A phone booking with no email, cancelled as ours through the signed API: no email, no fee.
   const name = guestName('קונסולה ביטול טלפון');
   const phoneStart = addDays(start, 4);
   const phone = await api.console('block', { args: { kind: 'phone', start: phoneStart, end: addDays(phoneStart, 1), stayType: 'couple', name, phone: randomPhone(), email: '', adults: 2, price: 1200 } });
   expect(phone).toMatchObject({ ok: true, result: 'booked', invited: false });
+  const [phoneEvent] = await bookingEvents(cfg, name);
   const args = { requestId: `${runTag}-cancel`.replace(/[^\w-]/g, ''), by: 'us', notify: false, reason: '' };
   const cancelled = await api.console('cancelBooking', { id: phone.id, args });
   expect(cancelled).toMatchObject({ ok: true, result: 'cancelled', emailed: false, fee: { band: 'ours', fee: 0 }, start: phoneStart, nights: 1 });
@@ -474,6 +476,10 @@ test('O13: cancelling bookings logs them, frees the nights, and emails the guest
   expect(await api.console('cancelBooking', { id: phone.id, args })).toEqual(cancelled);
   expect(await api.console('cancelBooking', { id: phone.id, args: { ...args, requestId: undefined } })).toMatchObject({ ok: false, error: 'not_found' });
   expect((await cancellationRows(cfg)).find((x) => x.id === phone.id)).toMatchObject({ name, by: 'אנחנו', emailed: 'אין מייל' });
+  // Nobody was told: neither the booking nor its cancellation asked Calendar to notify.
+  const phoneWrites = await calendarWrites(cfg, phoneEvent.id, 2);
+  expect(phoneWrites.at(-1)?.method).toBe('delete');
+  expect(phoneWrites.filter((w) => w.sendUpdates !== 'none')).toHaveLength(0);
 
   // Refused: closings, holds, manual events, a stay that already started, and unknown ids.
   const refuse = { by: 'guest', notify: false };
