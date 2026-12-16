@@ -33,9 +33,19 @@ const api = webApp(cfg);
 // date, fixed per run; slot 10 (O16) ends by base + 54, a night before booking.spec.ts's window. Data
 // is removed once per run, by the global teardown.
 const base = fileBase('console.spec.ts');
-const slot = (i: number) => addDays(base, i * 5);
+const LAST_SLOT = 10;
+const slot = (i: number) => {
+  if (i > LAST_SLOT) throw new Error(`slot ${i} is past LAST_SLOT; raise it only with the window in tests/e2e/lib/windows.js`);
+  return addDays(base, i * 5);
+};
 // The closing scenarios (O10–O13) use the weeks just before, inside the same window.
-const early = (i: number) => addDays(base, -40 + i * 10);
+const early = (i: number) => {
+  if (i > 3) throw new Error(`early(${i}) would reach the slots; widen the window in tests/e2e/lib/windows.js first`);
+  return addDays(base, -40 + i * 10);
+};
+// The last slot's nights (and O16's check two days after its wedding) end at least a night before
+// booking.spec.ts's first.
+if (addDays(slot(LAST_SLOT), 4) >= fileBase('booking.spec.ts')) throw new Error('console.spec.ts runs into booking.spec.ts\'s window');
 const guestName = (who: string) => `${runTag} ${who}`;
 
 /** A pending website request, as createRequest_ stores it, without going through reCAPTCHA. */
@@ -310,7 +320,17 @@ test('O10: closing dates in the console blocks them on the site at once, and reo
   await page.getByRole('button', { name: 'תחזוקה' }).click();
   await page.locator('#bf-note').fill(note);
   await page.getByRole('button', { name: 'סגירת 3 לילות' }).click();
+  // The backend's answer to the closing, as the page got it: it says whether the snapshot was rewritten.
+  const blockAnswer = page.waitForResponse(async (r) => {
+    if (!/script\.google(usercontent)?\.com/.test(r.url())) return false;
+    try {
+      return (await r.json())?.result === 'blocked';
+    } catch {
+      return false;
+    }
+  }, { timeout: 120_000 });
   await page.getByRole('button', { name: 'כן, לשמור' }).click();
+  expect((await (await blockAnswer).json()).snapshot, 'the console rewrote the snapshot before it answered').toBe(true);
   const result = page.locator('#block-result');
   await expect(result).toContainText('התאריכים נסגרו', { timeout: 120_000 });
   await expect(result).toContainText('מעודכן');

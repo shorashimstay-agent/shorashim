@@ -24,6 +24,11 @@ async function tick(): Promise<void> {
     }
     // The state before the flush: drops counted since the last one are still in the counters.
     const before = await api.eventLog('status');
+    // eventlog.spec.ts may have started while the status was read: leave the buffers alone then.
+    if (fs.existsSync(FLUSH_PAUSE_FILE)) {
+      writeTimingFile('flush.jsonl', JSON.stringify({ at, paused: true }) + '\n', true);
+      return;
+    }
     const history = await api.history('flush');
     const log = await api.eventLog('flush');
     writeTimingFile('flush.jsonl', JSON.stringify({ at, history, before: before.status, flush: log.flush }) + '\n', true);

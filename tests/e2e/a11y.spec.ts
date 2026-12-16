@@ -3,7 +3,7 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
-const LEGAL = ['/terms/', '/privacy/', '/accessibility/', '/en/terms/', '/en/privacy/', '/en/accessibility/'];
+const LEGAL = ['/terms/', '/privacy/', '/accessibility/', '/en/terms/', '/en/privacy/', '/en/accessibility/'] as const;
 
 /** Scrolls through the page so lazy images and on-scroll content are rendered before scanning. */
 async function renderAll(page: Page) {

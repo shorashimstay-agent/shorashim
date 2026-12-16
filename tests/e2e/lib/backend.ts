@@ -51,6 +51,9 @@ export function timingPresence(): { calls: number; withTiming: number } {
   return { ...presence };
 }
 
+/** The calls whose answers name something they created (a request, a booking, a closing, a number, a cancellation line): the run's keys. */
+const CREATES = new Set(['api request', 'api approve', 'api decline', 'api console:block', 'api console:decide', 'api console:assignNumber', 'api console:cancelBooking', 'api console:addPayment']);
+
 /** The step name of one web-app call: its action, and the console op (never ids or arguments). */
 function callName(init: { query?: string; body?: any }): string {
   if (init.body) return `api ${init.body.action}${init.body.op ? ':' + init.body.op : ''}`;
@@ -66,7 +69,7 @@ function call(cfg: BackendConfig, init: { query?: string; body?: unknown }, acce
   const name = callName(init as any);
   return timed(name, async () => {
     const started = Date.now();
-    const { json, attempts } = await callOnce(cfg, init, accept);
+    const { json, attempts, rejected } = await callOnce(cfg, init, accept);
     presence.calls++;
     let t: CallTiming | undefined;
     if (json && typeof json === 'object' && '_t' in json) {
@@ -75,8 +78,9 @@ function call(cfg: BackendConfig, init: { query?: string; body?: unknown }, acce
       delete json._t;
       timings.set(json, t);
     }
-    recordTiming({ kind: 'api', name, ms: Date.now() - started, attempts, test: currentTest()?.title, t });
-    if (cfg.testHooks === true && json && typeof json === 'object') {
+    // A retried call keeps what the rejected attempts got back, so the summary can say why.
+    recordTiming({ kind: 'api', name, ms: Date.now() - started, attempts, rejected: rejected.length ? rejected : undefined, test: currentTest()?.title, t });
+    if (cfg.testHooks === true && CREATES.has(name) && json && typeof json === 'object') {
       recordKeys(runId, [json.ref, json.refAlias, json.id, json.iCalUID, json.eventId].map((k: unknown) => (typeof k === 'string' ? k : undefined)));
     }
     return json;
@@ -87,9 +91,10 @@ function call(cfg: BackendConfig, init: { query?: string; body?: unknown }, acce
  * Google's redirect in front of Apps Script sometimes returns an HTML error page or turns a POST into
  * a GET (which answers with doGet's default). Retry until the answer has the shape the caller expects.
  */
-async function callOnce(cfg: BackendConfig, init: { query?: string; body?: unknown }, accept: (json: any) => boolean): Promise<{ json: any; attempts: number }> {
+async function callOnce(cfg: BackendConfig, init: { query?: string; body?: unknown }, accept: (json: any) => boolean): Promise<{ json: any; attempts: number; rejected: string[] }> {
   let last = '';
   let polls = 0;
+  const rejected: string[] = [];
   for (let attempt = 1; attempt <= 6; attempt++) {
     try {
       // Google sometimes never answers; give up on an attempt after a minute and retry.
@@ -109,10 +114,11 @@ async function callOnce(cfg: BackendConfig, init: { query?: string; body?: unkno
         await settle(5000, 'the same call is still running');
         continue;
       }
-      if (accept(json)) return { json, attempts: attempt };
+      if (accept(json)) return { json, attempts: attempt, rejected };
     } catch (err) {
       last = String(err);
     }
+    rejected.push(last.slice(0, 200));
     await settle(1000 * attempt, 'no usable answer, retry');
   }
   throw new Error(`web app gave no usable answer: ${last}`);
@@ -144,8 +150,8 @@ export const webApp = (cfg: BackendConfig) => ({
    * suite read in that row; the answer's `branch` says what the handler did (decided, refused,
    * no_action, or mismatch/not_ticked/no_id, which decideInSheet retries).
    */
-  fireSheetEdit: (row: number, expectId?: string) => {
-    return call(cfg, { body: { action: 'testFireSheetEdit', row, expectId, ...testSig(cfg, 'testFireSheetEdit') } }, (j) => 'confirmTicked' in j);
+  fireSheetEdit: (row: number, expectId?: string, requestId?: string) => {
+    return call(cfg, { body: { action: 'testFireSheetEdit', row, expectId, requestId, ...testSig(cfg, 'testFireSheetEdit') } }, (j) => 'confirmTicked' in j);
   },
   /** Staging only: rebuilds the snapshot and the admin sheet now (refreshMirrors_), instead of waiting for the trigger. */
   refreshMirrors: () => {
@@ -503,8 +509,13 @@ export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX, keys: string
   for (const [label, guest, conf] of [['guestA', guestA, e2e.guestA], ['guestB', guestB, e2e.guestB]] as const) {
     if (!guest || !conf.calendar) continue;
     await pool(await guest.events('primary', { q: tag, timeMin: from }), 4, async (ev) => {
-      await guest.deleteEvent('primary', ev.id);
-      log.push(`deleted ${label} calendar copy "${ev.summary}"`);
+      // deleteEvent takes 404 and 410 (already gone) as done.
+      try {
+        await guest.deleteEvent('primary', ev.id);
+        log.push(`deleted ${label} calendar copy "${ev.summary}"`);
+      } catch (err) {
+        log.push(`LEFT OVER: ${label} calendar copy "${ev.summary}" (${String(err).slice(0, 120)})`);
+      }
     });
   }
   return log;
