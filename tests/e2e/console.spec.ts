@@ -344,9 +344,10 @@ test('O10: closing dates in the console blocks them on the site at once, and reo
   expect(events).toHaveLength(1);
   expect(events[0].extendedProperties?.shared).toMatchObject({ source: 'console', kind: 'block', reason: 'תחזוקה' });
   expect([events[0].start?.date, events[0].end?.date]).toEqual([start, end]);
-  // The console rewrites the availability snapshot before it answers, unless a rebuild held the mutex
-  // then; the queued trigger's rebuild covers that case, whenever Google runs it. Forced here, so the
-  // check does not hang on the trigger; the poll covers gviz's cache of the published CSV.
+  // The console rewrote the snapshot before it answered (asserted above). But a trigger's rebuild that
+  // read the calendars before the closing may finish after it and write the older dates back:
+  // refreshSnapshotQuietly_ takes no mutex. Forcing a rebuild now, under the mutex, ends that race
+  // instead of waiting for whichever queued trigger Google runs next; the poll covers gviz's cache.
   await refreshMirrors(cfg);
   await waitFor('closed nights in the snapshot', async () => {
     const blocked = (await snapshot(cfg)).blocked;

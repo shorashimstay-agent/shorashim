@@ -24,7 +24,9 @@ async function tick(): Promise<void> {
     }
     // The state before the flush: drops counted since the last one are still in the counters.
     const before = await api.eventLog('status');
-    // eventlog.spec.ts may have started while the status was read: leave the buffers alone then.
+    // eventlog.spec.ts may have started while the status was read: leave the buffers alone then. A
+    // race remains (it may start during the flush itself, a second or two); accepted: L2's checks allow
+    // a timer flush at any moment too, as the staging timer flushes every 10 minutes anyway.
     if (fs.existsSync(FLUSH_PAUSE_FILE)) {
       writeTimingFile('flush.jsonl', JSON.stringify({ at, paused: true }) + '\n', true);
       return;

@@ -366,6 +366,9 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
  * Then this reads again first: no pending row and no request event left means the decision was made
  * (as the owner would see it), otherwise it ticks again, for up to 60 seconds.
  */
+/** No error, or only the toast an older hook (before testHook) could not show from the web app. */
+const TOAST_ONLY = /^$|Cannot call SpreadsheetApp\.showNotification/;
+
 async function decideInSheet(ref: string, choice: 'אישור' | 'דחייה' | '') {
   await refreshMirrors(cfg);
   const until = Date.now() + 60_000;
@@ -393,6 +396,7 @@ test('S1: owner approves from the admin sheet', async ({ page }) => {
   const { fired } = await decideInSheet(ref, 'אישור');
   expect(fired.ok).toBe(true);
   expect(fired.branch).toBe('decided');
+  expect(fired.error ?? '', 'the handler raised nothing but, at most, the toast it cannot show from the web app').toMatch(TOAST_ONLY);
 
   expect(await requestEvents(cfg, name)).toHaveLength(0);
   const [booking] = await bookingEvents(cfg, name);
@@ -423,6 +427,7 @@ test('S3 + S2: ticking ביצוע without an action does nothing; then the owner
   await test.step('S2: דחייה + ביצוע declines it', async () => {
     const { fired } = await decideInSheet(ref, 'דחייה');
     expect(fired.branch).toBe('decided');
+    expect(fired.error ?? '').toMatch(TOAST_ONLY);
     expect(await requestEvents(cfg, name)).toHaveLength(0);
     expect(await bookingEvents(cfg, name)).toHaveLength(0);
     expect((await requestRows(cfg)).find((r) => r.ref === ref)?.status).toBe('נדחתה ✗');
