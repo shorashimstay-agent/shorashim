@@ -1014,18 +1014,16 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
     expect(await card(made.ref)).toMatchObject({ priceNow: 810, priceAgreed: true });
     expect(await save(made.ref, { manualPrice: 750 })).toMatchObject({ ok: true });
     expect(await card(made.ref)).toMatchObject({ priceNow: 750, pricing: { manualPrice: 750, discountPct: 10 } });
-    if (guestB) {
-      const notices = async () => (await guestA!.messages(`"${name}" newer_than:1d`, { spam: true })).length;
-      const seen = guestA ? await notices() : 0;
-      expect(await save(made.ref, { email: e2e.guestB.email })).toMatchObject({ ok: true, invited: true });
-      const [mine] = await bookingEvents(cfg, name);
-      expect((mine.attendees ?? []).map((a) => a.email)).toEqual([e2e.guestB.email]);
-      await waitFor('the new address invited', async () => ((await guestB!.messages(`"${name}" newer_than:1d`, { spam: true })).length ? true : null), 180_000);
-      if (guestA) {
-        await new Promise((r) => setTimeout(r, 60_000));
-        expect(await notices(), 'the old address gets no cancellation').toBe(seen);
-      }
-    }
+    // The email change, as our code sent it to Calendar (staging records it and tells Calendar 'none'):
+    // the old address removed quietly, then only the new one invited.
+    const [ev] = await bookingEvents(cfg, name);
+    const already = (await calendarWrites(cfg, ev.id)).length;
+    expect(await save(made.ref, { email: e2e.guestB.email })).toMatchObject({ ok: true, invited: true });
+    const [mine] = await bookingEvents(cfg, name);
+    expect((mine.attendees ?? []).map((a) => a.email)).toEqual([e2e.guestB.email]);
+    const writes = (await calendarWrites(cfg, ev.id, already + 2)).slice(already);
+    expect(writes.filter((w) => w.attendees).map((w) => [w.method, w.sendUpdates, w.attendees])).toEqual([['patch', 'none', []], ['patch', 'all', [e2e.guestB.email]]]);
+    expect(writes.filter((w) => w.sendUpdates !== 'none').map((w) => w.attendees), 'the old address is told nothing').toEqual([[e2e.guestB.email]]);
   });
 
   await test.step('U3: a night before + prep day with a night after becomes the combined package', async () => {
