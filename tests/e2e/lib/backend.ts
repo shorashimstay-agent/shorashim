@@ -331,7 +331,7 @@ export async function calendarWrites(cfg: BackendConfig, id: string, count = 1, 
  * staging never invites anyone, apps-script/src/Mail.js), the references in the recent-decisions
  * list, the ביטולים lines, and the test events found in the guests' calendars (Google may still add
  * an event to a gmail.com attendee's calendar when told to send no invitation). It reads no
- * mailbox: staging records its emails and invitations instead of sending them.
+ * inbox: staging records its emails and invitations instead of sending them.
  */
 export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<string[]> {
   const log: string[] = [];

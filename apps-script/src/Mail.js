@@ -22,6 +22,7 @@ var MAILBOX_HTML_CHARS = 20000;
 var MAILBOX_TEXT_CHARS = 20000;
 // A cache value holds at most 100 KB; a record is kept under this, cut and flagged if it must be.
 var CAPTURE_MAX_BYTES = 90000;
+var CALENDAR_RECORD_ATTENDEES = 200;
 // What MailApp refuses (Apps Script quotas, 2026): at most 50 recipients a message, a body (plain or
 // HTML) of at most 200 KB.
 var MAIL_MAX_RECIPIENTS = 50;
@@ -61,6 +62,7 @@ function sendMail_(options) {
   return { captured: true };
 }
 
+/** A text's length in UTF-8 bytes (Code.js's decisions list uses it too). */
 function utf8Bytes_(text) {
   return unescape(encodeURIComponent(String(text || ''))).length;
 }
@@ -95,11 +97,14 @@ function calendarNotifyAsked_(url) {
 function calendarWriteRecord_(request, asked, response) {
   var path = /\/events\/([^?]+)/.exec(String(request.url || ''));
   var attendees = null;
+  var cut = false;
   try {
     var payload = request.payload ? JSON.parse(request.payload) : null;
     if (payload && Array.isArray(payload.attendees)) {
-      attendees = payload.attendees.map(function (a) {
-        return String((a && a.email) || '');
+      // At most CALENDAR_RECORD_ATTENDEES, so the record always fits (flagged when cut).
+      cut = payload.attendees.length > CALENDAR_RECORD_ATTENDEES;
+      attendees = payload.attendees.slice(0, CALENDAR_RECORD_ATTENDEES).map(function (a) {
+        return String((a && a.email) || '').slice(0, 320);
       });
     }
   } catch (e) {
@@ -111,6 +116,7 @@ function calendarWriteRecord_(request, asked, response) {
     iCalUID: String((response && response.iCalUID) || ''),
     sendUpdates: asked,
     attendees: attendees,
+    truncated: cut,
   });
 }
 

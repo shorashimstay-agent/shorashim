@@ -86,7 +86,7 @@ The account addresses and token paths live in the project's git-ignored `.env` (
 - P2: staging answers `ping`; signed `diag` lists the triggers `onSheetEdit`, `onSnapshotTimer` and
   the calendar triggers.
 - P3: clean up anything tagged `E2E-` left by earlier runs: the staging calendars, the guests'
-  calendar copies, the ביטולים lines and the recent-decisions list. No mailbox is read.
+  calendar copies, the ביטולים lines and the recent-decisions list. No inbox is read.
 
 **A — Availability**
 - A1 `[UI]`: the date picker marks exactly the nights the backend reports as blocked (checked
@@ -256,7 +256,7 @@ key and fill the buffer.
   invites anyone, so there is nothing to tell).
 - Prune the run's references from the recent-decisions list, then refresh the sheets.
 - Remove the run's lines from the admin sheet's ביטולים tab (staging-only `testPruneCancellations`).
-- Delete the test events found in the guests' calendars (Google may still add a test event to a gmail.com attendee's own calendar even when it is told to send no invitation). No mailbox is read: the staging
+- Delete the test events found in the guests' calendars (Google may still add a test event to a gmail.com attendee's own calendar even when it is told to send no invitation). No inbox is read: the staging
   mailbox and Calendar records expire on their own.
 
 ## 5. Production smoke (read-only, after every production deploy)
