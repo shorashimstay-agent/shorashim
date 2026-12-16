@@ -69,7 +69,7 @@ function load(extra = {}) {
     ...extra,
   });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
-  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js', 'Payments.js', 'Editing.js', 'Reminders.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  for (const f of ['Timing.js', 'Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js', 'Payments.js', 'Editing.js', 'Reminders.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
   ctx.logEvent_ = () => {};
   ctx.countLogNoise_ = (k) => { ctx.noise = (ctx.noise ?? []).concat(k); };
   ctx.adminTab_ = (s, n, cols) => { const t = s.insertSheet(n); t.rows.push(cols.map(String)); return t; };

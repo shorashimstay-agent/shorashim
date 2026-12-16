@@ -57,6 +57,7 @@ function load({ now = T0 } = {}) {
     },
   });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
+  vm.runInContext(fs.readFileSync(path.join(here, 'src/Timing.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Summary.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/History.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Reminders.js'), 'utf8'), ctx);

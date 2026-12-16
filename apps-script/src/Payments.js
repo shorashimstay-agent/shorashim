@@ -188,7 +188,7 @@ function addPayment_(id, args) {
   if (target.kind === 'booking' && target.created && p.date < addDays(target.created, -365)) return { ok: false, error: 'invalid', fields: { date: 'too_early' } };
   var rows;
   var before;
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('addPayment');
   lock.waitLock(20000);
   try {
     var all = readPayments_();
@@ -240,7 +240,7 @@ function voidPayment_(id, args) {
   var rows;
   var before;
   var voided;
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('voidPayment');
   lock.waitLock(20000);
   try {
     var all = readPayments_();
@@ -306,7 +306,7 @@ function testPrunePayments_(keys, tag) {
   var want = testKeys_(keys, tag);
   var sheet = SpreadsheetApp.openById(CONFIG.adminSheetId).getSheetByName(PAYMENTS_TAB);
   if (!sheet || sheet.getLastRow() < 2) return { ok: true, removed: 0 };
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('testPrunePayments');
   lock.waitLock(20000);
   var removed = 0;
   try {

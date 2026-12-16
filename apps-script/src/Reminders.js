@@ -108,7 +108,7 @@ function deleteReminderTriggers_() {
  * is skipped; the timer's overdue check covers that case.
  */
 function armReminderTrigger_() {
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('armReminderTrigger');
   if (!lock.tryLock(5000)) return;
   try {
     var props = PropertiesService.getScriptProperties();
@@ -191,7 +191,7 @@ function onHoldReminderDue() {
     Object.keys(seen).forEach(function (id) {
       if (seen[id].email === 'pending' && seen[id].remindAt <= now + 60000) records[id] = reminderRecord_(id);
     });
-    var lock = LockService.getScriptLock();
+    var lock = scriptLock_('onHoldReminderDue');
     lock.waitLock(20000);
     var outbox = [];
     try {
@@ -273,7 +273,7 @@ function reminderUpdateLocked_(id, req) {
 
 /** Changes one line under the lock, if it still exists. */
 function reminderUpdate_(id, changes) {
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('reminderUpdate');
   // Waits rather than gives up: a lost update would leave a failed email to be read as sent.
   if (!lock.tryLock(20000)) {
     console.error('hold reminder update lost the lock', id);
@@ -316,7 +316,7 @@ function reminderTimerCheck_() {
     return (times ? times.holdEnd : map[id].holdEnd) <= now;
   });
   if (!ended.length) return;
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('reminderTimerCheck');
   if (!lock.tryLock(5000)) return;
   try {
     map = readReminders_(props);
@@ -429,7 +429,7 @@ function receiveBotBridge_(body) {
  * the claim (SHADOW: the bot only needs to know whether the number is a test number).
  */
 function claimReminder_(id, dryRun) {
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('claimReminder');
   if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };
   try {
     var props = PropertiesService.getScriptProperties();
@@ -482,7 +482,7 @@ var REMINDER_OUTCOMES = ['sent', 'unconfirmed', 'not_sent'];
 function reminderResult_(id, outcome, reason) {
   if (REMINDER_OUTCOMES.indexOf(outcome) < 0) return { ok: false, error: 'bad_request' };
   var state = outcome === 'not_sent' ? 'not_sent:' + (reason.replace(/[^a-z_]/g, '').slice(0, 30) || 'other') : outcome;
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('reminderResult');
   if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };
   var ref = '';
   var changed = false;
@@ -508,7 +508,7 @@ function reminderResult_(id, outcome, reason) {
 
 /** Staging only (testHooks): makes one request's reminder due now and runs the handler. */
 function testFireHoldReminder_(ref) {
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('testFireHoldReminder');
   lock.waitLock(20000);
   var found = false;
   try {

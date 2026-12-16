@@ -51,7 +51,7 @@ function load(testHooks, { lockWon = true } = {}) {
     },
   });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
-  for (const f of ['Code.js', 'EventLog.js', 'Mail.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  for (const f of ['Timing.js', 'Code.js', 'EventLog.js', 'Mail.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
   ctx.logEvent_ = () => {};
   return { ctx, sent, fetched, cache, tick: (ms = 1) => { clock += ms; } };
 }

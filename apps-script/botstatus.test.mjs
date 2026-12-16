@@ -46,6 +46,7 @@ function load({ secret = SECRET, now = 1700000000000 } = {}) {
     CONFIG: { botStatusSecret: secret, ownerEmail: 'owner@example.com' }, Date: class extends Date {
     static now() { return clock.now; }
   } });
+  vm.runInContext(fs.readFileSync(path.join(here, 'src/Timing.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/BotStatus.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Mail.js'), 'utf8'), ctx);
   ctx.logEvent_ = (type, fields) => logged.push({ type, ...fields });

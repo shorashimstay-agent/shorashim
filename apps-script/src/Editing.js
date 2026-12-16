@@ -370,7 +370,7 @@ function updateBooking_(id, args) {
     if (plan.error) return editError_(plan);
   }
 
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('updateBooking');
   lock.waitLock(20000);
   var patched;
   var invited;
@@ -535,7 +535,7 @@ var REQUEST_EDIT_FIELDS = ['name', 'phone', 'email', 'notes'];
 function updateRequest_(id, args) {
   args = args || {};
   var changes = args.changes || {};
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('updateRequest');
   lock.waitLock(20000);
   var item, req, next, changed;
   try {

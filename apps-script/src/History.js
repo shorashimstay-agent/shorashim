@@ -244,7 +244,7 @@ function saveNote_(args) {
   var note = String(args.note === undefined || args.note === null ? '' : args.note).replace(/\r\n?/g, '\n').trim();
   if (note.length > NOTES_MAX) return { ok: false, error: 'invalid', fields: { note: 'too_long' } };
   var shown = String(args.shown || '');
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('saveNote');
   lock.waitLock(20000);
   try {
     var id = String(args.id || '');
