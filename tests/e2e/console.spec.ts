@@ -375,6 +375,8 @@ test('O12: a phone booking invites the guest; a temporary hold blocks, extends, 
   expect(phone.whatsapp).toMatch(/^https:\/\/wa\.me\//);
   const ev = await waitFor('the phone booking in the calendar', async () => (await bookingEvents(cfg, name))[0], 60_000, 3_000);
   expect(ev.attendees?.map((a) => a.email)).toEqual([e2e.guestA.email]);
+  // Calendar was asked to invite guest A, and only her (staging records it and tells Calendar 'none').
+  expect((await calendarWrites(cfg, ev.id))[0]).toMatchObject({ method: 'post', sendUpdates: 'all', attendees: [e2e.guestA.email] });
   // The internal note stays private: not in the description, nor in the shared properties guests' copies get.
   expect(ev.description ?? '').not.toContain('הערה פנימית');
   expect(JSON.stringify(ev.extendedProperties?.shared ?? {})).not.toContain('הערה פנימית');
@@ -402,6 +404,10 @@ test('O12: a phone booking invites the guest; a temporary hold blocks, extends, 
   }, 60_000, 3_000);
   expect(after).toHaveLength(1);
   expect(after[0].extendedProperties?.shared?.kind).toBe('phone');
+  // A phone booking without an email asks Calendar to tell nobody.
+  const quietWrites = await calendarWrites(cfg, after[0].id);
+  expect(quietWrites[0]).toMatchObject({ method: 'post', sendUpdates: 'none' });
+  expect(quietWrites.filter((w) => w.sendUpdates !== 'none')).toHaveLength(0);
 
   // A hold that ran out stops blocking, and the next availability rebuild deletes it.
   const stale = guestName('קונסולה שמירה שפגה');

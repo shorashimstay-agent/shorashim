@@ -59,8 +59,8 @@ production's `testHooks` is off. `deploy.py` refuses to deploy production with `
 | Role | Account | How the suite acts as it |
 |---|---|---|
 | Owner | the staging account (shorashimzichron@gmail.com), which the staging backend runs as | OAuth token `SHORASHIM_STAGING_TOKEN`: edits the admin sheet, checks the calendars |
-| Guest A | the main Shorashim account (shorashimstay@gmail.com) | the address the suite's bookings carry; its token (`E2E_GUEST_A_TOKEN`) is used only to check the account and to remove calendar copies left by runs from before staging stopped inviting |
-| Guest B | the main account's `+guestb` alias | the same token; its mail is told apart by the `To:` address |
+| Guest A | the main Shorashim account (shorashimstay@gmail.com) | the address the suite's bookings carry; its token (`E2E_GUEST_A_TOKEN`) is used only to check the account and to remove test events from its calendar (Google may still add a test event to a gmail.com attendee's own calendar even when it is told to send no invitation) |
+| Guest B | the main account's `+guestb` alias | a second address for the bookings; the same token, used the same way |
 | Website visitor | headless Chromium (Playwright) | fills in and submits the real booking form |
 
 The account addresses and token paths live in the project's git-ignored `.env` (keys `E2E_GUEST_A_*`,
@@ -85,8 +85,8 @@ The account addresses and token paths live in the project's git-ignored `.env` (
 - P1: all three tokens refresh and belong to the expected accounts.
 - P2: staging answers `ping`; signed `diag` lists the triggers `onSheetEdit`, `onSnapshotTimer` and
   the calendar triggers.
-- P3: clean up anything tagged `E2E-` left by earlier runs, in the calendars, owner inbox, guest
-  inboxes/calendars and the recent-decisions list.
+- P3: clean up anything tagged `E2E-` left by earlier runs: the staging calendars, the guests'
+  calendar copies, the ביטולים lines and the recent-decisions list. No mailbox is read.
 
 **A — Availability**
 - A1 `[UI]`: the date picker marks exactly the nights the backend reports as blocked (checked
@@ -256,8 +256,8 @@ key and fill the buffer.
   invites anyone, so there is nothing to tell).
 - Prune the run's references from the recent-decisions list, then refresh the sheets.
 - Remove the run's lines from the admin sheet's ביטולים tab (staging-only `testPruneCancellations`).
-- Delete calendar copies that runs from before staging stopped inviting left in the guests'
-  calendars. No mailbox is read: the staging mailbox and Calendar records expire on their own.
+- Delete the test events found in the guests' calendars (Google may still add a test event to a gmail.com attendee's own calendar even when it is told to send no invitation). No mailbox is read: the staging
+  mailbox and Calendar records expire on their own.
 
 ## 5. Production smoke (read-only, after every production deploy)
 - The site returns 200 on the apex, `www` and `http`, all ending up at `https://shorashimstay.com/`,

@@ -74,6 +74,38 @@ test('every email goes through sendMail_: no other MailApp or GmailApp send in t
   }
 });
 
+test('every Calendar request goes through calendarRequest_ and calendarCall_: nothing invites or notifies around them', () => {
+  const files = fs.readdirSync(path.join(here, 'src')).filter((f) => f.endsWith('.js'));
+  const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(here, 'src', f), 'utf8')]));
+  for (const [f, text] of Object.entries(src)) {
+    // No CalendarApp or advanced-service write that can invite or notify.
+    assert.doesNotMatch(text, /\.(addGuest|removeGuest|sendInvites|createEvent|createAllDayEvent|createEventSeries)\(|\bCalendar\.Events\./, f);
+    // CalendarApp is used on the requests calendar only (no guests there; its deleteEvent notifies nobody).
+    for (const m of text.matchAll(/calendar_\('(\w+)'\)/g)) assert.equal(m[1], 'requests', `${f}: CalendarApp on ${m[1]}`);
+    // The REST API's address is built in one place, and sendUpdates is never put into a URL by hand.
+    if (f !== 'Code.js') assert.doesNotMatch(text, /calendar\/v3/, f);
+    if (f !== 'Mail.js') {
+      for (const line of text.split('\n').filter((l) => /sendUpdates=/.test(l))) assert.match(line, /request\.url\.replace/, `${f}: ${line.trim()}`);
+    }
+    // sendUpdates only as a query for calendarRequest_ (inline, or a query object handed to it).
+    for (const line of text.split('\n').filter((l) => /sendUpdates:/.test(l))) {
+      if (f === 'Mail.js') continue;
+      assert.match(line, /calendarRequest_\(|var query = \{|query: \{/, `${f}: ${line.trim()}`);
+    }
+    // Parallel fetches are Calendar reads only; single fetches outside calendarCall_ never reach Calendar.
+    for (const m of text.matchAll(/UrlFetchApp\.fetchAll\(([\s\S]{0,200})/g)) assert.match(m[1], /calendarRequest_\(\w+, 'get'/, `${f}: fetchAll`);
+    for (const m of text.matchAll(/UrlFetchApp\.fetch\(([^,)]*)/g)) {
+      if (f === 'Code.js' && m[1].trim() === 'url') continue; // calendarCall_ itself
+      assert.doesNotMatch(m[1], /calendar/i, `${f}: ${m[1]}`);
+    }
+  }
+  const code = src['Code.js'];
+  assert.equal((code.match(/calendar\/v3/g) || []).length, 1);
+  const builder = code.slice(code.indexOf('function calendarRequest_('), code.indexOf('function calendarResponse_('));
+  assert.match(builder, /calendar\/v3/, 'only inside calendarRequest_');
+  assert.equal((code.match(/UrlFetchApp\.fetch\(url,/g) || []).length, 1, 'one fetch of a built Calendar URL: calendarCall_');
+});
+
 test('production sends every email, records nothing and serves no mailbox', () => {
   for (const testHooks of [false, undefined]) {
     const h = load(testHooks);
@@ -170,6 +202,37 @@ test('two sends at once never share a slot: the counter is read under the lock, 
   c.ctx.LockService.getUserLock = () => { throw new Error('no lock'); };
   c.ctx.sendMail_({ to: 'a@example.com', subject: 'no-lock', body: '' });
   assert.equal(c.ctx.mailboxSearch_('no-lock').length, 1);
+});
+
+test('a record too large for the cache is cut and flagged, never lost', () => {
+  const h = load(true);
+  h.ctx.sendMail_({ to: 'a@example.com', subject: 'long', body: 'א'.repeat(60000), htmlBody: 'x'.repeat(30000) });
+  const [m] = h.ctx.mailboxSearch_('long');
+  assert.equal(m.text.length, 20000);
+  assert.equal(m.html.length, 20000);
+  assert.equal(m.truncated, true);
+  h.ctx.sendMail_({ to: 'a@example.com', subject: 'נושא ' + 'ש'.repeat(80000), body: 'short' });
+  const [big] = h.ctx.mailboxSearch_('נושא');
+  assert.ok(big, 'kept');
+  assert.equal(big.truncated, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(big)) <= 90000 + 200);
+  h.ctx.sendMail_({ to: 'a@example.com', subject: 'small', body: 'x' });
+  assert.equal(h.ctx.mailboxSearch_('small')[0].truncated, false);
+});
+
+test('with the lock busy, sends in the same millisecond take different spare slots; full spares lose only the oldest', () => {
+  const h = load(true, { lockWon: false });
+  h.ctx.sendMail_({ to: 'a@example.com', subject: 'busy-1', body: '' });
+  h.ctx.sendMail_({ to: 'a@example.com', subject: 'busy-2', body: '' });
+  assert.deepEqual([...h.ctx.mailboxSearch_('busy-').map((m) => m.subject)].sort(), ['busy-1', 'busy-2']);
+  for (let i = 0; i < 25; i++) {
+    h.tick();
+    h.ctx.sendMail_({ to: 'a@example.com', subject: `spare-${i}`, body: '' });
+  }
+  const kept = h.ctx.mailboxSearch_('');
+  assert.equal(kept.length, 20, 'every spare slot used');
+  assert.equal(kept.at(-1).subject, 'spare-24');
+  assert.equal(kept[0].subject, 'spare-5', 'the oldest went first');
 });
 
 test('staging records each Calendar write\'s sendUpdates and tells Calendar none; production passes it as asked', () => {
