@@ -1136,11 +1136,8 @@ test('PAY (P6 plan scenario P): an approved booking with a discount, a deposit a
   });
 
   await test.step('PAY5: the summary email carries no amounts', async () => {
-    if (!guestA) return;
-    const [mail] = await waitFor('the approval summary', async () => {
-      const found = await guestA!.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
-      return found.length ? found : null;
-    }, 180_000);
+    // The staging backend records guest emails instead of sending them (apps-script/src/Mail.js).
+    const [mail] = await mailbox(cfg, ref, isSummary(ref));
     expect(mail.text, 'no price, paid amount or balance in guest messages').not.toMatch(/₪|מחיר|שולם|יתרה/);
   });
 
