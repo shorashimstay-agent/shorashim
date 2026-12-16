@@ -92,3 +92,8 @@ export function pricesCsvUrl(cfg: BackendConfig): string {
 export const RUN_PREFIX = 'E2E-';
 export const runId = (process.env.E2E_RUN_ID ??= Date.now().toString(36).slice(-6).toUpperCase());
 export const runTag = `${RUN_PREFIX}${runId}`;
+/**
+ * The day the run started (Israel), which every file's date window counts from (windows.js). Set once
+ * with the run id, so every worker and every file agrees even when a run passes midnight.
+ */
+export const runDate = (process.env.E2E_RUN_DATE ??= new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date()));

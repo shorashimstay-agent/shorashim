@@ -8,13 +8,15 @@ import {
   bookingRows,
   calendarWrites,
   cancellationRows,
-  cleanup,
+  GVIZ_POLL,
   israelToday,
   nights,
   owner,
   randomPhone,
+  refreshMirrors,
   requestEvents,
   requestRows,
+  SHEETS_POLL,
   snapshot,
   waitFor,
   webApp,
@@ -23,23 +25,25 @@ import { e2e, pricesCsvUrl, runId, runTag, staging as cfg } from './lib/env';
 import { checkPriceList, estimatePrice } from '../../shared/rules.js';
 import { parseCsv } from '../../src/lib/csv';
 import { openBooking, recaptchaToken } from './lib/site';
+import { fileBase, stableRef } from './lib/slots';
 
 const api = webApp(cfg);
 
-// Scenario nights 150–240 days ahead (O16's slot 10 up to about day 281), apart from booking.spec.ts's
-// window as far as the dates allow; the files run one after the other and each cleans up its own run.
-const base = addDays(israelToday(), 150 + Math.floor(Math.random() * 80));
+// Scenario nights from this file's window (tests/e2e/lib/windows.js): a base 150–190 days after the run
+// date, fixed per run; slot 10 (O16) ends by base + 54, a night before booking.spec.ts's window. Data
+// is removed once per run, by the global teardown.
+const base = fileBase('console.spec.ts');
 const slot = (i: number) => addDays(base, i * 5);
-// The closing scenarios (O10–O12) use the weeks just before, so they stay clear of booking.spec.ts too.
+// The closing scenarios (O10–O13) use the weeks just before, inside the same window.
 const early = (i: number) => addDays(base, -40 + i * 10);
 const guestName = (who: string) => `${runTag} ${who}`;
-let refSeq = 0;
 
 /** A pending website request, as createRequest_ stores it, without going through reCAPTCHA. */
 async function fixtureRequest(who: string, start: string, nights: number, extra: Record<string, unknown> = {}) {
   const name = guestName(who);
   const end = addDays(start, nights);
-  const ref = `SH-C${runTag.slice(-4)}${++refSeq}`;
+  // Unique per test and run without a counter: a restarted worker makes the same ref for the same test.
+  const ref = stableRef('SH-C', test.info().title, who);
   const req = { stayType: 'couple', checkIn: start, checkOut: end, start, end, nights, adults: 2, name, phone: randomPhone(), email: '', notes: `${runTag} בדיקת קונסולה`, estimate: 950 * nights, ref, ...extra };
   const ev = await owner.insertEvent(cfg.calendars.requests, {
     summary: `⏳ ${name} · אירוח זוגי בוטיק`,
@@ -84,16 +88,10 @@ async function decideInConsole(page: Page, id: string, decision: 'approve' | 'de
   return result;
 }
 
+// Again after a worker restart: a failed O8 may have left the login locked.
 test.beforeAll(async () => {
   expect(cfg.consolePassword, 'set it with: deploy.py --set-console-password --env staging').toBeTruthy();
   await api.resetConsoleLock();
-});
-
-test.afterAll(async () => {
-  const log = await cleanup(cfg, runTag);
-  console.log(`[O] console cleanup for ${runTag}: ${log.length} item(s)`);
-  const left = log.filter((l) => l.startsWith('LEFT OVER'));
-  if (left.length) console.warn(`[O] not cleaned (the next run's preflight removes them):\n  ${left.join('\n  ')}`);
 });
 
 test('O1: the overview shows requests, bookings and channel bookings, as the admin sheet does', async ({ page }) => {
@@ -111,8 +109,10 @@ test('O1: the overview shows requests, bookings and channel bookings, as the adm
   expect(o.health.staging).toBe(true);
   expect(o.health.triggers).toEqual(expect.arrayContaining(['onSheetEdit', 'onSnapshotTimer']));
 
-  // The sheet is built from the same data: the request shows there too once the mirrors refresh.
-  await waitFor('request in the admin sheet', async () => (await requestRows(cfg)).some((row) => row.ref === r.ref), 240_000, 10_000);
+  // The sheet is built from the same data: the request shows there too once the mirrors refresh
+  // (forced here; booking.spec.ts's E5 waits for the trigger unaided).
+  await refreshMirrors(cfg);
+  await waitFor('request in the admin sheet', async () => (await requestRows(cfg)).some((row) => row.ref === r.ref), 240_000, SHEETS_POLL);
 
   await openConsole(page);
   await expect(card(page, r.id)).toContainText(r.name);
@@ -141,7 +141,8 @@ test('O2: approving in the console books the stay, invites the guest and updates
   expect(booked[0].attendees?.map((a) => a.email)).toEqual([e2e.guestA.email]);
   // Calendar was asked to invite guest A (staging records it and tells Calendar 'none').
   expect((await calendarWrites(cfg, booked[0].id))[0]).toMatchObject({ method: 'post', sendUpdates: 'all', attendees: [e2e.guestA.email] });
-  await waitFor('booking in the admin sheet', async () => (await bookingRows(cfg)).some((row) => row.ref === r.ref), 240_000, 10_000);
+  await refreshMirrors(cfg);
+  await waitFor('booking in the admin sheet', async () => (await bookingRows(cfg)).some((row) => row.ref === r.ref), 240_000, SHEETS_POLL);
   const o = await api.console('overview');
   expect(o.decisions.find((d: any) => d.ref === r.ref)).toMatchObject({ result: 'approved' });
 });
@@ -223,33 +224,38 @@ test('O8: the password login: wrong passwords, the lockout, forged tokens, and l
   await page.getByRole('button', { name: 'כניסה' }).click();
   await expect(page.getByRole('alert')).toContainText('הסיסמה שגויה', { timeout: 90_000 });
 
-  // Five wrong passwords lock the login for everyone, even the right password, until the pause ends.
-  // A retried call (Google sometimes loses an answer) can count twice, so count the answers instead.
-  await api.resetConsoleLock();
-  const answers: string[] = [];
-  for (let i = 0; i < 6 && answers.at(-1) !== 'locked'; i++) answers.push((await api.consoleLogin(`wrong-${i}`)).error);
-  expect(answers.at(-1)).toBe('locked');
-  expect(answers.slice(0, -1).every((a) => a === 'wrong_password')).toBe(true);
-  expect(await api.consoleLogin(cfg.consolePassword!)).toMatchObject({ ok: false, error: 'locked' });
-  await api.resetConsoleLock();
+  // The lockout is cleared whatever happens: a failure here must not lock out the tests after it.
+  try {
+    // Five wrong passwords lock the login for everyone, even the right password, until the pause ends.
+    // A retried call (Google sometimes loses an answer) can count twice, so count the answers instead.
+    await api.resetConsoleLock();
+    const answers: string[] = [];
+    for (let i = 0; i < 6 && answers.at(-1) !== 'locked'; i++) answers.push((await api.consoleLogin(`wrong-${i}`)).error);
+    expect(answers.at(-1)).toBe('locked');
+    expect(answers.slice(0, -1).every((a) => a === 'wrong_password')).toBe(true);
+    expect(await api.consoleLogin(cfg.consolePassword!)).toMatchObject({ ok: false, error: 'locked' });
+    await api.resetConsoleLock();
 
-  // A session token works; an altered one does not.
-  const login = await api.consoleLogin(cfg.consolePassword!);
-  expect(login.ok).toBe(true);
-  expect((await api.consoleWithToken('overview', login.token)).ok).toBe(true);
-  const parts = login.token.split('.');
-  const altered = [parts[0], parts[1], 'deadbeef', parts[3]].join('.');
-  expect(await api.consoleWithToken('overview', altered)).toMatchObject({ ok: false, error: 'unauthorized' });
+    // A session token works; an altered one does not.
+    const login = await api.consoleLogin(cfg.consolePassword!);
+    expect(login.ok).toBe(true);
+    expect((await api.consoleWithToken('overview', login.token)).ok).toBe(true);
+    const parts = login.token.split('.');
+    const altered = [parts[0], parts[1], 'deadbeef', parts[3]].join('.');
+    expect(await api.consoleWithToken('overview', altered)).toMatchObject({ ok: false, error: 'unauthorized' });
 
-  // Log out everywhere from the page: that device and every earlier token are logged out.
-  await openConsole(page);
-  page.once('dialog', (d) => d.accept());
-  await page.locator('#health-btn').click();
-  await page.getByRole('button', { name: 'ניתוק מכל המכשירים' }).click();
-  await expect(page.getByRole('heading', { name: 'כניסה למסוף' })).toBeVisible({ timeout: 90_000 });
-  expect(await api.consoleWithToken('overview', login.token)).toMatchObject({ ok: false, error: 'unauthorized' });
-  const again = await api.consoleLogin(cfg.consolePassword!);
-  expect((await api.consoleWithToken('overview', again.token)).ok).toBe(true);
+    // Log out everywhere from the page: that device and every earlier token are logged out.
+    await openConsole(page);
+    page.once('dialog', (d) => d.accept());
+    await page.locator('#health-btn').click();
+    await page.getByRole('button', { name: 'ניתוק מכל המכשירים' }).click();
+    await expect(page.getByRole('heading', { name: 'כניסה למסוף' })).toBeVisible({ timeout: 90_000 });
+    expect(await api.consoleWithToken('overview', login.token)).toMatchObject({ ok: false, error: 'unauthorized' });
+    const again = await api.consoleLogin(cfg.consolePassword!);
+    expect((await api.consoleWithToken('overview', again.token)).ok).toBe(true);
+  } finally {
+    await api.resetConsoleLock();
+  }
 });
 
 test('O9: the owner email link opens the console on its request, or says it was handled', async ({ page }) => {
@@ -310,18 +316,22 @@ test('O10: closing dates in the console blocks them on the site at once, and reo
   await expect(result).toContainText('מעודכן');
 
   // Calendar's search index can lag a write by a few seconds.
+  // The note is in the closing's description, not its title: every word match counts.
   const events = await waitFor('the closing in the bookings calendar', async () => {
-    const found = await bookingEvents(cfg, note);
+    const found = await bookingEvents(cfg, note, { exact: false });
     return found.length ? found : undefined;
   }, 60_000, 3_000);
   expect(events).toHaveLength(1);
   expect(events[0].extendedProperties?.shared).toMatchObject({ source: 'console', kind: 'block', reason: 'תחזוקה' });
   expect([events[0].start?.date, events[0].end?.date]).toEqual([start, end]);
-  // The availability snapshot the website reads was rewritten before the console answered.
+  // The console rewrites the availability snapshot before it answers, unless a rebuild held the mutex
+  // then; the queued trigger's rebuild covers that case, whenever Google runs it. Forced here, so the
+  // check does not hang on the trigger; the poll covers gviz's cache of the published CSV.
+  await refreshMirrors(cfg);
   await waitFor('closed nights in the snapshot', async () => {
     const blocked = (await snapshot(cfg)).blocked;
     return nights(start, end).every((n) => blocked.includes(n));
-  }, 60_000, 5_000);
+  }, 60_000, GVIZ_POLL);
   expect((await api.availability()).blocked).toEqual(expect.arrayContaining(nights(start, end)));
 
   // Reopen from the calendar's day panel.
@@ -330,8 +340,9 @@ test('O10: closing dates in the console blocks them on the site at once, and reo
   await expect(page.locator('#day-panel')).toContainText('סגור · תחזוקה', { timeout: 60_000 });
   await page.locator('#day-panel').getByRole('button', { name: 'פתיחת התאריכים' }).click();
   await page.locator('#day-panel').getByRole('button', { name: 'כן, לפתוח' }).click();
-  await waitFor('closing deleted', async () => (await bookingEvents(cfg, note)).length === 0, 120_000, 5_000);
-  await waitFor('nights free in the snapshot', async () => !(await snapshot(cfg)).blocked.includes(start), 120_000, 5_000);
+  await waitFor('closing deleted', async () => (await bookingEvents(cfg, note, { exact: false })).length === 0, 120_000, 5_000);
+  await refreshMirrors(cfg);
+  await waitFor('nights free in the snapshot', async () => !(await snapshot(cfg)).blocked.includes(start), 120_000, GVIZ_POLL);
 });
 
 test('O11: closings that overlap taken nights are refused, a retry closes once, and the signature covers the dates', async () => {
@@ -339,7 +350,7 @@ test('O11: closings that overlap taken nights are refused, a retry closes once, 
   const r = await fixtureRequest('קונסולה סגירה חופפת', addDays(start, 2), 1);
   const overlap = `${runTag} סגירה חופפת`;
   expect(await api.console('block', { args: { kind: 'block', start, end: addDays(start, 4), reason: 'אחר', note: overlap } })).toMatchObject({ ok: false, error: 'unavailable', nights: [r.start] });
-  expect(await bookingEvents(cfg, overlap)).toHaveLength(0);
+  expect(await bookingEvents(cfg, overlap, { exact: false })).toHaveLength(0);
   expect(await api.console('block', { args: { kind: 'block', start: addDays(israelToday(), -1), end: start, reason: 'אחר' } })).toMatchObject({ ok: false, error: 'invalid' });
 
   // The page retries when Google loses an answer; the same requestId closes the dates once.
@@ -347,8 +358,8 @@ test('O11: closings that overlap taken nights are refused, a retry closes once, 
   const first = await api.console('block', { args: once });
   expect(first).toMatchObject({ ok: true, result: 'blocked', nights: 1 });
   expect((await api.console('block', { args: once })).id).toBe(first.id);
-  await waitFor('the closing in the bookings calendar', async () => (await bookingEvents(cfg, once.note)).length > 0, 60_000, 3_000);
-  expect(await bookingEvents(cfg, once.note)).toHaveLength(1);
+  await waitFor('the closing in the bookings calendar', async () => (await bookingEvents(cfg, once.note, { exact: false })).length > 0, 60_000, 3_000);
+  expect(await bookingEvents(cfg, once.note, { exact: false })).toHaveLength(1);
 
   // A signature made for one set of dates does not authorize others.
   const t = String(Date.now());
@@ -543,7 +554,7 @@ test('O14: the prices screen adds, edits and removes an update through the real 
       const cell = parseCsv(await (await page.request.get(pricesCsvUrl(cfg))).text())[0]?.[0];
       const list = cell ? checkPriceList(JSON.parse(cell)) : null;
       return list && list.ok && list.list.updates.some((u) => u.name === name && u.twoNight === 3111);
-    }, 120_000, 10_000);
+    }, 120_000, GVIZ_POLL);
 
     // Edited, then a save from a screen the sheet has moved past is refused.
     await card.getByRole('button', { name: `עריכת ${name}` }).click();

@@ -29,3 +29,9 @@ __pycache__/
 
 # Private planning docs (business, pricing, OTA plans). The repo is public, so never commit them.
 /docs/private/
+
+# The staging suite's run files (tests/e2e/lib/runfiles.ts, scripts/e2e-site.ts): timings, run keys,
+# the cached build's hash.
+/.e2e-timings
+/.e2e-keys
+/.e2e-build-hash

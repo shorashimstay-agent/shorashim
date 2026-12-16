@@ -1,5 +1,46 @@
 // Minimal Google API client for the suite: refreshes an authorized-user token and calls REST.
+// Also the suite's timing helpers: every Google call, backend call (backend.ts), poll and fixed wait
+// is a boxed step of the running test, so the JSON report shows where the time goes
+// (scripts/e2e-timings.mjs).
 import fs from 'node:fs';
+import { test, type TestInfo } from '@playwright/test';
+import { recordTiming } from './runfiles';
+
+/** The running test or hook, or null outside one (a script such as the flusher). */
+export function currentTest(): TestInfo | null {
+  try {
+    return test.info();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Runs `fn` as a boxed step of the running test or hook, so the report times it. Outside a test it
+ * just runs, and its time goes to the run's records instead.
+ */
+export async function timed<T>(title: string, fn: () => Promise<T>): Promise<T> {
+  if (currentTest()) return test.step(title, fn, { box: true });
+  const started = Date.now();
+  try {
+    return await fn();
+  } finally {
+    recordTiming({ kind: 'step', title, ms: Date.now() - started, outside: true });
+  }
+}
+
+/**
+ * The one way to wait a fixed time: named in the report as "settle: …". The spec lint
+ * (tests/lint/e2e-specs.test.mjs) refuses any other fixed wait in the specs.
+ */
+export function settle(ms: number, why: string): Promise<void> {
+  return timed(`settle: ${why} (${ms / 1000}s)`, () => new Promise<void>((r) => setTimeout(r, ms)));
+}
+
+/** Admin-sheet reads through the Sheets API poll at least every 5 s, with jitter, for the read quota. */
+export const SHEETS_POLL = () => 5_000 + Math.floor(Math.random() * 1_000);
+/** The published CSVs through gviz (the snapshot, the price list) are cheap to read. */
+export const GVIZ_POLL = 2_000;
 
 interface TokenFile {
   client_id: string;
@@ -12,6 +53,9 @@ export class GoogleAccount {
   private access = '';
   private expires = 0;
   private email = '';
+
+  /** Called with the ids of every event this account creates (backend.ts records them as the run's keys). */
+  onCreated: ((ids: string[]) => void) | null = null;
 
   constructor(
     readonly label: string,
@@ -39,6 +83,12 @@ export class GoogleAccount {
 
   async api<T = any>(method: string, url: string, opts: { query?: Record<string, string | number | boolean | undefined>; body?: unknown } = {}): Promise<T> {
     const u = new URL(url);
+    // calendar, sheets, gmail, openidconnect: the service, never the ids in the path.
+    const service = u.hostname.startsWith('www.') ? u.pathname.split('/')[1] : u.hostname.split('.')[0];
+    return timed(`google ${method} ${service}`, () => this.request<T>(method, u, opts));
+  }
+
+  private async request<T>(method: string, u: URL, opts: { query?: Record<string, string | number | boolean | undefined>; body?: unknown }): Promise<T> {
     for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined) u.searchParams.set(k, String(v));
     for (let attempt = 1; ; attempt++) {
       const res = await fetch(u, {
@@ -52,7 +102,12 @@ export class GoogleAccount {
       if (res.status === 204) return {} as T;
       const text = await res.text();
       if ((res.status === 429 || res.status >= 500) && attempt < 4) {
-        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        await settle(1500 * attempt, `Google ${res.status}, retry`);
+        continue;
+      }
+      // Calendar answers a burst of writes (cleanup's parallel deletes) with 403 rate limits: back off.
+      if (res.status === 403 && /rateLimitExceeded|userRateLimitExceeded/.test(text) && attempt < 6) {
+        await settle(1000 * 2 ** attempt + Math.floor(Math.random() * 500), 'Google rate limit, retry');
         continue;
       }
       if (!res.ok) throw new Error(`${this.label}: ${method} ${u.pathname} -> ${res.status} ${text.slice(0, 300)}`);
@@ -85,8 +140,10 @@ export class GoogleAccount {
     return out;
   }
 
-  insertEvent(calendarId: string, event: Partial<CalendarEvent>, sendUpdates = 'none'): Promise<CalendarEvent> {
-    return this.api('POST', `${CAL}/calendars/${encodeURIComponent(calendarId)}/events`, { query: { sendUpdates }, body: event });
+  async insertEvent(calendarId: string, event: Partial<CalendarEvent>, sendUpdates = 'none'): Promise<CalendarEvent> {
+    const created = await this.api<CalendarEvent>('POST', `${CAL}/calendars/${encodeURIComponent(calendarId)}/events`, { query: { sendUpdates }, body: event });
+    this.onCreated?.([created.id, created.iCalUID]);
+    return created;
   }
 
   deleteEvent(calendarId: string, eventId: string, sendUpdates = 'none'): Promise<unknown> {
@@ -175,18 +232,38 @@ const CAL = 'https://www.googleapis.com/calendar/v3';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
 
-/** Polls `fn` until it returns a truthy value, or fails with `what` after `timeoutMs`. */
-export async function waitFor<T>(what: string, fn: () => Promise<T | undefined | null | false>, timeoutMs = 120_000, everyMs = 5_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown;
-  for (;;) {
-    try {
-      const value = await fn();
-      if (value) return value;
-    } catch (err) {
-      lastError = err;
+/**
+ * Polls `fn` until it returns a truthy value, or fails with `what` after `timeoutMs`. Every 1.5 s
+ * unless told otherwise: SHEETS_POLL for the admin sheet, GVIZ_POLL for the published CSVs. Each wait
+ * is a step of the test, and its number of polls and time to success go to the run's records.
+ */
+export async function waitFor<T>(
+  what: string,
+  fn: () => Promise<T | undefined | null | false>,
+  timeoutMs = 120_000,
+  everyMs: number | (() => number) = 1_500
+): Promise<T> {
+  return timed(`waitFor: ${what}`, async () => {
+    const started = Date.now();
+    const deadline = started + timeoutMs;
+    let lastError: unknown;
+    for (let polls = 1; ; polls++) {
+      try {
+        const value = await fn();
+        if (value) {
+          const ms = Date.now() - started;
+          recordTiming({ kind: 'poll', what, polls, ms, ok: true, test: currentTest()?.title });
+          if (polls > 1) currentTest()?.annotations.push({ type: 'waitFor', description: `${what}: ${polls} polls, ${ms} ms` });
+          return value;
+        }
+      } catch (err) {
+        lastError = err;
+      }
+      if (Date.now() > deadline) {
+        recordTiming({ kind: 'poll', what, polls, ms: Date.now() - started, ok: false, test: currentTest()?.title });
+        throw new Error(`Timed out after ${timeoutMs / 1000}s waiting for: ${what}${lastError ? ` (last error: ${lastError})` : ''}`);
+      }
+      await new Promise((r) => setTimeout(r, typeof everyMs === 'function' ? everyMs() : everyMs));
     }
-    if (Date.now() > deadline) throw new Error(`Timed out after ${timeoutMs / 1000}s waiting for: ${what}${lastError ? ` (last error: ${lastError})` : ''}`);
-    await new Promise((r) => setTimeout(r, everyMs));
-  }
+  });
 }
