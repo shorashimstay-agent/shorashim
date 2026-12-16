@@ -938,10 +938,6 @@ function sheetLink_(url, label) {
 var DECISIONS_MAX_BYTES = 8000;
 
 /** UTF-8 size of a string (Hebrew letters take two bytes). */
-function utf8Bytes_(s) {
-  return unescape(encodeURIComponent(s)).length;
-}
-
 /**
  * The decisions list as stored: the newest first, at most 25, and dropping the oldest until it fits
  * the property size limit (an overflow would throw after the booking was already made).

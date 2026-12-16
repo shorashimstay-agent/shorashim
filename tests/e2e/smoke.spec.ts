@@ -40,7 +40,8 @@ test('production availability, snapshot and triggers are healthy', async () => {
   // Production sends its emails: MailApp is authorised (the quota reads only then) and the staging
   // test hooks, which record emails instead of sending them, are off. Read-only: nothing is sent.
   expect(typeof diag.mailQuota, 'MailApp is not authorised for the script').toBe('number');
-  expect(diag.mailQuota, 'daily mail quota exhausted').toBeGreaterThanOrEqual(0);
+  // MailApp reports 0, never less, once the day's emails are used up: an alert, so the smoke fails.
+  expect(diag.mailQuota, 'daily mail quota exhausted').toBeGreaterThan(0);
   expect(diag.testHooks, 'production must send its emails').toBe(false);
   // The event log reaches Firestore. One failed flush backs off an hour and may be a passing
   // hiccup; a longer backoff means it has failed twice or more in a row.

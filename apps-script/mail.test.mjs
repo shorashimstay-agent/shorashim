@@ -74,36 +74,92 @@ test('every email goes through sendMail_: no other MailApp or GmailApp send in t
   }
 });
 
+/** The body of `function name(` in `text`, up to the next top-level function. */
+function functionBody(text, name) {
+  const at = text.indexOf(`function ${name}(`);
+  if (at < 0) return '';
+  const next = text.indexOf('\nfunction ', at + 1);
+  return text.slice(at, next < 0 ? undefined : next);
+}
+
+/** Whether position `at` of `text` lies inside `function name(`'s body. */
+function inFunction(text, name, at) {
+  const start = text.indexOf(`function ${name}(`);
+  if (start < 0) return false;
+  const next = text.indexOf('\nfunction ', start + 1);
+  return at > start && (next < 0 || at < next);
+}
+
+/** Source without its comments (line and block), so wording in comments never counts. */
+const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/.*$/gm, '$1');
+
+// Every UrlFetchApp.fetch( call site, by file and the start of its first argument.
+const FETCH_ALLOWED = [
+  ['Code.js', /^url\b/, 'calendarCall_'],
+  ['Code.js', /^CONFIG\.webAppUrl \+ '\?action=ping'/],
+  ['Code.js', /^'https:\/\/www\.google\.com\/recaptcha\/api\/siteverify'/],
+  ['EventLog.js', /^'https:\/\/firestore\.googleapis\.com\/v1\/projects\/'/],
+  ['EventLog.js', /^'https:\/\/oauth2\.googleapis\.com\/token'/],
+];
+
+/** What in these sources could invite or notify around calendarRequest_/calendarCall_ ([] when nothing). */
+function calendarGuardFindings(src) {
+  const found = [];
+  for (const [f, raw] of Object.entries(src)) {
+    const text = code(raw);
+    if (/\.(addGuest|removeGuest|sendInvites|createEvent|createAllDayEvent|createEventSeries)\(|\bCalendar\.Events\./.test(text)) found.push(`${f}: a CalendarApp or advanced-service write`);
+    for (const m of text.matchAll(/calendar_\('(\w+)'\)/g)) if (m[1] !== 'requests') found.push(`${f}: CalendarApp on ${m[1]}`);
+    // CalendarApp itself is reached only through calendar_.
+    const calendarApp = (text.match(/\bCalendarApp\./g) || []).length;
+    const inHelper = (code(functionBody(raw, 'calendar_')).match(/\bCalendarApp\./g) || []).length;
+    if (calendarApp !== inHelper) found.push(`${f}: CalendarApp outside calendar_`);
+    if (f !== 'Code.js' && /calendar\/v3/.test(text)) found.push(`${f}: a Calendar URL built by hand`);
+    if (f !== 'Mail.js') {
+      for (const line of text.split('\n').filter((l) => /sendUpdates=/.test(l) && !/request\.url\.replace/.test(l))) found.push(`${f}: sendUpdates in a URL: ${line.trim()}`);
+      for (const line of text.split('\n').filter((l) => /sendUpdates:/.test(l) && !/calendarRequest_\(|var query = \{|query: \{/.test(l))) found.push(`${f}: sendUpdates outside a calendarRequest_ query: ${line.trim()}`);
+    }
+    // Parallel fetches: every request in them is a calendarRequest_ read.
+    for (const m of text.matchAll(/UrlFetchApp\.fetchAll\(/g)) {
+      let depth = 0;
+      let end = m.index + 'UrlFetchApp.fetchAll'.length;
+      for (; end < text.length; end++) {
+        if (text[end] === '(') depth++;
+        else if (text[end] === ')' && --depth === 0) break;
+      }
+      const args = text.slice(m.index, end + 1);
+      const requests = [...args.matchAll(/calendarRequest_\(\s*[^,]+,\s*([^,]+),/g)];
+      if (!requests.length || requests.some((r) => r[1].trim() !== "'get'")) found.push(`${f}: fetchAll with a request that is not a calendarRequest_ read`);
+    }
+    // Single fetches: only the allowed call sites.
+    for (const m of text.matchAll(/UrlFetchApp\.fetch\(\s*([^\n]*)/g)) {
+      const arg = m[1].trim();
+      const allowed = FETCH_ALLOWED.find(([file, start, fn]) => file === f && start.test(arg) && (!fn || inFunction(text, fn, m.index)));
+      if (!allowed) found.push(`${f}: UrlFetchApp.fetch(${arg.slice(0, 60)}`);
+    }
+  }
+  const builder = functionBody(src['Code.js'] || '', 'calendarRequest_');
+  if ((code(src['Code.js'] || '').match(/calendar\/v3/g) || []).length !== 1 || !/calendar\/v3/.test(builder)) found.push('Code.js: the Calendar URL is not built in calendarRequest_ alone');
+  return found;
+}
+
 test('every Calendar request goes through calendarRequest_ and calendarCall_: nothing invites or notifies around them', () => {
   const files = fs.readdirSync(path.join(here, 'src')).filter((f) => f.endsWith('.js'));
   const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(here, 'src', f), 'utf8')]));
-  for (const [f, text] of Object.entries(src)) {
-    // No CalendarApp or advanced-service write that can invite or notify.
-    assert.doesNotMatch(text, /\.(addGuest|removeGuest|sendInvites|createEvent|createAllDayEvent|createEventSeries)\(|\bCalendar\.Events\./, f);
-    // CalendarApp is used on the requests calendar only (no guests there; its deleteEvent notifies nobody).
-    for (const m of text.matchAll(/calendar_\('(\w+)'\)/g)) assert.equal(m[1], 'requests', `${f}: CalendarApp on ${m[1]}`);
-    // The REST API's address is built in one place, and sendUpdates is never put into a URL by hand.
-    if (f !== 'Code.js') assert.doesNotMatch(text, /calendar\/v3/, f);
-    if (f !== 'Mail.js') {
-      for (const line of text.split('\n').filter((l) => /sendUpdates=/.test(l))) assert.match(line, /request\.url\.replace/, `${f}: ${line.trim()}`);
-    }
-    // sendUpdates only as a query for calendarRequest_ (inline, or a query object handed to it).
-    for (const line of text.split('\n').filter((l) => /sendUpdates:/.test(l))) {
-      if (f === 'Mail.js') continue;
-      assert.match(line, /calendarRequest_\(|var query = \{|query: \{/, `${f}: ${line.trim()}`);
-    }
-    // Parallel fetches are Calendar reads only; single fetches outside calendarCall_ never reach Calendar.
-    for (const m of text.matchAll(/UrlFetchApp\.fetchAll\(([\s\S]{0,200})/g)) assert.match(m[1], /calendarRequest_\(\w+, 'get'/, `${f}: fetchAll`);
-    for (const m of text.matchAll(/UrlFetchApp\.fetch\(([^,)]*)/g)) {
-      if (f === 'Code.js' && m[1].trim() === 'url') continue; // calendarCall_ itself
-      assert.doesNotMatch(m[1], /calendar/i, `${f}: ${m[1]}`);
-    }
-  }
-  const code = src['Code.js'];
-  assert.equal((code.match(/calendar\/v3/g) || []).length, 1);
-  const builder = code.slice(code.indexOf('function calendarRequest_('), code.indexOf('function calendarResponse_('));
-  assert.match(builder, /calendar\/v3/, 'only inside calendarRequest_');
-  assert.equal((code.match(/UrlFetchApp\.fetch\(url,/g) || []).length, 1, 'one fetch of a built Calendar URL: calendarCall_');
+  assert.deepEqual(calendarGuardFindings(src), []);
+  // The guard catches a request built by calendarRequest_ and fetched around calendarCall_ ...
+  const around = { ...src, 'Sneaky.js': "function sneak_() {\n  var r = calendarRequest_('bookings', 'post', '', { sendUpdates: 'all' }, {});\n  UrlFetchApp.fetch(r.url, r);\n}\n" };
+  assert.ok(calendarGuardFindings(around).some((x) => x.startsWith('Sneaky.js: UrlFetchApp.fetch(r.url')), JSON.stringify(calendarGuardFindings(around)));
+  // ... the same, written as calendarCall_ fetches (`url`), but outside it ...
+  const lookalike = { ...src, 'Code.js': src['Code.js'] + "\nfunction lookalike_(url) {\n  return UrlFetchApp.fetch(url, {});\n}\n" };
+  assert.ok(calendarGuardFindings(lookalike).some((x) => x.startsWith('Code.js: UrlFetchApp.fetch(url')));
+  // ... a fetchAll mixing a read with a write ...
+  const mixed = { ...src, 'Mixed.js': "function mixed_() {\n  return UrlFetchApp.fetchAll([calendarRequest_('bookings', 'get', '', {}), calendarRequest_('bookings', 'delete', '/x', { sendUpdates: 'all' })]);\n}\n" };
+  assert.ok(calendarGuardFindings(mixed).some((x) => x.startsWith('Mixed.js: fetchAll')));
+  // ... CalendarApp reached directly, and an invitation through it.
+  const direct = { ...src, 'Direct.js': "function direct_() {\n  CalendarApp.getCalendarById('x').getEventById('y').addGuest('a@b.c');\n}\n" };
+  const directFound = calendarGuardFindings(direct);
+  assert.ok(directFound.includes('Direct.js: CalendarApp outside calendar_'));
+  assert.ok(directFound.includes('Direct.js: a CalendarApp or advanced-service write'));
 });
 
 test('production sends every email, records nothing and serves no mailbox', () => {
@@ -218,6 +274,19 @@ test('a record too large for the cache is cut and flagged, never lost', () => {
   assert.ok(Buffer.byteLength(JSON.stringify(big)) <= 90000 + 200);
   h.ctx.sendMail_({ to: 'a@example.com', subject: 'small', body: 'x' });
   assert.equal(h.ctx.mailboxSearch_('small')[0].truncated, false);
+});
+
+test('a Calendar record keeps at most 200 attendees, flagged when cut', () => {
+  const h = load(true);
+  const many = Array.from({ length: 250 }, (_, i) => ({ email: `g${i}@example.com` }));
+  h.ctx.calendarCall_(h.ctx.calendarRequest_('bookings', 'patch', '/many', { sendUpdates: 'all' }, { attendees: many }));
+  h.ctx.calendarCall_(h.ctx.calendarRequest_('bookings', 'patch', '/few', { sendUpdates: 'none' }, { attendees: many.slice(0, 2) }));
+  const [cut] = h.ctx.calendarWritesFor_('many');
+  assert.equal(cut.attendees.length, 200);
+  assert.equal(cut.truncated, true);
+  const [few] = h.ctx.calendarWritesFor_('few');
+  assert.equal(few.attendees.length, 2);
+  assert.equal(few.truncated, false);
 });
 
 test('with the lock busy, sends in the same millisecond take different spare slots; full spares lose only the oldest', () => {
