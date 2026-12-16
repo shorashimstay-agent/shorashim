@@ -263,7 +263,7 @@ key and fill the buffer.
 - The site returns 200 on the apex, `www` and `http`, all ending up at `https://shorashimstay.com/`,
   and the page's JS/CSS load.
 - `availability` returns `ok` and the snapshot is fresh (under 15 minutes old).
-- Signed `diag` lists all the production triggers, reports MailApp authorised (`mailQuota` ≥ 0) and
+- Signed `diag` lists all the production triggers, reports MailApp authorised with mail left today (`mailQuota` > 0; an exhausted quota fails) and
   `testHooks` off. Nothing is sent.
 - Signed `diag` reports the event log as configured and not backing off (Firestore reachable).
 - The prices sheet's CSV is public and passes the checks, and signed `diag`, given its version,
