@@ -267,7 +267,7 @@ function getBooking_(ref, id) {
  * Under the script lock; idempotent per click through consoleOnce_.
  */
 function assignNumber_(id) {
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('assignNumber');
   lock.waitLock(20000);
   try {
     var item = findBooking_(String(id || ''));
@@ -368,7 +368,7 @@ function indexRefs_(dryRun) {
     todo.forEach(function (listed) {
       // One booking at a time under the lock, so guests' requests and the owner's decisions never wait
       // for the whole run; re-read inside it, so an assignNumber_ meanwhile is not overwritten.
-      var lock = LockService.getScriptLock();
+      var lock = scriptLock_('indexRefs');
       lock.waitLock(20000);
       try {
         var item = findBooking_(listed.iCalUID);

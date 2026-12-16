@@ -15,6 +15,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 function load(globals = {}) {
   const ctx = vm.createContext({ console: { log() {}, warn() {}, error() {} }, CONFIG: { adminSheetId: 'sheet' }, ...globals });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
+  vm.runInContext(fs.readFileSync(path.join(here, 'src/Timing.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Code.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/EventLog.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Summary.js'), 'utf8'), ctx);

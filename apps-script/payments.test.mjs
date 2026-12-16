@@ -112,7 +112,7 @@ function harness({ events = [], cancelled = [], ledger = null, failRead = false,
     },
   });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
-  for (const f of ['Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js', 'Payments.js', 'Editing.js', 'Reminders.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  for (const f of ['Timing.js', 'Code.js', 'EventLog.js', 'GuestMail.js', 'Summary.js', 'Bookings.js', 'History.js', 'Payments.js', 'Editing.js', 'Reminders.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
   const cal = new Map(events.map((e) => [e.iCalUID, clone(e)]));
   ctx.today_ = () => TODAY;
   // "Now" is TODAY at 10:00; any other moment is formatted as it is.

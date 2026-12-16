@@ -153,7 +153,7 @@ function captureRecord_(prefix, record) {
     record.at = new Date(record.t).toISOString();
     var lock = null;
     try {
-      lock = LockService.getUserLock();
+      lock = userLock_('captureRecord');
       if (!lock.tryLock(3000)) lock = null;
     } catch (lockErr) {
       lock = null;

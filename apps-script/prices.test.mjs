@@ -164,6 +164,7 @@ function env({ cells = sourceCells([], { header: false }), testHooks = false } =
   });
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(here, file), 'utf8').replace(/^export /gm, ''), ctx, { filename: file });
   load('../shared/rules.js');
+  load('src/Timing.js');
   load('src/Code.js');
   load('src/Prices.js');
   load('src/Mail.js');

@@ -47,7 +47,7 @@ function receiveBotStatus_(body) {
   if (!parsed || parsed.v !== 1) return { ok: false, error: 'bad_request' };
   // A short lock around read-compare-write, so an older report can never replace a newer one even
   // when a retry overlaps a slow earlier call; booking work never waits more than 2 s on it.
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('receiveBotStatus');
   if (!lock.tryLock(2000)) return { ok: false, error: 'busy' };
   try {
     return storeBotStatus_(t, status, parsed);

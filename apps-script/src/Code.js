@@ -26,6 +26,7 @@ var CONTACT_PHONE = '051-500-6613';
 var CONSOLE_URL = 'https://shorashimstay.com/admin/';
 
 function doGet(e) {
+  timingStart_();
   var p = (e && e.parameter) || {};
   try {
     if (p.action === 'availability') return json_(getAvailability_());
@@ -42,6 +43,7 @@ function doGet(e) {
 }
 
 function doPost(e) {
+  timingStart_();
   var body;
   try {
     body = JSON.parse(e.postData.contents);
@@ -55,7 +57,15 @@ function doPost(e) {
       return json_(pruneDecisions_(body.refs));
     }
     if (body.action === 'testFireSheetEdit' && validTestSig_(body)) {
-      return json_(testFireSheetEdit_(body.row));
+      return json_(testFireSheetEdit_(body.row, body.expectId));
+    }
+    // Staging only: rebuilds the snapshot and the admin sheet now, instead of waiting for the trigger.
+    if (body.action === 'testRefreshMirrors' && validTestSig_(body)) {
+      return json_(testRefreshMirrors_());
+    }
+    // Staging only: the trigger runs' lock times, mirror rebuilds and reCAPTCHA scores (Timing.js).
+    if (body.action === 'testTimings' && validTestSig_(body)) {
+      return json_({ ok: true, records: timingRingRead_() });
     }
     // Signed price actions (Prices.js): publishPrices, applyPriceChanges, restoreStructure,
     // setPricesFlag, and the staging test hooks.
@@ -127,7 +137,7 @@ function diagnose_(pricesVersion) {
     out.mailQuota = null;
   }
   var t = Date.now();
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('diagnose');
   lock.waitLock(30000);
   out.lockWaitMs = Date.now() - t;
   try {
@@ -153,8 +163,9 @@ function diagnose_(pricesVersion) {
   return out;
 }
 
+/** A JSON answer. On staging only, a copy of it carries the call's timings as `_t` (Timing.js). */
 function json_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+  return ContentService.createTextOutput(JSON.stringify(timingAttach_(obj))).setMimeType(ContentService.MimeType.JSON);
 }
 
 function today_() {
@@ -604,6 +615,7 @@ function refreshMirrors_(why) {
   if (!mutex) {
     console.error('mirror refresh skipped: another one is still running');
     countLogNoise_('mirror.skipped');
+    timingRecord_({ kind: 'mirror.skipped', why: why || '' });
     return;
   }
   try {
@@ -627,6 +639,7 @@ function refreshMirrors_(why) {
       PropertiesService.getScriptProperties().setProperties({ [FULL_REFRESH_KEY]: String(started), [SNAPSHOT_FROM_KEY]: data.from });
     }
     logEvent_('mirror.rebuild', { ok: ok, ms: Date.now() - started, why: why || '' }, 'system');
+    timingRecord_({ kind: 'rebuild', why: why || '', ok: ok, ms: Date.now() - started });
     return ok && !!data;
   } finally {
     releaseRefreshMutex_(mutex);
@@ -1568,35 +1581,49 @@ function consoleOverview_() {
 /**
  * Staging only (CONFIG.testHooks): Google fires onEdit only for edits typed in the Sheets UI, never for
  * API edits, so the regression suite makes its edit through the Sheets API and then hands that cell
- * to the real handler here.
+ * to the real handler here. `expectId` is the request the suite saw in that row: a rebuild may have
+ * moved another request there since, and onSheetEdit then decides nothing (`mismatch`). The answer's
+ * `branch` is the way onSheetEdit went.
  */
-function testFireSheetEdit_(row) {
+function testFireSheetEdit_(row, expectId) {
   var sheet = SpreadsheetApp.openById(CONFIG.adminSheetId).getSheetByName(ADMIN_TABS.requests);
-  onSheetEdit({ range: sheet.getRange(Number(row), CONFIRM_COL) });
-  return { ok: true, confirmTicked: sheet.getRange(Number(row), CONFIRM_COL).getValue() === true };
+  var branch = onSheetEdit({ range: sheet.getRange(Number(row), CONFIRM_COL), testExpectId: expectId ? String(expectId) : '' });
+  return { ok: true, branch: branch || 'ignored', confirmTicked: sheet.getRange(Number(row), CONFIRM_COL).getValue() === true };
 }
 
-/** Installable trigger on the admin sheet: ticking ביצוע runs the action chosen in פעולה. */
+/**
+ * Installable trigger on the admin sheet: ticking ביצוע runs the action chosen in פעולה. Returns the
+ * branch it took (ignored, not_ticked, no_id, mismatch, no_action, refused, decided), which only the
+ * staging hook reads. `e.testExpectId` is read only on staging (the hook's event object); Google's
+ * own events never carry it.
+ */
 function onSheetEdit(e) {
   setHistoryActor_('גיליון');
-  if (!e || !e.range || typeof e.range.getSheet !== 'function') return;
+  if (!e || !e.range || typeof e.range.getSheet !== 'function') return 'ignored';
   var sheet = e.range.getSheet();
   var ss = sheet.getParent();
-  if (ss.getId() !== CONFIG.adminSheetId || sheet.getName() !== ADMIN_TABS.requests) return;
-  if (e.range.getColumn() !== CONFIRM_COL || e.range.getNumRows() !== 1 || e.range.getRow() < 2) return;
-  if (e.range.getValue() !== true) return;
+  if (ss.getId() !== CONFIG.adminSheetId || sheet.getName() !== ADMIN_TABS.requests) return 'ignored';
+  if (e.range.getColumn() !== CONFIRM_COL || e.range.getNumRows() !== 1 || e.range.getRow() < 2) return 'ignored';
+  if (e.range.getValue() !== true) return 'not_ticked';
+  var expectId = CONFIG.testHooks === true && e.testExpectId ? String(e.testExpectId) : '';
 
   var row = sheet.getRange(e.range.getRow(), 1, 1, ID_COL).getValues()[0];
   var id = row[ID_COL - 1];
   var choice = row[ACTION_COL - 1];
   if (!id) {
     e.range.setValue(false);
-    return;
+    return 'no_id';
+  }
+  if (expectId && String(id) !== expectId) {
+    // Staging only: the row holds another request now. Undo the suite's edit; it reads and retries.
+    e.range.setValue(false);
+    sheet.getRange(e.range.getRow(), ACTION_COL).setValue('');
+    return 'mismatch';
   }
   if (choice !== ACTION_APPROVE && choice !== ACTION_DECLINE) {
     e.range.setValue(false);
     ss.toast('קודם בחרי "אישור" או "דחייה" בעמודת פעולה, ואז סמני ביצוע.', 'שורשים', 8);
-    return;
+    return 'no_action';
   }
   var result = decideAndRecord_(choice === ACTION_APPROVE ? 'approve' : 'decline', id, true, 'sheet');
   if (!result.ok) {
@@ -1604,7 +1631,7 @@ function onSheetEdit(e) {
     var messages = { not_found: 'הבקשה כבר טופלה.', unavailable: 'חלק מהלילות כבר תפוסים, אי אפשר לאשר.', already_approved: 'הבקשה כבר אושרה וההזמנה ביומן; אי אפשר לדחות אותה מכאן. לביטול, או לשליחת סיכום ההזמנה: לשונית ההזמנות במסוף.' };
     ss.toast(messages[result.error] || 'משהו השתבש, נסי שוב.', 'שורשים', 10);
     refreshMirrors_('sheet decision refused');
-    return;
+    return 'refused';
   }
   ss.toast(
     result.result === 'approved'
@@ -1613,6 +1640,18 @@ function onSheetEdit(e) {
     'שורשים',
     8
   );
+  return 'decided';
+}
+
+/**
+ * Staging only (CONFIG.testHooks): the mirrors' rebuild, run now and synchronously instead of waiting
+ * for the queued trigger. It takes the same mutex as the trigger, so it waits for a rebuild already
+ * running and then makes its own; `refreshed` is false only when it could not (the suite retries).
+ */
+function testRefreshMirrors_() {
+  var startedAt = Date.now();
+  var refreshed = refreshMirrors_('test') === true;
+  return { ok: true, refreshed: refreshed, startedAt: new Date(startedAt).toISOString(), ms: Date.now() - startedAt };
 }
 
 // ---------------------------------------------------------------------------
@@ -1630,10 +1669,11 @@ function consoleOnce_(op, requestId, fn) {
   var key = /^[\w-]{8,64}$/.test(String(requestId || '')) ? 'console:' + op + ':' + requestId : '';
   if (!key) return fn();
   var cache = CacheService.getScriptCache();
-  var claim = LockService.getUserLock();
+  var claim = userLock_('consoleOnce');
   claim.waitLock(10000);
   try {
     var previous = cache.get(key);
+    if (previous && previous !== IN_PROGRESS) timingReplayed_();
     if (previous) return previous === IN_PROGRESS ? { ok: false, error: IN_PROGRESS } : JSON.parse(previous);
     cache.put(key, IN_PROGRESS, 300);
   } finally {
@@ -1740,7 +1780,7 @@ function closeDates_(args) {
   }
   var replace = String(args.replaceId || '');
   var replaced = null;
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('closeDates');
   lock.waitLock(20000);
   var created;
   try {
@@ -1897,7 +1937,7 @@ function cancelBooking_(id, args) {
   } catch (payErr) {
     console.error('payments not read for the cancellation line', payErr);
   }
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('cancelBooking');
   lock.waitLock(20000);
   var item, props, req, range, fee, emailed, price;
   try {
@@ -2058,7 +2098,7 @@ function testPruneCancellations_(tag) {
 
 /** Reopens a console closing or hold by deleting its event. */
 function reopenDates_(id) {
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('reopenDates');
   lock.waitLock(20000);
   try {
     var item = findBooking_(id);
@@ -2082,7 +2122,7 @@ function reopenDates_(id) {
 function extendHold_(id, args) {
   var hours = Number(args.hours);
   if (!(hours >= 1 && hours <= HOLD_MAX_HOURS && Math.floor(hours) === hours)) return { ok: false, error: 'invalid' };
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('extendHold');
   lock.waitLock(20000);
   var until;
   try {
@@ -2129,10 +2169,11 @@ function createRequest_(body) {
   if (!requestId) return createRequestOnce_(body);
   var cache = CacheService.getScriptCache();
   // The user lock only guards this check-and-claim; the booking lock stays free for real work.
-  var claim = LockService.getUserLock();
+  var claim = userLock_('createRequest');
   claim.waitLock(10000);
   try {
     var previous = cache.get(requestId);
+    if (previous && previous !== IN_PROGRESS) timingReplayed_();
     if (previous) return previous === IN_PROGRESS ? { ok: false, error: IN_PROGRESS } : JSON.parse(previous);
     cache.put(requestId, IN_PROGRESS, 300);
   } finally {
@@ -2193,7 +2234,7 @@ function createRequestOnce_(body) {
   if (priceCheck.response) return priceCheck.response;
   var priceNote = priceCheck.note;
 
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('createRequestOnce');
   lock.waitLock(20000);
   mark('lockWait');
   var eventId;
@@ -2261,6 +2302,7 @@ function verifyRecaptcha_(token) {
     muteHttpExceptions: true,
   });
   var data = JSON.parse(res.getContentText());
+  timingRecaptcha_(data.score, data.action);
   // CONFIG.recaptchaMinScore defaults to 0.5. Staging sets 0: Google scores the test suite's
   // automated browser as a bot after a few runs, so there the token is still checked (genuine, this
   // site, this action) but the score is not. The production smoke test checks real scores.
@@ -2536,6 +2578,7 @@ function decideAndRecord_(action, id, syncMirrors, actor, args) {
   var previous = cache.get(key);
   if (previous) {
     var stored = JSON.parse(previous);
+    if (stored.action === action) timingReplayed_();
     return stored.action === action ? stored.result : { ok: false, error: 'not_found' };
   }
   // An agreed price is a whole number of shekels up to the phone booking's ceiling, checked before the
@@ -2584,7 +2627,7 @@ function forgetReminder_(id) {
 }
 
 function decideOnce_(action, id, agreedPrice) {
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('decideOnce');
   lock.waitLock(20000);
   try {
     if (!requestIsLive_(id)) return { ok: false, error: 'not_found' };

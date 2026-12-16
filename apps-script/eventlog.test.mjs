@@ -54,7 +54,7 @@ function load({ firestore = FIRESTORE, respond, props = store() } = {}) {
       },
     },
   });
-  for (const file of ['../shared/rules.js', 'src/Code.js', 'src/EventLog.js']) {
+  for (const file of ['../shared/rules.js', 'src/Timing.js', 'src/Code.js', 'src/EventLog.js']) {
     vm.runInContext(fs.readFileSync(path.join(here, file), 'utf8').replace(/^export /gm, ''), ctx);
   }
   return { ctx, props, cache, calls };

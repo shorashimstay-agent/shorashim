@@ -375,7 +375,7 @@ function pricesEmailDue_() {
   var pending = JSON.parse(raw);
   if (!pending.items.length || Date.now() - Number(pending.lastAt || 0) < 9 * 60 * 1000) return;
   // Under the lock, so an operator run can't move the baselines while this reads and moves them.
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('pricesEmailDue');
   if (!lock.tryLock(5000)) return;
   try {
     raw = props.getProperty(PRICES_PENDING_KEY);
@@ -457,7 +457,7 @@ function priceRun_(kind, opts) {
   opts = opts || {};
   if (priceRunActive_) throw new Error('price section entered while already running');
   if (!CONFIG.pricesSheetId) return { ok: false, error: 'no_sheet' };
-  var lock = LockService.getScriptLock();
+  var lock = scriptLock_('priceRun');
   if (kind === 'handler') {
     if (!lock.tryLock(5000)) {
       schedulePriceRetry_();
@@ -1344,7 +1344,7 @@ function pricesConsoleCall_(body) {
   if (body.op === 'ackPriceEdit') {
     // Clears only what the owner's screen showed: an edit recorded after it stays in the notice.
     // Under the lock, as pricesRecordEdit_ writes the same property.
-    var ackLock = LockService.getScriptLock();
+    var ackLock = scriptLock_('pricesConsoleCall');
     if (!ackLock.tryLock(8000)) throw new Error('price section busy; retry');
     try {
       return ackNotice_(args);
