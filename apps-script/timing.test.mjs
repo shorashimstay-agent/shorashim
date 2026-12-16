@@ -29,6 +29,7 @@ function rawLock(h, { waitMs = 0, free = true, throws = false } = {}) {
     },
     releaseLock() {
       lock.log.push(['releaseLock']);
+      h.order?.push('release');
     },
     hasLock: () => true,
   };
@@ -49,7 +50,10 @@ function load(testHooks, { scriptLock, userLock } = {}) {
     CacheService: {
       getScriptCache: () => ({
         get: (k) => cache.get(k) ?? null,
-        put: (k, v) => cache.set(k, v),
+        put: (k, v) => {
+          h.order?.push(`put ${k}`);
+          cache.set(k, v);
+        },
         remove: (k) => cache.delete(k),
         getAll: (keys) => Object.fromEntries(keys.filter((k) => cache.has(k)).map((k) => [k, cache.get(k)])),
       }),
@@ -307,6 +311,13 @@ test('a trigger run (no doGet or doPost) records its script lock in the ring; a 
   lock.releaseLock();
   const [rec] = ringRecords(h);
   assert.deepEqual([rec.kind, rec.where, rec.waitMs, rec.heldMs, rec.web], ['lock', 'onHoldReminderDue', 12, 30, false]);
+  // The script lock is released before the ring entry is written.
+  h.order = [];
+  const again = h.ctx.scriptLock_('onMirrorsDue');
+  again.waitLock(1);
+  again.releaseLock();
+  assert.equal(h.order[0], 'release');
+  assert.ok(h.order.slice(1).some((x) => x.startsWith('put timings:')), JSON.stringify(h.order));
 
   const web = load(true);
   web.ctx.timingStart_();
@@ -424,4 +435,39 @@ test('every LockService lock in src goes through scriptLock_ or userLock_ (Timin
     for (const m of src.matchAll(/LockService\.get\w+Lock\(/g)) found.push(`${f}: ${m[0]}`);
   }
   assert.deepEqual(found, []);
+});
+
+test('testFireSheetEdit with a requestId runs once: a retry gets the first answer, not the cell it unticked', () => {
+  const h = load(true);
+  let decisions = 0;
+  h.ctx.decideAndRecord_ = () => {
+    decisions++;
+    return { ok: true, result: 'approved' };
+  };
+  sheetRow(h, { choice: 'אישור' });
+  const first = hook(h, 'testFireSheetEdit', { row: 5, expectId: 'req1@google.com', requestId: 'e2e-sheet-abc12345' });
+  assert.equal(first.branch, 'decided');
+  assert.equal(first._t.replayed, false);
+  // The retry: the cell is unticked now (as after the first run); the stored answer comes back.
+  sheetRow(h, { choice: 'אישור', ticked: false });
+  const retry = hook(h, 'testFireSheetEdit', { row: 5, expectId: 'req1@google.com', requestId: 'e2e-sheet-abc12345' });
+  assert.equal(retry.branch, 'decided');
+  assert.equal(retry._t.replayed, true);
+  assert.equal(decisions, 1);
+  // A new requestId is a new attempt.
+  assert.equal(hook(h, 'testFireSheetEdit', { row: 5, expectId: 'req1@google.com', requestId: 'e2e-sheet-abc12346' }).branch, 'not_ticked');
+});
+
+test('testFireSheetEdit: a handler that throws after its choice (a toast outside the Sheets UI) answers the branch it reached', () => {
+  const h = load(true);
+  h.ctx.decideAndRecord_ = () => ({ ok: true, result: 'approved' });
+  for (const [choice, branch] of [['', 'no_action'], ['אישור', 'decided']]) {
+    const row = sheetRow(h, { choice });
+    row.sheet.getParent = () => ({ getId: () => 'admin', toast: () => { throw new Error('toast: not in this context'); } });
+    const res = hook(h, 'testFireSheetEdit', { row: 5, expectId: 'req1@google.com', requestId: `e2e-toast-${branch}` });
+    // (A real decision's rebuild rewrites the row; this stand-in leaves the box as the handler did.)
+    assert.deepEqual([res.ok, res.branch, res.confirmTicked], [true, branch, branch === 'decided']);
+    assert.match(res.error, /toast/);
+    assert.equal(hook(h, 'testFireSheetEdit', { row: 5, requestId: `e2e-toast-${branch}` }).branch, branch, 'and the retry gets it too');
+  }
 });

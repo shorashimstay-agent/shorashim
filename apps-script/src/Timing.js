@@ -97,7 +97,10 @@ function timedLock_(kind, where) {
         if (i >= 0) timing_.open.splice(i, 1);
         timing_[kind].heldMs += held;
         if (kind === 'script') timingSite_(where).h += held;
+        // Released before the ring entry is written: recording never lengthens the lock.
+        raw.releaseLock();
         timingTriggerLock_(kind, where, waited, held, false);
+        return;
       }
       raw.releaseLock();
     },
