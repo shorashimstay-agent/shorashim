@@ -57,7 +57,7 @@ function doPost(e) {
       return json_(pruneDecisions_(body.refs));
     }
     if (body.action === 'testFireSheetEdit' && validTestSig_(body)) {
-      return json_(testFireSheetEdit_(body.row, body.expectId));
+      return json_(testFireSheetEdit_(body.row, body.expectId, body.requestId));
     }
     // Staging only: rebuilds the snapshot and the admin sheet now, instead of waiting for the trigger.
     if (body.action === 'testRefreshMirrors' && validTestSig_(body)) {
@@ -1583,13 +1583,44 @@ function consoleOverview_() {
  * API edits, so the regression suite makes its edit through the Sheets API and then hands that cell
  * to the real handler here. `expectId` is the request the suite saw in that row: a rebuild may have
  * moved another request there since, and onSheetEdit then decides nothing (`mismatch`). The answer's
- * `branch` is the way onSheetEdit went.
+ * `branch` is the way onSheetEdit went; when the handler throws after choosing it (a toast, outside
+ * the Sheets UI), the branch it reached is answered with the error, since what it did stands.
+ * With a `requestId` it runs once, like consoleOnce_: a retry after a lost answer gets the first
+ * result instead of handling a cell the first run already unticked.
  */
-function testFireSheetEdit_(row, expectId) {
+function testFireSheetEdit_(row, expectId, requestId) {
+  var key = /^[\w-]{8,64}$/.test(String(requestId || '')) ? 'test:sheetEdit:' + requestId : '';
+  var cache = CacheService.getScriptCache();
+  if (key) {
+    var claim = userLock_('testFireSheetEdit');
+    claim.waitLock(10000);
+    try {
+      var previous = cache.get(key);
+      if (previous && previous !== IN_PROGRESS) timingReplayed_();
+      if (previous) return previous === IN_PROGRESS ? { ok: false, error: IN_PROGRESS } : JSON.parse(previous);
+      cache.put(key, IN_PROGRESS, 300);
+    } finally {
+      claim.releaseLock();
+    }
+  }
   var sheet = SpreadsheetApp.openById(CONFIG.adminSheetId).getSheetByName(ADMIN_TABS.requests);
-  var branch = onSheetEdit({ range: sheet.getRange(Number(row), CONFIRM_COL), testExpectId: expectId ? String(expectId) : '' });
-  return { ok: true, branch: branch || 'ignored', confirmTicked: sheet.getRange(Number(row), CONFIRM_COL).getValue() === true };
+  sheetEditBranch_ = '';
+  var branch;
+  var error;
+  try {
+    branch = onSheetEdit({ range: sheet.getRange(Number(row), CONFIRM_COL), testExpectId: expectId ? String(expectId) : '' });
+  } catch (err) {
+    error = String((err && err.message) || err).slice(0, 300);
+    branch = sheetEditBranch_ || 'error';
+  }
+  var result = { ok: true, branch: branch || 'ignored', confirmTicked: sheet.getRange(Number(row), CONFIRM_COL).getValue() === true };
+  if (error) result.error = error;
+  if (key) cache.put(key, JSON.stringify(result), 3600);
+  return result;
 }
+
+/** The branch onSheetEdit has taken so far in this execution, for the staging hook (above). */
+var sheetEditBranch_ = '';
 
 /**
  * Installable trigger on the admin sheet: ticking ביצוע runs the action chosen in פעולה. Returns the
@@ -1622,10 +1653,12 @@ function onSheetEdit(e) {
   }
   if (choice !== ACTION_APPROVE && choice !== ACTION_DECLINE) {
     e.range.setValue(false);
+    sheetEditBranch_ = 'no_action';
     ss.toast('קודם בחרי "אישור" או "דחייה" בעמודת פעולה, ואז סמני ביצוע.', 'שורשים', 8);
     return 'no_action';
   }
   var result = decideAndRecord_(choice === ACTION_APPROVE ? 'approve' : 'decline', id, true, 'sheet');
+  sheetEditBranch_ = result.ok ? 'decided' : 'refused';
   if (!result.ok) {
     e.range.setValue(false);
     var messages = { not_found: 'הבקשה כבר טופלה.', unavailable: 'חלק מהלילות כבר תפוסים, אי אפשר לאשר.', already_approved: 'הבקשה כבר אושרה וההזמנה ביומן; אי אפשר לדחות אותה מכאן. לביטול, או לשליחת סיכום ההזמנה: לשונית ההזמנות במסוף.' };
