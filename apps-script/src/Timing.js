@@ -176,6 +176,14 @@ function timingAttach_(obj) {
   return out;
 }
 
+/**
+ * How long this execution has run (staging records only): a trigger run's globals are fresh, so
+ * startedAt is its start; a web call's is reset by timingStart_.
+ */
+function timingExecMs_() {
+  return Date.now() - timing_.startedAt;
+}
+
 /** Staging only: one record in the timings ring (Mail.js captureRecord_); never throws. */
 function timingRecord_(record) {
   if (!timingOn_() || typeof captureRecord_ !== 'function' || timing_.recording) return;

@@ -302,6 +302,36 @@ test('refreshMirrors_: a skipped and a finished rebuild go to the timings ring o
   assert.equal(hook(h, 'testTimings').records[0].kind, 'mirror.skipped');
 });
 
+test('refreshMirrors_ on staging: the rebuild and skip records carry the mutex wait and the execution time so far', () => {
+  const h = load(true);
+  // A trigger run: its globals were set at load, so the execution started at load.
+  h.tick(500);
+  h.cache.set('mirrorRefreshRunning', 'someone-else');
+  h.ctx.refreshMirrors_('calendar change');
+  h.cache.delete('mirrorRefreshRunning');
+  h.ctx.refreshAvailabilitySnapshot_ = () => ({ from: '2026-12-16' });
+  h.ctx.syncAdminSheet_ = () => h.tick(800);
+  h.ctx.refreshMirrors_('queued');
+  const [skipped, rebuild] = ringRecords(h);
+  assert.equal(skipped.kind, 'mirror.skipped');
+  assert.equal(skipped.web, false);
+  // The 30 s wait gave up: at least 30 s, in 1 s polls.
+  assert.ok(skipped.waitMs >= 30000 && skipped.waitMs < 32000, String(skipped.waitMs));
+  assert.equal(skipped.execMs, 500 + skipped.waitMs);
+  assert.equal(rebuild.kind, 'rebuild');
+  assert.equal(rebuild.ms, 800);
+  // A free mutex: only the 200 ms check that the token stuck.
+  assert.equal(rebuild.waitMs, 200);
+  assert.ok(rebuild.execMs >= 500 + skipped.waitMs + 200 + 800, String(rebuild.execMs));
+  // A web call (testRefreshMirrors) counts from its own start, and says it is one.
+  h.tick(5000);
+  hook(h, 'testRefreshMirrors');
+  const web = ringRecords(h).find((r) => r.kind === 'rebuild' && r.why === 'test');
+  assert.equal(web.web, true);
+  assert.equal(web.waitMs, 200);
+  assert.ok(web.execMs >= 1000 && web.execMs < 5000, String(web.execMs));
+});
+
 test('a trigger run (no doGet or doPost) records its script lock in the ring; a web call reports it in _t', () => {
   const h = load(true);
   h.scriptLock = rawLock(h, { waitMs: 12 });
