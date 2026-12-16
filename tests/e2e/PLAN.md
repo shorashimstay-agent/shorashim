@@ -68,10 +68,19 @@ The account addresses and token paths live in the project's git-ignored `.env` (
 
 ## 3. Test data
 
-- **Dates**: each run picks a random free window 250–350 days ahead, well away from real
-  bookings, and gives every scenario its own non-overlapping nights inside it.
+- **Dates**: one table, `tests/e2e/lib/windows.js`, gives each spec file a window of nights counted
+  from the run date (eventlog 60–101 days ahead, console 110–244, booking 245–365), at least a night
+  apart from the others for any base; the base inside each window is a hash of the run id, so every
+  worker of a run (and a restarted one) agrees, and every scenario has its own nights inside it. The
+  windows are checked when the specs load and by `npm test` (`tests/lint/e2e-specs.test.mjs`).
 - **Run tag**: every guest name carries `E2E-<runId>`, so everything a run creates can be found and
-  removed, including leftovers from a crashed run.
+  removed, including leftovers from a crashed run. Fixture numbers are a hash of the test, the guest
+  and the run id, never a counter.
+- **Clean-up**: once per run, not per file. The `setup` project (`global.setup.ts`) sweeps every
+  `E2E-` leftover of earlier runs and resets the staging switches (price pin, event log, console
+  lockout); the `teardown` project (`global.teardown.ts`) removes this run's data by its tag and by the
+  refs and event ids it recorded (`.e2e-keys/`), and never fails the run: what it cannot remove is
+  logged as LEFT OVER for the next setup.
 - **Phones**: a fresh random `05x` number per scenario. The backend allows 5 requests per phone per
   6h and 30 per hour overall, so no more than about 3 full runs an hour.
 - **reCAPTCHA**: real tokens from the page (headless Chromium scores 0.9). Direct API cases take a
@@ -85,8 +94,11 @@ The account addresses and token paths live in the project's git-ignored `.env` (
 - P1: all three tokens refresh and belong to the expected accounts.
 - P2: staging answers `ping`; signed `diag` lists the triggers `onSheetEdit`, `onSnapshotTimer` and
   the calendar triggers.
-- P3: clean up anything tagged `E2E-` left by earlier runs: the staging calendars, the guests'
-  calendar copies, the ביטולים lines and the recent-decisions list. No inbox is read.
+- P3 (the `setup` project, before every run): clean up anything tagged `E2E-` left by earlier runs:
+  the staging calendars, the guests' calendar copies, the ביטולים lines, the history and payment rows
+  and the recent-decisions list. No inbox is read.
+- P4: `diag` reports MailApp authorised (`mailQuota` ≥ 0) and `testHooks` on (once per run: `diag`
+  holds the script lock and rebuilds both mirrors).
 
 **A — Availability**
 - A1 `[UI]`: the date picker marks exactly the nights the backend reports as blocked (checked
@@ -98,11 +110,14 @@ The account addresses and token paths live in the project's git-ignored `.env` (
 **R — Booking request (guest A, couple stay, 2 nights)** `[UI]`
 - R1: the form submits and the success screen shows a reference `SH-XXXXX`.
 - R2: בקשות has one ⏳ event with those dates, `status=pending`, and `request` JSON matching the form.
-- R3: `diag` reports MailApp authorised (`mailQuota` ≥ 0) and `testHooks` on; the owner is sent
+- R3: the owner is sent
   "בקשת הזמנה SH-XXXXX…" at the `+test` address (staging mailbox), with every detail line and a link
   to the request in the console (`https://shorashimstay.com/admin/?request=<id>&ref=<ref>`, naming the
   request's event; the console side is O9).
-- R4: those nights are now blocked in the web app, in the snapshot and in the site's date picker.
+- R4: those nights are now blocked in the web app, in the snapshot and in the site's date picker. The
+  snapshot's rebuild, which the request queued as a one-off trigger, is forced through the staging
+  `testRefreshMirrors` hook (it runs the same `refreshMirrors_`) instead of waited for; D2, D3, S1–S3,
+  O1, O2 and O10 do the same. E5 and A3 keep waiting for the triggers themselves, unaided.
 - R5: the admin sheet בקשות has a row "ממתינה – התאריכים שמורים" with a פעולה dropdown and a ביצוע
   checkbox.
 - R6: the guest has been sent no email yet.
@@ -114,7 +129,8 @@ console (O9); emails sent before that open this page, so it stays covered.
 - E3: the ⏳ event is gone from בקשות; הזמנות has "שורשים · <name>" with guest A as attendee and the
   `source=website` tag.
 - E4: the booking was written with guest A as its only attendee and `sendUpdates=all`, and no other write of it asked Calendar to notify anyone.
-- E5: the admin sheet shows the row as "אושרה ✓" and הזמנות lists the booking.
+- E5: the admin sheet shows the row as "אושרה ✓" and הזמנות lists the booking (the suite's check
+  that the queued trigger rebuilds the sheet: nothing forces it here).
 - E6: the nights stay blocked.
 - E7: opening the page again shows "הבקשה כבר טופלה". Repeating approve returns the same result;
   decline after approve returns `not_found`.
@@ -132,6 +148,10 @@ console (O9); emails sent before that open this page, so it stays covered.
   and the hook fires `onSheetEdit`. Result: booking created, guest A invited, row "אושרה ✓".
 - S2: guest B requests new dates; פעולה=דחייה + ביצוע → declined, nights freed.
 - S3 (guard): ticking ביצוע with פעולה empty unticks the box and changes nothing.
+- The hook is given the request id the suite read in that row (`expectId`, staging only): if a rebuild
+  moved another request into the row meanwhile, the handler decides nothing, unticks the box, clears
+  פעולה and answers `mismatch`, and the suite reads the sheet again (up to 60 s). It answers the branch
+  it took (`decided`, `refused`, `no_action`, `mismatch`, `not_ticked`, `no_id`, `ignored`).
 
 **G — Guards and edge cases** (mostly `[API]`)
 - G1: a request overlapping a held or booked night returns `unavailable` with those nights, and the
@@ -273,6 +293,7 @@ key and fill the buffer.
   checked; the guest details are not printed).
 - A reCAPTCHA token from the live page verifies with `hostname=shorashimstay.com`.
 - The decision link and the booking POST are not touched, so nothing is written.
+- No production answer carries the staging timings (`_t`, `apps-script/src/Timing.js`).
 
 ## 6. Running it
 
@@ -291,7 +312,20 @@ Workflow for any change to the site, the backend or the tests:
 5. `npm run test:smoke`.
 
 To try uncommitted work, run `npm run test:e2e` anyway. It deploys with `--allow-dirty` and runs,
-but doesn't record a pass. Add `-g "<name>"` to run a single scenario.
+but doesn't record a pass. Add `-g "<name>"` to run a single scenario (setup and teardown still run).
+
+What `scripts/e2e.sh` does around Playwright, and where its time goes:
+- The site is built while the backend deploys, and not at all when its inputs (the site's files and
+  the `VITE_*` values, `scripts/e2e-site.ts`) are unchanged since the last build.
+- A background flusher (`scripts/e2e-flush.ts`) sends the staging history and event-log buffers on
+  every minute (paused while `eventlog.spec.ts` runs) and reads the staging timings ring.
+- After every run, pass or fail, `scripts/e2e-timings.mjs` prints a summary (per phase, file and test,
+  the slowest steps and waits, every backend call with the script lock's wait and hold time from the
+  staging answers' `_t`, replays, reCAPTCHA scores, trigger runs, mirror rebuilds and skips, buffer
+  drops) and flags tests over 60 s and a run over 30 minutes. The report and its data are kept in
+  `.e2e-timings/` under the run's time, commit and id.
+- Specs never sleep a fixed time: they poll (`waitFor`), or name a needed wait with `settle()`
+  (`tests/lint/e2e-specs.test.mjs` checks it).
 
 It runs locally, not in GitHub Actions: the suite needs three personal Google tokens with Gmail
 access, and the repo is public.
