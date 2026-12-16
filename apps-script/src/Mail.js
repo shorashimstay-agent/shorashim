@@ -19,6 +19,9 @@ var CAPTURE_SLOTS = 100;
 var CAPTURE_SPARE_SLOTS = 20;
 var CAPTURE_SECONDS = 21600;
 var MAILBOX_HTML_CHARS = 20000;
+var MAILBOX_TEXT_CHARS = 20000;
+// A cache value holds at most 100 KB; a record is kept under this, cut and flagged if it must be.
+var CAPTURE_MAX_BYTES = 90000;
 // What MailApp refuses (Apps Script quotas, 2026): at most 50 recipients a message, a body (plain or
 // HTML) of at most 200 KB.
 var MAIL_MAX_RECIPIENTS = 50;
@@ -33,8 +36,9 @@ function mailCaptured_() {
 
 /**
  * Sends one email (MailApp.sendEmail's options: to, subject, body, htmlBody, name, replyTo), or on
- * staging records it. Throws what MailApp throws (an invalid address, too large a body, the quota),
- * on staging too, so the callers' error paths behave the same.
+ * staging records it. In production it throws what MailApp throws (the quota among them). Staging
+ * never checks the quota (nothing is sent), but throws as MailApp would for a message MailApp would
+ * refuse (an address, the subject, a size), so the callers' error paths behave the same.
  * @returns {{ captured: boolean }}
  */
 function sendMail_(options) {
@@ -44,11 +48,13 @@ function sendMail_(options) {
   }
   checkMail_(options);
   var html = String(options.htmlBody || '');
+  var text = String(options.body || '');
   captureRecord_(MAILBOX_PREFIX, {
     to: String(options.to || ''),
     subject: String(options.subject || ''),
-    text: String(options.body || ''),
+    text: text.length > MAILBOX_TEXT_CHARS ? text.slice(0, MAILBOX_TEXT_CHARS) : text,
     html: html.length > MAILBOX_HTML_CHARS ? html.slice(0, MAILBOX_HTML_CHARS) : html,
+    truncated: text.length > MAILBOX_TEXT_CHARS || html.length > MAILBOX_HTML_CHARS,
     from: String(options.name || ''),
     replyTo: String(options.replyTo || ''),
   });
@@ -109,9 +115,29 @@ function calendarWriteRecord_(request, asked, response) {
 }
 
 /**
+ * A record that fits a cache value: while its JSON is over CAPTURE_MAX_BYTES, its longest text field
+ * is halved and the record flagged `truncated`, so it is cut, never lost.
+ */
+function fittedRecord_(record) {
+  var json = JSON.stringify(record);
+  for (var round = 0; utf8Bytes_(json) > CAPTURE_MAX_BYTES && round < 40; round++) {
+    var longest = '';
+    Object.keys(record).forEach(function (k) {
+      if (typeof record[k] === 'string' && (!longest || record[k].length > record[longest].length)) longest = k;
+    });
+    if (!longest || !record[longest].length) break;
+    record[longest] = record[longest].slice(0, Math.floor(record[longest].length / 2));
+    record.truncated = true;
+    json = JSON.stringify(record);
+  }
+  return json;
+}
+
+/**
  * Staging only: keeps one record in the next of CAPTURE_SLOTS cache slots (the oldest is
  * overwritten), under the user lock, so two sends at once never share a slot and hide one. Without
- * the lock (busy for 3 s) the record goes to one of CAPTURE_SPARE_SLOTS slots picked by time.
+ * the lock (busy for 3 s) the record goes to a free one of CAPTURE_SPARE_SLOTS spare slots (else the
+ * oldest), picked at random among the free ones so two such sends rarely meet.
  * Never throws: recording must not fail the work that sent the email.
  */
 function captureRecord_(prefix, record) {
@@ -128,14 +154,14 @@ function captureRecord_(prefix, record) {
     }
     if (!lock) {
       record.seq = -1;
-      cache.put(prefix + 'spare:' + (record.t % CAPTURE_SPARE_SLOTS), JSON.stringify(record), CAPTURE_SECONDS);
+      cache.put(spareSlot_(cache, prefix), fittedRecord_(record), CAPTURE_SECONDS);
       return;
     }
     try {
       var next = Number(cache.get(prefix + 'next')) || 0;
       if (!(next >= 0)) next = 0;
       record.seq = next;
-      cache.put(prefix + (next % CAPTURE_SLOTS), JSON.stringify(record), CAPTURE_SECONDS);
+      cache.put(prefix + (next % CAPTURE_SLOTS), fittedRecord_(record), CAPTURE_SECONDS);
       cache.put(prefix + 'next', String(next + 1), CAPTURE_SECONDS);
     } finally {
       lock.releaseLock();
@@ -143,6 +169,32 @@ function captureRecord_(prefix, record) {
   } catch (err) {
     console.error('staging capture: not recorded', err);
   }
+}
+
+/** A spare slot's key: a random free one, else the one holding the oldest record. */
+function spareSlot_(cache, prefix) {
+  var keys = [];
+  for (var i = 0; i < CAPTURE_SPARE_SLOTS; i++) keys.push(prefix + 'spare:' + i);
+  var used = cache.getAll(keys) || {};
+  var free = keys.filter(function (k) {
+    return !(k in used);
+  });
+  if (free.length) return free[Math.floor(Math.random() * free.length)];
+  var oldest = keys[0];
+  var oldestT = Infinity;
+  keys.forEach(function (k) {
+    var t = Infinity;
+    try {
+      t = Number(JSON.parse(used[k]).t);
+    } catch (e) {
+      t = -Infinity;
+    }
+    if (t < oldestT) {
+      oldestT = t;
+      oldest = k;
+    }
+  });
+  return oldest;
 }
 
 /** Staging only: every record under `prefix` that `keep` accepts, oldest first ([] in production). */

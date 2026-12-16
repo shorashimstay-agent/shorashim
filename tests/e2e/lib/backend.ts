@@ -302,7 +302,7 @@ export const isOwnerNotice = (ref: string) => (m: CapturedMail) => m.subject.sta
 export const isSummary = (ref: string) => (m: CapturedMail) => m.subject === `פרטי ההזמנה שלכם בשורשים · מספר ${ref}`;
 export const isHoldReminder = (ref: string) => (m: CapturedMail) => m.subject.includes('שמורים עבורך') && m.text.includes(ref);
 
-/** A recorded owner notification, its console link and the request's event id, as ownerNotification gives them. */
+/** A recorded owner notification, the console link inside it, and the request's event id from that link. */
 export async function capturedOwnerNotification(cfg: BackendConfig, ref: string) {
   const [mail] = await mailbox(cfg, ref, isOwnerNotice(ref));
   const link = mail.text.match(/https:\/\/shorashimstay\.com\/admin\/\?request=[^\s]+/)?.[0];
@@ -329,8 +329,9 @@ export async function calendarWrites(cfg: BackendConfig, id: string, count = 1, 
 /**
  * Removes everything test runs created: staging events tagged E2E- (deleted with sendUpdates=none:
  * staging never invites anyone, apps-script/src/Mail.js), the references in the recent-decisions
- * list, the ביטולים lines, and any calendar copies earlier runs left in the guests' calendars. It
- * reads no mailbox: staging records its emails and invitations instead of sending them.
+ * list, the ביטולים lines, and the test events found in the guests' calendars (Google may still add
+ * an event to a gmail.com attendee's calendar when told to send no invitation). It reads no
+ * mailbox: staging records its emails and invitations instead of sending them.
  */
 export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<string[]> {
   const log: string[] = [];
@@ -367,7 +368,7 @@ export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<str
   const cancelled = await webApp(cfg).pruneCancellations(tag);
   if (cancelled.ok === false) log.push(`LEFT OVER: ביטולים lines (the backend answered ${cancelled.error})`);
   else if (cancelled.removed) log.push(`removed ${cancelled.removed} cancellation line(s)`);
-  // Copies from runs before staging stopped inviting (16.12.2026).
+  // Google may add a test event to a gmail.com attendee's own calendar even with sendUpdates=none.
   for (const [label, guest, conf] of [['guestA', guestA, e2e.guestA], ['guestB', guestB, e2e.guestB]] as const) {
     if (!guest || !conf.calendar) continue;
     for (const ev of await guest.events('primary', { q: tag, timeMin: from })) {
