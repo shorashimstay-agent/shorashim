@@ -458,16 +458,87 @@ test('testFireSheetEdit with a requestId runs once: a retry gets the first answe
   assert.equal(hook(h, 'testFireSheetEdit', { row: 5, expectId: 'req1@google.com', requestId: 'e2e-sheet-abc12346' }).branch, 'not_ticked');
 });
 
-test('testFireSheetEdit: a handler that throws after its choice (a toast outside the Sheets UI) answers the branch it reached', () => {
+test('testFireSheetEdit: the handler shows no toast from the hook; real edits still get theirs', () => {
   const h = load(true);
   h.ctx.decideAndRecord_ = () => ({ ok: true, result: 'approved' });
   for (const [choice, branch] of [['', 'no_action'], ['אישור', 'decided']]) {
     const row = sheetRow(h, { choice });
-    row.sheet.getParent = () => ({ getId: () => 'admin', toast: () => { throw new Error('toast: not in this context'); } });
+    row.sheet.getParent = () => ({ getId: () => 'admin', toast: () => { throw new Error('Cannot call SpreadsheetApp.showNotification() from this context'); } });
     const res = hook(h, 'testFireSheetEdit', { row: 5, expectId: 'req1@google.com', requestId: `e2e-toast-${branch}` });
-    // (A real decision's rebuild rewrites the row; this stand-in leaves the box as the handler did.)
-    assert.deepEqual([res.ok, res.branch, res.confirmTicked], [true, branch, branch === 'decided']);
-    assert.match(res.error, /toast/);
-    assert.equal(hook(h, 'testFireSheetEdit', { row: 5, requestId: `e2e-toast-${branch}` }).branch, branch, 'and the retry gets it too');
+    assert.deepEqual([res.ok, res.branch, 'error' in res], [true, branch, false]);
   }
+  // A refused decision goes on to its rebuild, as in the Sheets UI.
+  h.ctx.decideAndRecord_ = () => ({ ok: false, error: 'unavailable' });
+  let rebuilt = 0;
+  h.ctx.refreshMirrors_ = () => ++rebuilt;
+  sheetRow(h);
+  assert.equal(hook(h, 'testFireSheetEdit', { row: 5, requestId: 'e2e-refused-1' }).branch, 'refused');
+  assert.equal(rebuilt, 1);
+  // Production (and a real edit on staging, without testHook) shows the toast.
+  for (const testHooks of [false, true]) {
+    const p = load(testHooks);
+    p.ctx.decideAndRecord_ = () => ({ ok: true, result: 'approved' });
+    const toasts = [];
+    const row = sheetRow(p, { choice: 'אישור' });
+    row.sheet.getParent = () => ({ getId: () => 'admin', toast: (t) => toasts.push(t) });
+    assert.equal(p.ctx.onSheetEdit({ range: row.range, testHook: true }), 'decided');
+    assert.equal(toasts.length, testHooks ? 0 : 1, `testHooks ${testHooks}: a testHook flag works on staging only`);
+    p.ctx.onSheetEdit({ range: sheetRow(p, { choice: 'אישור' }).range });
+  }
+});
+
+test('testFireSheetEdit: a handler that throws after its choice answers the branch it reached, for the retry too', () => {
+  const h = load(true);
+  h.ctx.decideAndRecord_ = () => ({ ok: false, error: 'unavailable' });
+  h.ctx.refreshMirrors_ = () => true;
+  const row = sheetRow(h);
+  const cellAt = row.sheet.getRange;
+  row.sheet.getRange = (r, c, rows, cols) => (rows || c !== 15 ? cellAt(r, c, rows, cols) : row.range);
+  row.range.setValue = () => {
+    throw new Error('Service Spreadsheets failed');
+  };
+  const res = hook(h, 'testFireSheetEdit', { row: 5, requestId: 'e2e-throw-12345' });
+  assert.deepEqual([res.ok, res.branch], [true, 'refused']);
+  assert.match(res.error, /Service Spreadsheets failed/);
+  assert.equal(hook(h, 'testFireSheetEdit', { row: 5, requestId: 'e2e-throw-12345' }).branch, 'refused');
+});
+
+test('testFireSheetEdit: a throw before the handler frees the requestId; one after it is answered and kept', () => {
+  const h = load(true);
+  let decisions = 0;
+  h.ctx.decideAndRecord_ = () => {
+    decisions++;
+    return { ok: true, result: 'approved' };
+  };
+  const row = sheetRow(h, { choice: 'אישור' });
+  const working = h.ctx.SpreadsheetApp;
+  let fail = true;
+  h.ctx.SpreadsheetApp = { openById: (id) => {
+    if (fail) {
+      fail = false;
+      throw new Error('Service unavailable');
+    }
+    return working.openById(id);
+  } };
+  const failed = hook(h, 'testFireSheetEdit', { row: 5, requestId: 'e2e-open-12345' });
+  assert.deepEqual([failed.ok, failed.error], [false, 'server_error']);
+  assert.equal(h.cache.has('test:sheetEdit:e2e-open-12345'), false, 'not left in_progress');
+  assert.equal(hook(h, 'testFireSheetEdit', { row: 5, requestId: 'e2e-open-12345' }).branch, 'decided');
+  assert.equal(decisions, 1);
+
+  // The final read of the box fails after the handler ran: answered, with confirmTicked unknown.
+  const after = sheetRow(h, { choice: 'אישור' });
+  let reads = 0;
+  const getValue = after.range.getValue;
+  after.range.getValue = () => {
+    if (++reads > 1) throw new Error('read failed');
+    return getValue();
+  };
+  const cellAt = after.sheet.getRange;
+  after.sheet.getRange = (r, c, rows, cols) => (rows || c !== 15 ? cellAt(r, c, rows, cols) : after.range);
+  const res = hook(h, 'testFireSheetEdit', { row: 5, requestId: 'e2e-read-12345' });
+  assert.deepEqual([res.ok, res.branch, res.confirmTicked], [true, 'decided', null]);
+  assert.match(res.error, /read failed/);
+  assert.equal(hook(h, 'testFireSheetEdit', { row: 5, requestId: 'e2e-read-12345' }).branch, 'decided');
+  assert.equal(decisions, 2);
 });

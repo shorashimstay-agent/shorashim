@@ -1583,8 +1583,9 @@ function consoleOverview_() {
  * API edits, so the regression suite makes its edit through the Sheets API and then hands that cell
  * to the real handler here. `expectId` is the request the suite saw in that row: a rebuild may have
  * moved another request there since, and onSheetEdit then decides nothing (`mismatch`). The answer's
- * `branch` is the way onSheetEdit went; when the handler throws after choosing it (a toast, outside
- * the Sheets UI), the branch it reached is answered with the error, since what it did stands.
+ * `branch` is the way onSheetEdit went. The handler shows no toast when run from here (`testHook`:
+ * a toast throws inside the web app); should it still throw after choosing its branch, the branch it
+ * reached is answered with the error, since what it did stands.
  * With a `requestId` it runs once, like consoleOnce_: a retry after a lost answer gets the first
  * result instead of handling a cell the first run already unticked.
  */
@@ -1603,17 +1604,32 @@ function testFireSheetEdit_(row, expectId, requestId) {
       claim.releaseLock();
     }
   }
-  var sheet = SpreadsheetApp.openById(CONFIG.adminSheetId).getSheetByName(ADMIN_TABS.requests);
-  sheetEditBranch_ = '';
+  // Until the handler is entered nothing has changed: a throw frees the requestId for a retry, as in
+  // consoleOnce_. Once it was entered, what it did stands, and the answer says how far it got.
+  var entered = false;
   var branch;
   var error;
+  var confirmTicked = null;
   try {
-    branch = onSheetEdit({ range: sheet.getRange(Number(row), CONFIRM_COL), testExpectId: expectId ? String(expectId) : '' });
+    var sheet = SpreadsheetApp.openById(CONFIG.adminSheetId).getSheetByName(ADMIN_TABS.requests);
+    var range = sheet.getRange(Number(row), CONFIRM_COL);
+    sheetEditBranch_ = '';
+    entered = true;
+    try {
+      branch = onSheetEdit({ range: range, testExpectId: expectId ? String(expectId) : '', testHook: true });
+    } catch (err) {
+      error = String((err && err.message) || err).slice(0, 300);
+      branch = sheetEditBranch_ || 'error';
+    }
+    confirmTicked = range.getValue() === true;
   } catch (err) {
-    error = String((err && err.message) || err).slice(0, 300);
-    branch = sheetEditBranch_ || 'error';
+    if (!entered) {
+      if (key) cache.remove(key);
+      throw err;
+    }
+    error = error || String((err && err.message) || err).slice(0, 300);
   }
-  var result = { ok: true, branch: branch || 'ignored', confirmTicked: sheet.getRange(Number(row), CONFIRM_COL).getValue() === true };
+  var result = { ok: true, branch: branch || 'ignored', confirmTicked: confirmTicked };
   if (error) result.error = error;
   if (key) cache.put(key, JSON.stringify(result), 3600);
   return result;
@@ -1637,6 +1653,11 @@ function onSheetEdit(e) {
   if (e.range.getColumn() !== CONFIRM_COL || e.range.getNumRows() !== 1 || e.range.getRow() < 2) return 'ignored';
   if (e.range.getValue() !== true) return 'not_ticked';
   var expectId = CONFIG.testHooks === true && e.testExpectId ? String(e.testExpectId) : '';
+  // Staging's test hook runs this inside the web app, where a toast throws ("Cannot call
+  // SpreadsheetApp.showNotification() from this context"): there it shows none. Real edits always do.
+  var toast = CONFIG.testHooks === true && e.testHook === true ? function () {} : function (text, title, seconds) {
+    ss.toast(text, title, seconds);
+  };
 
   var row = sheet.getRange(e.range.getRow(), 1, 1, ID_COL).getValues()[0];
   var id = row[ID_COL - 1];
@@ -1654,7 +1675,7 @@ function onSheetEdit(e) {
   if (choice !== ACTION_APPROVE && choice !== ACTION_DECLINE) {
     e.range.setValue(false);
     sheetEditBranch_ = 'no_action';
-    ss.toast('קודם בחרי "אישור" או "דחייה" בעמודת פעולה, ואז סמני ביצוע.', 'שורשים', 8);
+    toast('קודם בחרי "אישור" או "דחייה" בעמודת פעולה, ואז סמני ביצוע.', 'שורשים', 8);
     return 'no_action';
   }
   var result = decideAndRecord_(choice === ACTION_APPROVE ? 'approve' : 'decline', id, true, 'sheet');
@@ -1662,11 +1683,11 @@ function onSheetEdit(e) {
   if (!result.ok) {
     e.range.setValue(false);
     var messages = { not_found: 'הבקשה כבר טופלה.', unavailable: 'חלק מהלילות כבר תפוסים, אי אפשר לאשר.', already_approved: 'הבקשה כבר אושרה וההזמנה ביומן; אי אפשר לדחות אותה מכאן. לביטול, או לשליחת סיכום ההזמנה: לשונית ההזמנות במסוף.' };
-    ss.toast(messages[result.error] || 'משהו השתבש, נסי שוב.', 'שורשים', 10);
+    toast(messages[result.error] || 'משהו השתבש, נסי שוב.', 'שורשים', 10);
     refreshMirrors_('sheet decision refused');
     return 'refused';
   }
-  ss.toast(
+  toast(
     result.result === 'approved'
       ? 'ההזמנה אושרה ועברה ללשונית הזמנות.' + (result.invited ? (result.emailed === true ? ' נשלח לאורח/ת סיכום הזמנה במייל.' : result.emailed === false ? ' סיכום ההזמנה לא נשלח; אפשר לשלוח שוב מהמסוף.' : ' לא ידוע אם סיכום ההזמנה נשלח; כדאי לבדוק בלשונית ההזמנות במסוף.') : '')
       : 'הבקשה נדחתה והתאריכים נפתחו.',
