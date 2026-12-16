@@ -991,14 +991,10 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
     expect(b).toMatchObject({ ref: made.ref, nights: 2, extraNights: 1, priceAgreed: true });
     expect(b.pricing.extras).toEqual([{ label: 'ארוחת בוקר', price: 300 }]);
     expect(b.priceNow).toBe(2750 + b.pricing.addedNights + 300);
-    if (guestA) {
-      const [mail] = await waitFor('the summary after the edit', async () => {
-        const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
-        return found.length ? found : null;
-      }, 180_000);
-      expect(mail.text).toContain(`עזיבה: ${heDate(addDays(wedding, 2))} עד 13:00 (2 לילות)`);
-      expect(mail.text, 'no price and no services in guest messages').not.toMatch(/₪|מחיר|ארוחת בוקר/);
-    }
+    // The staging backend records guest emails instead of sending them (apps-script/src/Mail.js).
+    const [mail] = await mailbox(cfg, made.ref, isSummary(made.ref));
+    expect(mail.text).toContain(`עזיבה: ${heDate(addDays(wedding, 2))} עד 13:00 (2 לילות)`);
+    expect(mail.text, 'no price and no services in guest messages').not.toMatch(/₪|מחיר|ארוחת בוקר/);
   });
 
   await test.step('U2: a taken night is refused and nothing changes; a discount, then a manual price, each reopened; an email change invites only the new address', async () => {
@@ -1062,17 +1058,12 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
     expect(await api.console('sendSummary', { id: (await card(made.ref)).id, args: { requestId: `e2e-u4-sum-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
     const b = await card(made.ref);
     expect(b).toMatchObject({ name: renamed, notes: 'מגיעים מאוחר', nights: 1, priceNow: 1500 });
-    if (guestA) {
-      const mails = await waitFor('the summaries', async () => {
-        const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
-        return found.length >= 3 ? found : null;
-      }, 240_000);
-      const latest = mails.find((m) => m.text.includes(renamed));
-      expect(latest, 'a summary carries the new name').toBeTruthy();
-      expect(latest!.text).toContain('מגיעים מאוחר');
-      expect(latest!.text).toContain(`עזיבה: ${heDate(addDays(start, 1))}`);
-      for (const m of mails) expect(m.text).not.toMatch(/₪|מחיר/);
-    }
+    const mails = await mailbox(cfg, made.ref, isSummary(made.ref), 3, 240_000);
+    const latest = mails.find((m) => m.text.includes(renamed));
+    expect(latest, 'a summary carries the new name').toBeTruthy();
+    expect(latest!.text).toContain('מגיעים מאוחר');
+    expect(latest!.text).toContain(`עזיבה: ${heDate(addDays(start, 1))}`);
+    for (const m of mails) expect(m.text).not.toMatch(/₪|מחיר/);
     await api.history('flush');
     const h = await api.console('getHistory', { args: { keys: b.historyKeys } });
     const actions: string[] = h.history.rows.map((r: any) => r.action);
