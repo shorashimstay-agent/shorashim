@@ -428,8 +428,9 @@
     money as moneyOf, validatePayment, PAYMENT_METHODS, PAYMENT_KINDS, PAYMENT_AMOUNT_MAX } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
   // payPending: per booking id, a payment or void with no definite answer yet; payRefused: per booking id,
-  // a refusal that came while its card was not open, shown when it next opens.
-  var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {}, payPending: {}, payRefused: {} };
+  // a refusal that came while its card was not open, shown when it next opens; paySaved: the same for a
+  // write that went through.
+  var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {}, payPending: {}, payRefused: {}, paySaved: {} };
   // The owner email's button opens /admin/?request=<event id>&ref=<reference>: that request is shown
   // first, marked, once the data has loaded (after the login, if one is needed).
   var linked = (function () {
@@ -1962,7 +1963,7 @@
       loadHistory(res.booking);
       var h = document.querySelector('#booking-card h3');
       if (h) { h.setAttribute('tabindex', '-1'); h.focus(); }
-      if (!showRefused(res.booking)) checkPayPending(res.booking, true);
+      if (!showRefused(res.booking) && !showSaved(res.booking)) checkPayPending(res.booking, true);
     }, function () { if (seq === state.cardSeq) $('booking-card').innerHTML = '<div class="panel"><p class="warnline">אין חיבור. נסו שוב.</p></div>'; });
   }
   function renderCard() {
@@ -2167,6 +2168,15 @@
     var a = document.activeElement, box = $('card-money');
     return !a || a === document.body || !!(box && box.contains(a));
   }
+  /**
+   * Redraws the card for an answer that came on its own: plainly when focus is in the money block (it
+   * then moves on), else keeping the owner's focus and caret, so typing elsewhere on the card (the edit
+   * form, the note) goes on undisturbed.
+   */
+  function renderForAnswer(keep) {
+    if (keep) renderCard();
+    else renderCardKeepFocus();
+  }
   /** "רישום תשלום", or the card's heading when there is none. */
   function focusOpenOrHead() {
     var open = document.querySelector('#booking-card [data-pay="open"]');
@@ -2194,9 +2204,26 @@
   function showRefusal(b, out, focus) {
     if (out.kind === 'addPayment' && out.form) return openPayForm(b, out.form, out.text, out.fields, focus === false);
     state.payNote = { cardId: b.id, warn: true, text: 'ביטול הרישום לא בוצע: ' + out.text };
-    renderCard();
+    renderForAnswer(focus !== false);
     announce(state.payNote.text);
     if (focus !== false) focusOpenOrHead();
+  }
+  /**
+   * A write that went through while this booking's card was closed: its note, now that the card is
+   * open. A card read before the row was there is read once more first.
+   */
+  function showSaved(b) {
+    var saved = state.paySaved[b.id];
+    if (!saved) return false;
+    if (b.payments && !b.payments.some(function (x) { return x.id === saved.requestId; }) && !saved.reloaded) {
+      saved.reloaded = true;
+      reloadCard(b);
+      return true;
+    }
+    delete state.paySaved[b.id];
+    state.payNote = { cardId: b.id, text: saved.text };
+    renderCardKeepFocus();
+    return true;
   }
   /** A refusal kept for this booking while its card was closed: shown now that it opened. */
   function showRefused(b) {
@@ -2234,7 +2261,7 @@
   function openPayForm(b, f, error, errors, keepFocus) {
     state.payVoid = null;
     state.pay = { cardId: b.id, f: f || { kind: 'payment', amount: '', date: state.data ? state.data.today : '', method: '' }, errors: errors || {}, error: error || '' };
-    renderCard();
+    renderForAnswer(!keepFocus);
     if (keepFocus) { if (error) announce(error); return; }
     if (error) focusFirst('#pay-error');
     else { var t = $('pay-title'); if (t) t.focus(); }
@@ -2248,7 +2275,7 @@
       if (res.money) b.money = res.money;
     }
     state.payNote = { cardId: b.id, text: text };
-    renderCard();
+    renderForAnswer(focus !== false);
     announce(text);
     if (focus !== false) focusOpenOrHead();
     loadHistory(b);
@@ -2288,9 +2315,11 @@
   function sendPay(id, entry) {
     entry.inFlight = true;
     showPending(id, entry);
-    call(entry.kind, { id: id, args: entry.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+    call(entry.kind, { id: id, args: entry.args }).then(function (res) { return res; }, function (err) { return { ok: false, error: err && err.message === 'unauthorized' ? 'unauthorized' : 'network' }; }).then(function (res) {
       if (state.payPending[id] !== entry) return;
       entry.inFlight = false;
+      // Logged out: the login screen is up. The entry stays, for the card's next opening after the login.
+      if (res.error === 'unauthorized') return;
       var cur = cardFor(id);
       var definite = res.ok || PAY_DEFINITE.indexOf(res.error) >= 0;
       if (!definite) {
@@ -2302,7 +2331,11 @@
       load(true);
       var keep = focusInPay();
       if (res.ok) {
-        if (cur) paymentSaved(cur, res, savedText(entry) + (res.duplicate ? ' (כבר היה רשום).' : ''), keep);
+        var text = res.duplicate ? savedText(entry).replace(/\.$/, ' (כבר היה רשום).') : savedText(entry);
+        if (cur) return paymentSaved(cur, res, text, keep);
+        // The card is not open: said now, and shown when it opens.
+        state.paySaved[id] = { requestId: entry.requestId, text: text };
+        announce(text);
         return;
       }
       // A named refusal: nothing was written. The form comes back as it was (or the void's note), on this
@@ -2323,7 +2356,7 @@
   function showPending(id, entry) {
     if (!cardFor(id)) return;
     var keep = focusInPay();
-    renderCard();
+    renderForAnswer(keep);
     if (keep) focusFirst('#pay-pending');
     else announce(pendingText(entry));
   }
@@ -2341,7 +2374,7 @@
       load(true);
       var keep = focusInPay();
       state.payNote = { cardId: b.id, text: savedText(pend) };
-      renderCard();
+      renderForAnswer(keep);
       announce(state.payNote.text);
       if (keep) focusOpenOrHead();
       return;
@@ -2810,7 +2843,12 @@
       // No card came back: say so, with a way to try again (a pending payment's notice has its own).
       if (!cardFor(b.id)) return;
       state.cardOffline = { id: b.id, text: text };
-      renderCard();
+      if (focusSel) {
+        // Asked for by a button ("בדיקה שוב", "טעינה מחדש"): focus goes to the way to try again.
+        renderCard();
+        if (!document.querySelector('#booking-card [data-pay="reload"]')) focusOpenOrHead();
+        else focusFirst('#booking-card [data-pay="reload"]');
+      } else renderCardKeepFocus();
       announce(text);
     };
     return call('getBooking', { id: b.id, args: { ref: b.ref } }).then(function (res) {
@@ -2818,11 +2856,13 @@
       if (!res.ok) return failed(res.error === 'not_found' ? 'ההזמנה לא נמצאה — אולי בוטלה או נמחקה.' : 'אין חיבור.');
       state.cardOffline = null;
       state.card = res.booking;
-      renderCard();
+      // A reload nobody asked for (an answer's) keeps the owner's focus and typing.
+      if (focusSel) renderCard();
+      else renderCardKeepFocus();
       loadHistory(state.card);
       if (typeof focusSel === 'function') focusSel();
       else if (focusSel) focusFirst(focusSel);
-      checkPayPending(state.card, false);
+      if (!showSaved(state.card)) checkPayPending(state.card, false);
     }, function (err) {
       // Logged out: the login screen is shown; nothing is drawn behind it.
       if (err && err.message === 'unauthorized') return;
@@ -3045,6 +3085,7 @@
     if (!act) return;
     if (act.getAttribute('data-card') === 'close') {
       var opener = state.cardOpener;
+      if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return;
       state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
       state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; renderCard();
       if (opener && document.body.contains(opener)) opener.focus(); else focusFirst('#search-q');

@@ -42,7 +42,9 @@ type Answer = Record<string, unknown> | 'abort';
 type Fake = { delays?: Record<string, number[]>; getBookingFail?: boolean[]; bookingsAfter?: unknown[]; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean };
 
 async function fakeConsole(page: Page, opts: Fake = {}) {
-  const calls: Array<{ op: string; id: string; args: any }> = [];
+  const calls: Array<{ op: string; id: string; args: any }> & { answered?: Record<string, number> } = [];
+  // How many answers each write op has been given (fulfilled, not only asked).
+  const answered: Record<string, number> = (calls.answered = {});
   await page.addInitScript(([url]) => {
     (window as any).CONSOLE_API = url;
     localStorage.setItem('shorashim-console-token', 'ci-session');
@@ -87,13 +89,19 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
       const c = cards.find((x) => x.id === body.id)!;
       const a = body.args;
       const out = answerFor(c, a, adds.shift(), { id: a.requestId, date: a.date, amount: a.amount, kind: a.kind, method: a.method, voids: '', voided: false, by: 'מסוף · שרי' });
-      return out === 'abort' ? route.abort() : route.fulfill({ json: out });
+      if (out === 'abort') return route.abort();
+      await route.fulfill({ json: out });
+      answered[body.op] = (answered[body.op] ?? 0) + 1;
+      return;
     }
     if (body.op === 'voidPayment') {
       const c = cards.find((x) => x.id === body.id)!;
       const t = c.payments.find((p: Row) => p.id === body.args.paymentId);
       const out = answerFor(c, body.args, voids.shift(), { id: body.args.requestId, date: TODAY, amount: t.amount, kind: 'void', method: t.method, voids: t.id, by: 'מסוף · שרי' });
-      return out === 'abort' ? route.abort() : route.fulfill({ json: out });
+      if (out === 'abort') return route.abort();
+      await route.fulfill({ json: out });
+      answered[body.op] = (answered[body.op] ?? 0) + 1;
+      return;
     }
     return route.fulfill({ json: { ok: false, error: 'bad_request' } });
   });
@@ -353,20 +361,52 @@ test('an unclear answer for a row that was saved: the reloaded card finds it, sa
 
 test('an answer for one booking that comes while another booking’s card is open lands on its own booking', async ({ page }) => {
   const other = { id: 'book-2', ref: '1003', name: 'נועה בדיקה', payments: [] };
-  await fakeConsole(page, { cards: [card(), card(other)], bookings: [listItem(), listItem({ id: 'book-2', ref: '1003', name: 'נועה בדיקה', start: '2026-12-20', end: '2026-12-22', paid: 0 })], delays: { addPayment: [3000] } });
+  const calls = await fakeConsole(page, { cards: [card(), card(other)], bookings: [listItem(), listItem({ id: 'book-2', ref: '1003', name: 'נועה בדיקה', start: '2026-12-20', end: '2026-12-22', paid: 0 })], delays: { addPayment: [3000] } });
   await openCard(page);
   await payForm(page, '700');
   await expect(pending(page)).toContainText('נשלח');
   await page.locator('#bookings-upcoming').getByRole('button', { name: 'נועה בדיקה', exact: true }).click();
   await expect(page.locator('#card-h')).toHaveText('נועה בדיקה');
   await expect(pending(page), 'not on the other booking').toHaveCount(0);
-  await page.waitForTimeout(3500);
+  await expect.poll(() => calls.answered!.addPayment ?? 0, { timeout: 15_000 }).toBe(1);
+  await expect(page.locator('#status'), 'said at once').toContainText('התשלום נרשם.');
   await expect(page.locator('#card-h')).toHaveText('נועה בדיקה');
   await expect(money(page)).not.toContainText('התשלום נרשם');
   await expect(money(page)).toContainText('שולם₪0');
   await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
   await expect(money(page)).toContainText('שולם₪1,200');
+  await expect(money(page), 'and shown when its card opens').toContainText('התשלום נרשם.');
   await expect(pending(page)).toHaveCount(0);
+});
+
+test('an answer that comes while the owner types a note elsewhere on the card keeps the note’s focus and text', async ({ page }) => {
+  const calls = await fakeConsole(page, { delays: { addPayment: [2500] } });
+  await openCard(page);
+  await payForm(page, '700');
+  await expect(pending(page)).toContainText('נשלח');
+  await page.locator('#booking-card [data-note="edit"]').click();
+  const note = page.locator('#note-text');
+  await expect(note).toBeFocused();
+  await note.pressSequentially('מגיעים מאוחר', { delay: 80 });
+  await expect.poll(() => calls.answered!.addPayment ?? 0, { timeout: 15_000 }).toBe(1);
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
+  await note.pressSequentially(' בערב', { delay: 20 });
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue('מגיעים מאוחר בערב');
+  await expect(money(page)).toContainText('שולם₪1,200');
+});
+
+test('the card’s "סגירה" asks before dropping a payment typed in and not saved', async ({ page }) => {
+  await fakeConsole(page);
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('250');
+  page.once('dialog', (d) => d.dismiss());
+  await page.locator('#booking-card [data-card="close"]').click();
+  await expect(page.locator('#pay-amount')).toHaveValue('250');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#booking-card [data-card="close"]').click();
+  await expect(page.locator('#card-money')).toHaveCount(0);
 });
 
 test('opening a card asks before dropping a payment typed in and not saved, the same booking too', async ({ page }) => {
