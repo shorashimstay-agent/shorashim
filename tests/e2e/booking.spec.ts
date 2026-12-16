@@ -916,13 +916,9 @@ test('Q: the internal note goes from request to booking, never to the guest; the
     const [booking] = await bookingEvents(cfg, name);
     expect(await api.console('saveNote', { id: booking.iCalUID, args: { ref, note: `${secret} 2`, shown: secret, requestId: `e2e-note2-${runTag}` } })).toMatchObject({ ok: true });
     expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-q-sum-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
-    if (guestA) {
-      const mails = await waitFor('the summaries', async () => {
-        const found = await guestA!.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
-        return found.length >= 2 ? found : null;
-      }, 180_000);
-      for (const m of mails) expect(m.text).not.toContain('סוד');
-    }
+    // The staging backend records guest emails instead of sending them (apps-script/src/Mail.js).
+    const mails = await mailbox(cfg, ref, isSummary(ref), 2);
+    for (const m of mails) expect(m.text + m.html).not.toContain('סוד');
     expect(JSON.stringify(await api.availability())).not.toContain('סוד');
   });
   await test.step('Q3: the history, flushed to the tab, lists every step in order and holds no note text or address', async () => {
