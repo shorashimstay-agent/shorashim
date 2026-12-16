@@ -17,6 +17,7 @@ import path from 'node:path';
 import { loadEnv } from 'vite';
 import { snapshotCsvUrl, staging } from '../tests/e2e/lib/env';
 import { ROOT } from '../tests/e2e/lib/runfiles';
+import { stamp } from './e2e-stamps';
 
 export const OUT_DIR = '.e2e-dist';
 const HASH_FILE = path.join(ROOT, '.e2e-build-hash');
@@ -66,7 +67,11 @@ export function siteHash(): string {
 }
 
 async function build(): Promise<number> {
+  // Measurement only (scripts/e2e-stamps.ts): which caller, and how long hashing and building took.
+  const who = process.env.E2E_SITE_CALLER || 'webServer';
+  stamp(`e2e-site (${who}): started`);
   const hash = siteHash();
+  stamp(`e2e-site (${who}): inputs hashed`);
   const built = fs.existsSync(path.join(ROOT, OUT_DIR, 'index.html'));
   if (built && fs.existsSync(HASH_FILE) && fs.readFileSync(HASH_FILE, 'utf8').trim() === hash) {
     console.log(`[e2e-site] ${OUT_DIR} is up to date (${hash.slice(0, 12)}): no build`);
@@ -90,6 +95,7 @@ async function build(): Promise<number> {
   if (status !== 0) return status;
   // Written only now: an interrupted or failed build is always redone.
   fs.writeFileSync(HASH_FILE, hash + '\n');
+  stamp(`e2e-site (${who}): built`);
   console.log(`[e2e-site] built ${OUT_DIR} in ${Math.round((Date.now() - started) / 1000)} s (${hash.slice(0, 12)})`);
   return 0;
 }

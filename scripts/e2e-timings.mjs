@@ -6,7 +6,9 @@
 // - the run's records next to it (--dir, default the report's folder): records.jsonl (every backend
 //   call with the staging answer's `_t`: lock wait and hold, replays, reCAPTCHA; every poll's count
 //   and time), ring.jsonl (trigger runs' locks, mirror rebuilds and skips, reCAPTCHA scores, from the
-//   testTimings hook), flush.jsonl (the background flusher), counts.json (drops, from teardown).
+//   testTimings hook), flush.jsonl (the background flusher), counts.json (drops, from teardown),
+//   stamps.tsv (wall-clock stamps of e2e.sh's steps, Playwright's phases, the web server and the
+//   flusher: scripts/e2e-stamps.ts), printed as a timeline that accounts for the time outside the tests.
 // Budget (phase 1): any test over 60 s and a total over 30 min are flagged; warnings, never a failure.
 // Usage: node scripts/e2e-timings.mjs [report.json] [--dir=.e2e-timings] [--min=20] [--deploy=s] [--build=s] [--whole=s]
 import fs from 'node:fs';
@@ -110,6 +112,75 @@ const whole = Number(opt('whole', '')) * 1000;
 const deploy = opt('deploy', '');
 const build = opt('build', '');
 if (whole) console.log(`whole e2e.sh run ${s1(whole)} s; staging deploy ${deploy || '?'} s; site build, beside the deploy, ${build || '?'} s`);
+
+// ---- Timeline: every stamp, with its offset from e2e.sh's start and the time since the stamp before
+const stamps = (() => {
+  try {
+    return fs
+      .readFileSync(path.join(dir, 'stamps.tsv'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const i = l.indexOf('\t');
+        return { ms: Number(l.slice(0, i)) * 1000, label: l.slice(i + 1) };
+      })
+      .filter((x) => Number.isFinite(x.ms))
+      .sort((a, b) => a.ms - b.ms);
+  } catch {
+    return [];
+  }
+})();
+const stampAt = (prefix) => stamps.find((x) => x.label.startsWith(prefix))?.ms;
+if (stamps.length) {
+  const t0 = stamps[0].ms;
+  console.log('\ntimeline (s from e2e.sh start | s since the previous stamp)');
+  let prev = t0;
+  for (const x of stamps) {
+    console.log(`${sec(x.ms - t0)} | ${sec(x.ms - prev)}  ${x.label}`);
+    prev = x.ms;
+  }
+  const span = (from, to) => {
+    const a = stampAt(from);
+    const b = stampAt(to);
+    return a !== undefined && b !== undefined ? b - a : undefined;
+  };
+  const parts = [
+    ['e2e.sh start to the deploy', 'e2e.sh: starts', 'e2e.sh: staging deploy starts'],
+    ['staging deploy', 'e2e.sh: staging deploy starts', 'e2e.sh: staging deploy done'],
+    ['deploy done to playwright started (build wait, flusher start)', 'e2e.sh: staging deploy done', 'e2e.sh: playwright starts'],
+    ['npx and config load (to the reporters)', 'e2e.sh: playwright starts', 'playwright: reporters created'],
+    ['reporters to the web server command (its url check first)', 'playwright: reporters created', 'webServer: command starts'],
+    ['web server: e2e-site build check', 'webServer: command starts', 'webServer: vite preview starts'],
+    ['vite preview start to onBegin (url wait, test loading)', 'webServer: vite preview starts', 'playwright: onBegin'],
+    ['onBegin to the first test (worker start)', 'playwright: onBegin', 'playwright: first test begins'],
+    ['first test to last test end', 'playwright: first test begins', 'playwright: last test ends'],
+    ['last test end to onEnd (worker and web server stop)', 'playwright: last test ends', 'playwright: onEnd ('],
+    ['onEnd: reporters (list, HTML, JSON)', 'playwright: onEnd (', 'playwright: onEnd done'],
+    ['reporters done to process exit', 'playwright: onEnd done', 'playwright: process exit'],
+    ['process exit to e2e.sh seeing it', 'playwright: process exit', 'e2e.sh: playwright exited'],
+    ['playwright exited to the trap', 'e2e.sh: playwright exited', 'trap: entered'],
+    ['trap: stop and wait for the flusher and build', 'trap: entered', 'trap: children waited for'],
+    ['trap: copies', 'trap: children waited for', 'trap: files copied'],
+  ];
+  console.log('  spans:');
+  for (const [what, a, b] of parts) {
+    const ms = span(a, b);
+    if (ms !== undefined) console.log(`  ${sec(ms)} s  ${what}`);
+  }
+  const outside = span('e2e.sh: starts', 'trap: files copied');
+  const pwClock = span('playwright: reporters created', 'playwright: onEnd (');
+  const dep = span('e2e.sh: staging deploy starts', 'e2e.sh: staging deploy done');
+  if (outside !== undefined && pwClock !== undefined) {
+    console.log(`  e2e.sh to the summary ${s1(outside)} s (wall) = Playwright's run ${s1(pwClock)} s + deploy ${s1(dep ?? 0)} s + the rest ${s1(outside - pwClock - (dep ?? 0))} s (the spans above outside both)`);
+  }
+  // Playwright's durations (the report's, every test's and step's) are monotonic; the stamps are wall.
+  const clocks = stamps.map((x) => /([\d.]+) s monotonic, ([\d.]+) s wall/.exec(x.label)).find(Boolean);
+  if (clocks) {
+    const mono = Number(clocks[1]);
+    const wall = Number(clocks[2]);
+    console.log(`  clocks: Playwright's run ${s1(mono * 1000)} s monotonic, ${s1(wall * 1000)} s wall: the monotonic clock ran ${(((wall - mono) / wall) * 100).toFixed(1)}% slow, so test and step times below are that much under wall time`);
+  }
+}
 const byProject = new Map();
 for (const t of tests) byProject.set(t.project, (byProject.get(t.project) ?? 0) + t.ms);
 console.log('\nper phase (project)');
@@ -240,28 +311,96 @@ if (scores.length) {
 }
 
 // ---- Trigger runs and mirror rebuilds (the timings ring)
+// Records carry `t` (when written, ms), `web` (a web call, else a trigger run), `seq` (the ring's
+// counter; -1 when written without its lock). Rebuild and skip records also carry `waitMs` (the mirror
+// mutex wait) and `execMs` (the execution's time so far) since phase 2 step 0; older records lack them.
 if (ring.length) {
   const locks = new Map();
-  const rebuilds = new Map();
-  let skipped = 0;
   for (const r of ring) {
-    if (r.kind === 'lock') {
-      const o = locks.get(r.where) ?? { n: 0, w: 0, h: 0, failed: 0 };
-      o.n++;
-      o.w += r.waitMs ?? 0;
-      o.h += r.heldMs ?? 0;
-      if (r.failed) o.failed++;
-      locks.set(r.where, o);
-    } else if (r.kind === 'rebuild') {
-      const o = rebuilds.get(r.why) ?? { n: 0, ms: 0, failed: 0 };
-      o.n++;
-      o.ms += r.ms ?? 0;
-      if (!r.ok) o.failed++;
-      rebuilds.set(r.why, o);
-    } else if (r.kind === 'mirror.skipped') skipped++;
+    if (r.kind !== 'lock') continue;
+    const o = locks.get(r.where) ?? { n: 0, w: 0, h: 0, failed: 0 };
+    o.n++;
+    o.w += r.waitMs ?? 0;
+    o.h += r.heldMs ?? 0;
+    if (r.failed) o.failed++;
+    locks.set(r.where, o);
   }
-  console.log(`\ntimings ring (approximate: ${ring.length} record(s) kept): mirror.skipped ${skipped}`);
-  for (const [why, o] of rebuilds) console.log(`  rebuild "${why}": ${o.n}, avg ${s1(o.ms / o.n)} s${o.failed ? `, ${o.failed} not ok` : ''}`);
+  // The run's window: Playwright's clock (the stamps, else the report).
+  const pwStart = Date.parse(report.stats?.startTime ?? '') || stampAt('playwright: reporters created');
+  const pwEnd = stampAt('playwright: onEnd (') ?? pwStart + total;
+  const inRun = Number.isFinite(pwStart) && pwEnd > pwStart ? ring.filter((r) => r.t >= pwStart && r.t <= pwEnd) : ring;
+  const windowMs = Number.isFinite(pwStart) && pwEnd > pwStart ? pwEnd - pwStart : 0;
+  const seqs = inRun.map((r) => r.seq).filter((q) => typeof q === 'number' && q >= 0).sort((a, b) => a - b);
+  const lost = seqs.length ? seqs[seqs.length - 1] - seqs[0] + 1 - new Set(seqs).size : 0;
+  console.log(`\ntimings ring: ${ring.length} record(s) kept, ${inRun.length} inside the run${windowMs ? ` (${s1(windowMs)} s)` : ''}; ${lost} lost to a wrapped ring between flusher reads${lost ? ' (figures below are low)' : ''}`);
+
+  const rebuilds = inRun.filter((r) => r.kind === 'rebuild');
+  const skips = inRun.filter((r) => r.kind === 'mirror.skipped');
+  const where = (r) => (r.web ? 'web' : 'trigger');
+  const sum = (xs, f) => xs.reduce((a, x) => a + (f(x) ?? 0), 0);
+  const hasWait = (r) => typeof r.waitMs === 'number';
+  console.log(`  mirror rebuilds: ${rebuilds.length}, ${s1(sum(rebuilds, (r) => r.ms))} s rebuilding; mutex waits before them ${s1(sum(rebuilds, (r) => r.waitMs))} s${rebuilds.some((r) => !hasWait(r)) ? ' (not recorded on older records)' : ''}`);
+  const byWhy = new Map();
+  for (const r of rebuilds) {
+    const k = `${r.why}|${where(r)}`;
+    const o = byWhy.get(k) ?? { n: 0, ms: 0, wait: 0, failed: 0 };
+    o.n++;
+    o.ms += r.ms ?? 0;
+    o.wait += r.waitMs ?? 0;
+    if (!r.ok) o.failed++;
+    byWhy.set(k, o);
+  }
+  for (const [k, o] of [...byWhy].sort((a, b) => b[1].ms - a[1].ms)) {
+    const [why, w] = k.split('|');
+    console.log(`    rebuild "${why}" (${w}): ${o.n}, ${s1(o.ms)} s, avg ${s1(o.ms / o.n)} s, waited ${s1(o.wait)} s${o.failed ? `, ${o.failed} not ok` : ''}`);
+  }
+  // A skip waited 30 s for the mutex and gave up; older records lack waitMs, so 30 s is assumed.
+  const skipWait = (r) => (hasWait(r) ? r.waitMs : 30000);
+  const bySkip = new Map();
+  for (const r of skips) {
+    const k = `${r.why}|${where(r)}`;
+    const o = bySkip.get(k) ?? { n: 0, wait: 0 };
+    o.n++;
+    o.wait += skipWait(r);
+    bySkip.set(k, o);
+  }
+  console.log(`  mirror.skipped: ${skips.length}, ${s1(sum(skips, skipWait))} s waiting for the mutex${skips.some((r) => !hasWait(r)) ? ' (30 s assumed where not recorded)' : ''}`);
+  for (const [k, o] of [...bySkip].sort((a, b) => b[1].n - a[1].n)) {
+    const [why, w] = k.split('|');
+    console.log(`    skipped "${why}" (${w}): ${o.n}, waited ${s1(o.wait)} s`);
+  }
+
+  // Trigger runtime (the staging account's triggers share 90 min a day). A mirror trigger run's
+  // execMs, written at its rebuild or skip, is about its whole run (refreshMirrors_ is its last step;
+  // armReminderTrigger runs inside onMirrorsDue before it). Without execMs: rebuild + wait. Other
+  // trigger runs are counted by their script lock only, so the total is a lower bound.
+  const mirrorRuns = [...rebuilds, ...skips].filter((r) => !r.web);
+  const runMs = (r) => (typeof r.execMs === 'number' ? r.execMs : (r.kind === 'rebuild' ? (r.ms ?? 0) : 0) + (r.kind === 'rebuild' ? (r.waitMs ?? 0) : skipWait(r)));
+  const mirrorMs = sum(mirrorRuns, runMs);
+  const haveExec = mirrorRuns.some((r) => typeof r.execMs === 'number');
+  const otherLocks = inRun.filter((r) => r.kind === 'lock' && !r.web && !(haveExec && r.where === 'armReminderTrigger'));
+  const otherMs = sum(otherLocks, (r) => (r.waitMs ?? 0) + (r.heldMs ?? 0));
+  const webMirrorMs = sum([...rebuilds, ...skips].filter((r) => r.web), runMs);
+  const trig = mirrorMs + otherMs;
+  console.log(`  trigger runtime, estimated: ${s1(trig)} s = mirror trigger runs ${s1(mirrorMs)} s (${mirrorRuns.length}${haveExec ? ', from execMs' : ', rebuild + wait only'}) + other trigger runs' script lock ${s1(otherMs)} s (${otherLocks.length}; a lower bound)`);
+  if (trig) console.log(`    ${((trig / 1000 / 60 / 90) * 100).toFixed(1)}% of the 90 min/day trigger quota; about ${Math.floor((90 * 60_000) / trig)} such run(s) a day, before the timer's own runs`);
+  console.log(`  in web calls instead (testRefreshMirrors, pruneDecisions…): ${s1(webMirrorMs)} s of rebuilds and mutex waits`);
+  if (trig > 25 * 60_000) warnings.push(`estimated trigger runtime ${s1(trig)} s, over 25 min per run`);
+
+  // The mutex's busy fraction: the union of rebuild intervals [t - ms, t] over the run's window.
+  if (windowMs && rebuilds.length) {
+    const iv = rebuilds.map((r) => [Math.max(pwStart, r.t - (r.ms ?? 0)), Math.min(pwEnd, r.t)]).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
+    let busy = 0;
+    let [ca, cb] = iv[0] ?? [0, 0];
+    for (const [a, b] of iv.slice(1)) {
+      if (a > cb) {
+        busy += cb - ca;
+        [ca, cb] = [a, b];
+      } else cb = Math.max(cb, b);
+    }
+    busy += cb - ca;
+    console.log(`  mirror mutex busy ${s1(busy)} s of the run's ${s1(windowMs)} s: ${((busy / windowMs) * 100).toFixed(0)}%`);
+  }
   for (const [where, o] of [...locks].sort((a, b) => b[1].h - a[1].h)) console.log(`  trigger lock ${where}: ${o.n}, wait ${s1(o.w)} s, held ${s1(o.h)} s${o.failed ? `, ${o.failed} not taken` : ''}`);
 }
 

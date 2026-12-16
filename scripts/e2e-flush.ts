@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import { webApp } from '../tests/e2e/lib/backend';
 import { staging } from '../tests/e2e/lib/env';
 import { FLUSH_PAUSE_FILE, writeTimingFile } from '../tests/e2e/lib/runfiles';
+import { stamp } from './e2e-stamps';
 
 const api = webApp(staging);
 const everyMs = Number(process.argv[2] || 60) * 1000;
@@ -39,9 +40,19 @@ async function tick(): Promise<void> {
   }
 }
 
-process.on('SIGTERM', () => process.exit(0));
-process.on('SIGINT', () => process.exit(0));
+// The stamps (scripts/e2e-stamps.ts) say when it was ready and when it was told to stop, and whether a
+// tick was running then.
+let ticking = false;
+const stop = (signal: string) => {
+  stamp(`flusher: ${signal}${ticking ? ' during a tick' : ''}, exits`);
+  process.exit(0);
+};
+process.on('SIGTERM', () => stop('SIGTERM'));
+process.on('SIGINT', () => stop('SIGINT'));
+stamp('flusher: loaded, first tick in ' + everyMs / 1000 + ' s');
 for (;;) {
   await new Promise((r) => setTimeout(r, everyMs));
+  ticking = true;
   await tick();
+  ticking = false;
 }

@@ -16,6 +16,9 @@ const PORT = 4173;
 // scripts/e2e-site.ts builds it (only when its inputs changed) with those VITE_* values.
 const executablePath = process.env.E2E_CHROME || undefined;
 
+/** A shell step that appends a timing stamp to $E2E_STAMPS when set (scripts/e2e-stamps.ts's format), else does nothing. */
+const shellStamp = (label: string) => `{ [ -z "$E2E_STAMPS" ] || printf '%s\\t%s\\n' "$(date +%s.%N)" '${label}' >> "$E2E_STAMPS"; }`;
+
 export default defineConfig({
   testDir: 'tests/e2e',
   workers: 1,
@@ -23,7 +26,16 @@ export default defineConfig({
   timeout: 10 * 60_000,
   expect: { timeout: 30_000 },
   // The JSON report keeps every test's steps, which scripts/e2e-timings.mjs summarises (scripts/e2e.sh).
-  reporter: smoke ? [['list'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }], ['json', { outputFile: '.e2e-timings/last.json' }]],
+  // scripts/e2e-stamps.ts, first and last, stamps the run's phases when scripts/e2e.sh sets E2E_STAMPS.
+  reporter: smoke
+    ? [['list'], ['html', { open: 'never' }]]
+    : [
+        ['./scripts/e2e-stamps.ts', { role: 'first' }],
+        ['list'],
+        ['html', { open: 'never' }],
+        ['json', { outputFile: '.e2e-timings/last.json' }],
+        ['./scripts/e2e-stamps.ts', { role: 'last' }],
+      ],
   use: {
     locale: 'he-IL',
     timezoneId: 'Asia/Jerusalem',
@@ -56,8 +68,9 @@ export default defineConfig({
   webServer: smoke
     ? undefined
     : {
-        // Builds only when the site's inputs changed (scripts/e2e-site.ts), then serves the build.
-        command: `npx tsx scripts/e2e-site.ts build && npx vite preview --outDir .e2e-dist --port ${PORT} --strictPort`,
+        // Builds only when the site's inputs changed (scripts/e2e-site.ts), then serves the build. The
+        // stamps (only with E2E_STAMPS, from scripts/e2e.sh) time the two steps for the summary.
+        command: `${shellStamp('webServer: command starts')} && npx tsx scripts/e2e-site.ts build && ${shellStamp('webServer: vite preview starts')} && npx vite preview --outDir .e2e-dist --port ${PORT} --strictPort`,
         url: `http://localhost:${PORT}`,
         reuseExistingServer: false,
         timeout: 5 * 60_000,

@@ -611,11 +611,12 @@ function refreshAvailabilitySnapshot_() {
  * missed.
  */
 function refreshMirrors_(why) {
+  var asked = Date.now();
   var mutex = acquireRefreshMutex_(30000);
   if (!mutex) {
     console.error('mirror refresh skipped: another one is still running');
     countLogNoise_('mirror.skipped');
-    timingRecord_({ kind: 'mirror.skipped', why: why || '' });
+    timingRecord_({ kind: 'mirror.skipped', why: why || '', waitMs: Date.now() - asked, execMs: timingExecMs_() });
     return;
   }
   try {
@@ -639,7 +640,7 @@ function refreshMirrors_(why) {
       PropertiesService.getScriptProperties().setProperties({ [FULL_REFRESH_KEY]: String(started), [SNAPSHOT_FROM_KEY]: data.from });
     }
     logEvent_('mirror.rebuild', { ok: ok, ms: Date.now() - started, why: why || '' }, 'system');
-    timingRecord_({ kind: 'rebuild', why: why || '', ok: ok, ms: Date.now() - started });
+    timingRecord_({ kind: 'rebuild', why: why || '', ok: ok, ms: Date.now() - started, waitMs: started - asked, execMs: timingExecMs_() });
     return ok && !!data;
   } finally {
     releaseRefreshMutex_(mutex);
