@@ -87,7 +87,7 @@ function paidByEvent_() {
   Object.keys(byEvent).forEach(function (id) {
     paid[id] = paidOf(byEvent[id]);
   });
-  return { paid: paid, has: byEvent };
+  return { paid: paid };
 }
 
 /** Whether a booking event can take payments: a website booking or a console (phone, manual) one. */
@@ -280,7 +280,7 @@ function voidPayment_(id, args) {
 
 /**
  * The card's payments: the rows, and the money they give (a booking's balance and status, or a
- * cancelled booking's fee, credit and label). A failed read gives `paymentsError` and nothing else, so
+ * cancelled booking's fee, what is paid and the credit). A failed read gives `paymentsError` and nothing else, so
  * the card shows no label, balance or form.
  */
 function cardPayments_(card, target) {
