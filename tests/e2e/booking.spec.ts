@@ -6,7 +6,6 @@ import {
   bookingEvents,
   bookingRows,
   cancellationRows,
-  cleanup,
   guestA,
   guestB,
   heDate,
@@ -19,11 +18,15 @@ import {
   isSummary,
   mailbox,
   mailboxNow,
+  GVIZ_POLL,
   paymentRows,
   randomPhone,
+  refreshMirrors,
   requestEvents,
   requestRows,
+  SHEETS_POLL,
   snapshot,
+  timingOf,
   waitFor,
   webApp,
 } from './lib/backend';
@@ -31,12 +34,14 @@ import { e2e, pricesCsvUrl, runId, runTag, staging as cfg } from './lib/env';
 import { parseCsv } from '../../src/lib/csv';
 import { buildPriceList, checkPriceList, estimatePrice, quoteStay } from '../../shared/rules.js';
 import { decisionFrame, isSelectable, openDecision, isShownBooked, openBooking, pickInBar, recaptchaToken, submitBooking } from './lib/site';
+import { fileBase } from './lib/slots';
 
 const api = webApp(cfg);
 
-// Every scenario gets its own nights, 5 days apart, starting at a random day 245–280 days ahead, so
-// the last slot (16) and its nights stay inside the 365-day booking window (at most day 364).
-const base = addDays(israelToday(), 245 + Math.floor(Math.random() * 36));
+// Every scenario gets its own nights, 5 days apart, from this file's window: a day 245–280 days after
+// the run date, fixed per run (tests/e2e/lib/windows.js), so the last slot (16) and its nights stay
+// inside the 365-day booking window (at most day 364).
+const base = fileBase('booking.spec.ts');
 const LAST_SLOT = 16;
 const slot = (i: number) => {
   if (i > LAST_SLOT) throw new Error(`slot ${i} is past LAST_SLOT; raise it only if it stays within the booking window`);
@@ -60,12 +65,16 @@ async function free(date: string[]): Promise<boolean> {
   return date.every((d) => !a.blocked.includes(d));
 }
 
-/** Waits until the public snapshot (what the site reads first) agrees about `dates`. */
+/**
+ * Waits until the public snapshot (what the site reads first) agrees about `dates`. After a request or
+ * a decision the caller forces the rebuild first (refreshMirrors); this poll then covers only gviz's
+ * cache of the published CSV.
+ */
 function snapshotShows(dates: string[], shouldBlock: boolean) {
   return waitFor(`snapshot ${shouldBlock ? 'blocks' : 'frees'} ${dates.join(',')}`, async () => {
     const s = await snapshot(cfg);
     return dates.every((d) => s.blocked.includes(d) === shouldBlock);
-  }, 240_000, 10_000);
+  }, 240_000, GVIZ_POLL);
 }
 
 async function postRequest(page: Page, fields: Record<string, unknown>) {
@@ -82,18 +91,16 @@ async function onlyRequestEvent(name: string) {
   return events[0];
 }
 
+// The pin is this file's: idempotent, so a worker restarted after a failure pins again. Earlier runs'
+// leftovers are swept by the global setup and this run's data by the global teardown
+// (tests/e2e/global.setup.ts, global.teardown.ts), once per run.
 test.beforeAll(async () => {
   expect(await api.setPrices(pricesFile)).toMatchObject({ ok: true, version: pricesFile.version });
-  const leftovers = await cleanup(cfg);
-  if (leftovers.length) console.log(`[P3] removed leftovers from earlier runs:\n  ${leftovers.join('\n  ')}`);
 });
 
+// Unpinned again, so console.spec.ts's price checks (O10, O16) read the real published list.
 test.afterAll(async () => {
   await api.setPrices(null);
-  const log = await cleanup(cfg, runTag);
-  console.log(`[C] cleanup for ${runTag}: ${log.length} item(s)`);
-  const left = log.filter((l) => l.startsWith('LEFT OVER'));
-  if (left.length) console.warn(`[C] not cleaned (the next run's preflight removes them):\n  ${left.join('\n  ')}`);
 });
 
 test('P: preflight — accounts, staging backend and triggers', async () => {
@@ -106,6 +113,11 @@ test('P: preflight — accounts, staging backend and triggers', async () => {
   const diag = await api.diag();
   expect(diag.error).toBeUndefined();
   expect(diag.triggers).toEqual(expect.arrayContaining(['onSheetEdit:ON_EDIT', 'onSnapshotTimer:CLOCK']));
+  // MailApp is authorised for the script: the quota can only be read when it is (R3's check, made
+  // here once: diag holds the script lock and rebuilds both mirrors).
+  expect(typeof diag.mailQuota, 'MailApp authorised').toBe('number');
+  expect(diag.mailQuota).toBeGreaterThanOrEqual(0);
+  expect(diag.testHooks).toBe(true);
   console.log(`[P2] staging triggers: ${diag.triggers.join(', ')}; timings: availability ${diag.availabilityMs}ms, snapshot ${diag.snapshotWriteMs}ms, admin sheet ${diag.adminSheetSyncMs}ms`);
 });
 
@@ -160,11 +172,7 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
     expect(JSON.parse(props.request)).toMatchObject({ ref, name, stayType: 'couple', checkIn, checkOut, adults: 2, email: e2e.guestA.email });
   });
   await test.step('R3: owner email with the details and a link to the request in the console', async () => {
-    // MailApp is authorised for the script: the quota can only be read when it is.
-    const { mailQuota, testHooks } = await api.diag();
-    expect(typeof mailQuota, 'MailApp authorised').toBe('number');
-    expect(mailQuota).toBeGreaterThanOrEqual(0);
-    expect(testHooks).toBe(true);
+    // That MailApp is authorised (diag's mailQuota) and the test hooks are on is checked once, in P.
     const n = await capturedOwnerNotification(cfg, ref);
     expect(n.mail.to).toBe(cfg.notifyEmail ?? cfg.ownerEmail);
     expect(n.mail.subject).toBe(`בקשת הזמנה ${ref}: ${heDate(checkIn)}–${heDate(checkOut)} · ${name}`);
@@ -179,12 +187,14 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
   });
   await test.step('R4: the nights are held in the web app, the snapshot and the picker', async () => {
     expect(await blocked(stay)).toBe(true);
+    // The rebuild the request queued, forced now (E5 waits for the trigger itself, unaided).
+    await refreshMirrors(cfg);
     await snapshotShows(stay, true);
     await openBooking(page);
     for (const d of stay) expect(await isShownBooked(page, d)).toBe(true);
   });
   await test.step('R5: the admin sheet lists the pending request', async () => {
-    const row = await waitFor('admin sheet row', async () => (await requestRows(cfg)).find((r) => r.ref === ref), 180_000);
+    const row = await waitFor('admin sheet row', async () => (await requestRows(cfg)).find((r) => r.ref === ref), 180_000, SHEETS_POLL);
     expect(row.status).toBe('ממתינה – התאריכים שמורים');
     expect(row.name).toBe(name);
     expect(row.confirm).toBe(false);
@@ -219,8 +229,9 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
     expect(writes.filter((w) => w.sendUpdates !== 'none'), 'no other notice').toHaveLength(1);
   });
   await test.step('E5: the admin sheet shows it approved and lists the booking', async () => {
-    await waitFor('approved row', async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status === 'אושרה ✓'), 240_000);
-    await waitFor('booking row', async () => (await bookingRows(cfg)).find((r) => r.ref === ref), 60_000);
+    // The suite's one check that the queued trigger rebuilds the sheet unaided: no forced refresh here.
+    await waitFor('approved row', async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status === 'אושרה ✓'), 240_000, SHEETS_POLL);
+    await waitFor('booking row', async () => (await bookingRows(cfg)).find((r) => r.ref === ref), 60_000, SHEETS_POLL);
   });
   await test.step('E6: the nights stay blocked', async () => {
     expect(await blocked(stay)).toBe(true);
@@ -296,12 +307,15 @@ test('D: owner declines from the email; the nights open again and the guest gets
     expect(await requestEvents(cfg, name)).toHaveLength(0);
     expect(await bookingEvents(cfg, name)).toHaveLength(0);
     await waitFor('nights freed in the web app', () => free([checkIn]), 150_000);
+    // The rebuild the decline queued, forced now; it rewrites the admin sheet too (D3).
+    await refreshMirrors(cfg);
     await snapshotShows([checkIn], false);
     // No email recorded for him in the staging mailbox.
     expect(await mailboxNow(cfg, ref, (m) => m.to.includes(e2e.guestB.email))).toHaveLength(0);
   });
   await test.step('D3: the admin sheet shows it declined', async () => {
-    await waitFor('declined row', async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status === 'נדחתה ✗'), 240_000);
+    // Rebuilt by D2's forced refresh; the poll covers the Sheets API's read-after-write lag.
+    await waitFor('declined row', async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status === 'נדחתה ✗'), 240_000, SHEETS_POLL);
   });
 });
 
@@ -315,15 +329,19 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
     const fired = await waitFor('reminder scheduled', async () => {
       const res = (await api.fireHoldReminder(ref)) as { ok: boolean };
       return res.ok && res;
-    }, 120_000, 10_000);
+    }, 120_000, 5_000);
     expect(fired.ok).toBe(true);
   });
   await test.step('H2: the guest is sent it, in Hebrew, with the number and the request, once', async () => {
     // Recorded by the staging backend instead of sent (apps-script/src/Mail.js).
     const mails = await mailbox(cfg, ref, isHoldReminder(ref), 1, 180_000);
     expect(mails).toHaveLength(1);
-    // Once: no second copy is recorded in the next 30 seconds either.
-    await new Promise((r) => setTimeout(r, 30_000));
+    // Once: the reminder, fired again, finds its email marked sent and sends nothing more. The first
+    // send was recorded before its hook answered (Reminders.js), so this is a definite check.
+    const event = await waitFor('request event', async () => (await requestEvents(cfg, ref, { exact: false }))[0], 60_000);
+    const again = await api.fireHoldReminder(ref);
+    expect(again.ok).toBe(true);
+    expect(again.state?.[event.iCalUID]?.email, 'the reminder is marked sent').toBe('sent');
     expect(await mailboxNow(cfg, ref, isHoldReminder(ref))).toHaveLength(1);
     expect(mails[0].to).toBe(e2e.guestA.email);
     expect(mails[0].subject).toContain('התאריכים שמורים עבורך עד');
@@ -333,21 +351,26 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
   });
   await test.step('H3: the request is declined, so no later scenario finds it', async () => {
     // Left pending, its description ("הערכת מחיר") matched G9's calendar search for "מחיר".
-    const event = await waitFor('request event', async () => (await requestEvents(cfg, ref))[0], 60_000);
+    const event = await waitFor('request event', async () => (await requestEvents(cfg, ref, { exact: false }))[0], 60_000);
     expect(await api.decide('decline', event.iCalUID)).toMatchObject({ ok: true });
   });
 });
 
-/** Waits for the request's pending row, then makes the owner's edit and fires the real onSheetEdit. */
+/**
+ * Forces the rebuild the request queued, reads the request's pending row, then makes the owner's edit
+ * and fires the real onSheetEdit for that row, naming the request it read there (expectId).
+ * A mirror rebuild landing between the read and the handler may rewrite the rows: the box is then
+ * unticked (not_ticked), or the row holds another request and the handler undoes the edit (mismatch).
+ * The owner would read and tick again, and so does this, for up to 60 seconds.
+ */
 async function decideInSheet(ref: string, choice: 'אישור' | 'דחייה' | '') {
-  // A mirror refresh landing between the edit and the handler rewrites the row and unticks the box,
-  // just as it would for a person; the owner would tick again, and so does this.
-  for (let attempt = 1; ; attempt++) {
-    const row = await waitFor(`admin sheet row for ${ref}`, async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status.startsWith('ממתינה')), 180_000);
+  await refreshMirrors(cfg);
+  const until = Date.now() + 60_000;
+  for (;;) {
+    const row = await waitFor(`admin sheet row for ${ref}`, async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status.startsWith('ממתינה')), 180_000, SHEETS_POLL);
     await owner.setValues(cfg.adminSheetId, `בקשות!N${row.row}:O${row.row}`, [[choice, true]]);
-    const fired = await api.fireSheetEdit(row.row);
-    const handled = !choice || !(await requestRows(cfg)).some((r) => r.ref === ref && r.status.startsWith('ממתינה'));
-    if (handled || attempt === 3) return { row, fired };
+    const fired = await api.fireSheetEdit(row.row, row.id);
+    if (!['not_ticked', 'mismatch', 'no_id'].includes(fired.branch) || Date.now() > until) return { row, fired };
   }
 }
 
@@ -358,6 +381,7 @@ test('S1: owner approves from the admin sheet', async ({ page }) => {
   const ref = await submitBooking(page, { stayType: 'wedding_night', checkIn, checkOut, adults: 2, name, phone: randomPhone(), email: e2e.guestA.email });
   const { fired } = await decideInSheet(ref, 'אישור');
   expect(fired.ok).toBe(true);
+  expect(fired.branch).toBe('decided');
 
   expect(await requestEvents(cfg, name)).toHaveLength(0);
   const [booking] = await bookingEvents(cfg, name);
@@ -380,12 +404,14 @@ test('S3 + S2: ticking ביצוע without an action does nothing; then the owner
 
   await test.step('S3: ביצוע with no פעולה is unticked and nothing changes', async () => {
     const { row, fired } = await decideInSheet(ref, '');
+    expect(fired.branch, 'no action chosen: unticked, nothing decided').toBe('no_action');
     expect(fired.confirmTicked).toBe(false);
     expect(await requestEvents(cfg, name)).toHaveLength(1);
     expect((await requestRows(cfg)).find((r) => r.row === row.row)?.ref).toBe(ref);
   });
   await test.step('S2: דחייה + ביצוע declines it', async () => {
-    await decideInSheet(ref, 'דחייה');
+    const { fired } = await decideInSheet(ref, 'דחייה');
+    expect(fired.branch).toBe('decided');
     expect(await requestEvents(cfg, name)).toHaveLength(0);
     expect(await bookingEvents(cfg, name)).toHaveLength(0);
     expect((await requestRows(cfg)).find((r) => r.ref === ref)?.status).toBe('נדחתה ✗');
@@ -626,14 +652,14 @@ test('G10: the web app publishes the prices sheet, and follows a hand edit', asy
   const original = Number(rows[row - 1][2]);
   try {
     expect((await api.diag()).pricesVersion).toBe(start.version);
-    await waitFor('the published tab serves the web app\'s version', async () => (await publishedList())?.version === start.version, 120_000, 10_000);
+    await waitFor('the published tab serves the web app\'s version', async () => (await publishedList())?.version === start.version, 120_000, GVIZ_POLL);
     // The owner edits the sheet by hand. Sheets API writes may not fire the change trigger, so the
     // test fires it as the Sheets UI would; a real trigger run as well does no harm.
     await owner.setValues(cfg.pricesSheetId!, `מחירים!C${row}`, [[original + 7]]);
     const edited = await api.firePriceEdit();
     expect(edited.version).not.toBe(start.version);
     expect((await api.diag()).pricesVersion).toBe(edited.version);
-    await waitFor('the published tab follows the edit', async () => (await publishedList())?.base.perNight === original + 7, 120_000, 10_000);
+    await waitFor('the published tab follows the edit', async () => (await publishedList())?.base.perNight === original + 7, 120_000, GVIZ_POLL);
     const state = await api.priceState();
     expect(state.status).toMatchObject({ valid: true });
     expect(state.pending.items.length, 'a hand edit is recorded for the owner\'s email').toBeGreaterThan(0);
@@ -660,10 +686,10 @@ test('G15: a deleted published tab comes back under the same gid, and gviz serve
     // gviz returns the whole cell at the size cap the web app keeps to (PUBLISHED_MAX_CHARS).
     const big = 'x'.repeat(45_000);
     await owner.setValues(cfg.pricesSheetId!, `'מחירון פעיל'!A1`, [[big]]);
-    await waitFor('gviz serves the whole 45,000-character cell', async () => (await cellOf()).length === big.length, 120_000, 10_000);
+    await waitFor('gviz serves the whole 45,000-character cell', async () => (await cellOf()).length === big.length, 120_000, GVIZ_POLL);
     // The web app repairs a hand edit of the published tab.
     await api.resetPrices();
-    await waitFor('the published tab is repaired', async () => (await cellOf()).includes(start.version), 120_000, 10_000);
+    await waitFor('the published tab is repaired', async () => (await cellOf()).includes(start.version), 120_000, GVIZ_POLL);
     // Someone deletes the hidden tab: it comes back with the same gid, so the site's URL still works.
     await owner.deleteTab(cfg.pricesSheetId!, gid);
     // The recreate is throttled to once a minute; the run that hits the throttle leaves it to a retry.
@@ -673,7 +699,7 @@ test('G15: a deleted published tab comes back under the same gid, and gviz serve
     }, 180_000, 20_000);
     const tab = (await owner.tabs(cfg.pricesSheetId!)).find((t) => t.sheetId === gid)!;
     expect(tab.hidden).toBe(true);
-    await waitFor('gviz serves the recreated tab', async () => (await cellOf()).includes(start.version), 120_000, 10_000);
+    await waitFor('gviz serves the recreated tab', async () => (await cellOf()).includes(start.version), 120_000, GVIZ_POLL);
   } finally {
     await api.resetPrices();
     await api.setPrices(pricesFile);
@@ -704,7 +730,7 @@ test('G16: the operator actions write and publish through real Google: apply (dr
     expect(real).toMatchObject({ ok: true, valid: true });
     expect(real.version).toBe(dry.list.version);
     expect((await api.diag()).pricesVersion).toBe(real.version);
-    await waitFor('the site sees the update', async () => (await publishedList())?.updates.some((u) => u.id === id) ?? false, 120_000, 10_000);
+    await waitFor('the site sees the update', async () => (await publishedList())?.updates.some((u) => u.id === id) ?? false, 120_000, GVIZ_POLL);
     const replay = await api.applyPrices({ upserts: [update] }, rid);
     expect(replay.version, 'a replay is a no-op').toBe(real.version);
     const rows = await owner.values(cfg.pricesSheetId!, 'מחירים!A1:I60');
@@ -827,11 +853,13 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
     const booking = (await bookingEvents(cfg, name))[0];
     // One resend, then the same click retried.
     expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
-    // A retried click (same requestId) is not another email.
-    expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
+    // A retried click (same requestId) is not another email: the backend replays the stored answer.
+    const retried = await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-${runTag}` } });
+    expect(retried).toMatchObject({ ok: true, emailed: true });
+    expect(timingOf(retried)?.replayed, 'the retry is answered from the stored result, not sent again').toBe(true);
+    // Exactly two: the approval's and the resend's. Every send is recorded before its call answers
+    // (Mail.js), so nothing can arrive later.
     await summaries(2);
-    // Settle, then count again: a third send from a broken retry would come a little later.
-    await new Promise((r) => setTimeout(r, 60_000));
     expect(await mailboxNow(cfg, ref, isSummary(ref))).toHaveLength(2);
   });
   await test.step('M5: a phone booking sends a summary only when the owner ticks it', async () => {

@@ -1,7 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { defineConfig } from '@playwright/test';
-import { snapshotCsvUrl, staging } from './tests/e2e/lib/env';
+// Importing env.ts sets E2E_RUN_ID and E2E_RUN_DATE once, here, so every worker shares them.
+import './tests/e2e/lib/env';
 import { consentState } from './tests/e2e/lib/consent';
 
 // Two targets (tests/e2e/PLAN.md):
@@ -13,11 +12,8 @@ const PORT = 4173;
 // Playwright's bundled Chromium 153 never runs requestAnimationFrame or IntersectionObserver under
 // this WSL setup (checked 2026-09-27), so the site never loads reCAPTCHA. Chrome 147 works. Use
 // E2E_CHROME (set in .env) when given, else the bundled browser.
-// The test site reads these test prices instead of a prices sheet: a CSV like the sheet's, as a data
-// URL. tests/e2e/booking.spec.ts pins the staging web app to the same prices.
-// The fixture is a published price list; the site reads it as the published tab's one cell.
-const testPricesCsv = `"${fs.readFileSync('tests/e2e/fixtures/prices.json', 'utf8').replace(/"/g, '""')}",""`;
-
+// The test site reads the suite's test prices instead of a prices sheet, and the staging backend:
+// scripts/e2e-site.ts builds it (only when its inputs changed) with those VITE_* values.
 const executablePath = process.env.E2E_CHROME || undefined;
 
 export default defineConfig({
@@ -26,7 +22,8 @@ export default defineConfig({
   retries: 0,
   timeout: 10 * 60_000,
   expect: { timeout: 30_000 },
-  reporter: [['list'], ['html', { open: 'never' }]],
+  // The JSON report keeps every test's steps, which scripts/e2e-timings.mjs summarises (scripts/e2e.sh).
+  reporter: smoke ? [['list'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }], ['json', { outputFile: '.e2e-timings/last.json' }]],
   use: {
     locale: 'he-IL',
     timezoneId: 'Asia/Jerusalem',
@@ -37,9 +34,15 @@ export default defineConfig({
     launchOptions: { executablePath },
   },
   projects: [
+    // Once per run, around the staging files: setup sweeps earlier runs and resets the staging switches,
+    // teardown removes this run's data (tests/e2e/global.setup.ts, global.teardown.ts). `--project=staging`
+    // runs both, also with a filter (-g); test:a11y skips them with --no-deps.
+    { name: 'setup', testMatch: 'global.setup.ts', teardown: 'teardown' },
+    { name: 'teardown', testMatch: 'global.teardown.ts' },
     {
       name: 'staging',
       testMatch: ['a11y.spec.ts', 'booking.spec.ts', 'console.spec.ts', 'eventlog.spec.ts'],
+      dependencies: ['setup'],
       // A saved "decline" keeps the cookie banner away (tests/e2e/lib/consent.ts).
       use: { baseURL: `http://localhost:${PORT}`, storageState: consentState([`http://localhost:${PORT}`]) },
     },
@@ -53,15 +56,10 @@ export default defineConfig({
   webServer: smoke
     ? undefined
     : {
-        command: `npm run build -- --outDir .e2e-dist --emptyOutDir && npx vite preview --outDir .e2e-dist --port ${PORT} --strictPort`,
+        // Builds only when the site's inputs changed (scripts/e2e-site.ts), then serves the build.
+        command: `npx tsx scripts/e2e-site.ts build && npx vite preview --outDir .e2e-dist --port ${PORT} --strictPort`,
         url: `http://localhost:${PORT}`,
         reuseExistingServer: false,
         timeout: 5 * 60_000,
-        env: {
-          VITE_BOOKING_API_URL: staging.webAppUrl,
-          VITE_AVAILABILITY_SNAPSHOT_URL: snapshotCsvUrl(staging),
-          VITE_RECAPTCHA_SITE_KEY: staging.recaptchaSiteKey,
-          VITE_PRICES_CSV_URL: `data:text/csv;charset=utf-8,${encodeURIComponent(testPricesCsv)}`,
-        },
       },
 });

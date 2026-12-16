@@ -1,25 +1,33 @@
 // The event log (apps-script/src/EventLog.js) against the staging backend and its Firestore project
 // (shorashim-log-staging). Scenario IDs match tests/e2e/PLAN.md §4 (L).
+import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { addDays, cleanup, israelToday, randomPhone, requestEvents, waitFor, webApp } from './lib/backend';
+import { addDays, randomPhone, requestEvents, waitFor, webApp } from './lib/backend';
 import { e2e, runTag, staging as cfg } from './lib/env';
-import { deleteLogEvents, logEvents, logEventsSince } from './lib/firestore';
+import { logEvents, logEventsSince } from './lib/firestore';
+import { FLUSH_PAUSE_FILE, TIMINGS_DIR } from './lib/runfiles';
 import { openBooking, recaptchaToken } from './lib/site';
+import { fileBase } from './lib/slots';
 
 const api = webApp(cfg);
-// Nights 60–100 days ahead, clear of console.spec.ts (110+) and booking.spec.ts (250+).
-const base = addDays(israelToday(), 60 + Math.floor(Math.random() * 40));
+// Nights from this file's window (tests/e2e/lib/windows.js): a base 60–90 days after the run date,
+// fixed per run, clear of console.spec.ts and booking.spec.ts by at least a night.
+const base = fileBase('eventlog.spec.ts');
 
 test.beforeAll(async () => {
   expect(cfg.firestore, 'booking-config.staging.json needs its firestore key').toBeTruthy();
-  // A run that crashed mid-way may have left the key "broken".
+  // scripts/e2e.sh's background flusher leaves the event log alone while this file breaks, fills and
+  // flushes it.
+  fs.mkdirSync(TIMINGS_DIR, { recursive: true });
+  fs.writeFileSync(FLUSH_PAUSE_FILE, 'eventlog.spec.ts\n');
+  // A run that crashed mid-way may have left the key "broken" (the global setup repairs it too).
   await api.eventLog('repair');
 });
 
+// The fill events and this run's data are removed by the global teardown (global.teardown.ts), which
+// also removes the pause file if this never ran.
 test.afterAll(async () => {
-  await api.eventLog('repair');
-  await deleteLogEvents(cfg, await logEvents(cfg, 'type', 'test.fill', 500));
-  await cleanup(cfg, runTag);
+  fs.rmSync(FLUSH_PAUSE_FILE, { force: true });
 });
 
 test('L1: a request and its approval are logged by ref, with none of the guest’s details', async ({ page }) => {
@@ -71,45 +79,50 @@ test('L1: a request and its approval are logged by ref, with none of the guest�
 test('L2: when Firestore is unreachable the buffer stops at its ceiling, bookings still work, and it drains afterwards', async () => {
   const since = new Date(Date.now() - 60_000).toISOString();
   await api.eventLog('break');
-  const filled = await api.eventLog('fill', 120);
-  // A timer run may flush at the same moment, so the exact numbers can vary; the ceiling cannot.
-  expect(filled.status.buffered).toBeLessThanOrEqual(100);
-  const dropped = (s: any) => (s.noise['log.dropped'] ?? 0) + (s.pendingCounts['log.dropped'] ?? 0);
-  expect(dropped(filled.status)).toBeGreaterThan(0);
+  // Repaired whatever happens: a failure here must not leave the event log unreachable for the rest.
+  try {
+    const filled = await api.eventLog('fill', 120);
+    // A timer run may flush at the same moment, so the exact numbers can vary; the ceiling cannot.
+    expect(filled.status.buffered).toBeLessThanOrEqual(100);
+    const dropped = (s: any) => (s.noise['log.dropped'] ?? 0) + (s.pendingCounts['log.dropped'] ?? 0);
+    expect(dropped(filled.status)).toBeGreaterThan(0);
 
-  const failed = await api.eventLog('flush');
-  expect(failed.flush.ok).toBe(false);
-  expect(failed.status.bufferedTypes['test.fill']).toBeGreaterThan(0);
-  expect(failed.status.buffered).toBeLessThanOrEqual(100);
-  expect(failed.status.backoffUntil).not.toBe('');
+    const failed = await api.eventLog('flush');
+    expect(failed.flush.ok).toBe(false);
+    expect(failed.status.bufferedTypes['test.fill']).toBeGreaterThan(0);
+    expect(failed.status.buffered).toBeLessThanOrEqual(100);
+    expect(failed.status.backoffUntil).not.toBe('');
 
-  // The booking system does not notice: a closing is made and reopened as usual.
-  const start = addDays(base, 10);
-  const closed = await api.console('block', { args: { kind: 'block', start, end: addDays(start, 1), reason: 'אחר', note: `${runTag} יומן מלא` } });
-  expect(closed).toMatchObject({ ok: true, result: 'blocked' });
-  const unblocked = await api.console('unblock', { id: closed.id });
-  expect(unblocked, JSON.stringify(unblocked)).toMatchObject({ ok: true, result: 'reopened' });
-  // Test events stop at 80, so these owner actions still found room in the buffer.
-  expect((await api.eventLog('status')).status.bufferedTypes['console.block']).toBeGreaterThan(0);
+    // The booking system does not notice: a closing is made and reopened as usual.
+    const start = addDays(base, 10);
+    const closed = await api.console('block', { args: { kind: 'block', start, end: addDays(start, 1), reason: 'אחר', note: `${runTag} יומן מלא` } });
+    expect(closed).toMatchObject({ ok: true, result: 'blocked' });
+    const unblocked = await api.console('unblock', { id: closed.id });
+    expect(unblocked, JSON.stringify(unblocked)).toMatchObject({ ok: true, result: 'reopened' });
+    // Test events stop at 80, so these owner actions still found room in the buffer.
+    expect((await api.eventLog('status')).status.bufferedTypes['console.block']).toBeGreaterThan(0);
 
-  await api.eventLog('repair');
-  const drained = await api.eventLog('flush');
-  expect(drained.flush.ok, JSON.stringify(drained)).toBe(true);
-  // A timer run may have sent them first, so check Firestore rather than this flush's own count.
-  expect((await logEventsSince(cfg, since)).filter((e) => e.fields.type === 'test.fill').length).toBeGreaterThan(0);
-  // Rebuilds queued by the closing may log while it runs; what matters is that the fill is gone.
-  expect(drained.status.bufferedTypes['test.fill'] ?? 0).toBe(0);
-  expect(drained.status.backoffUntil).toBe('');
+    await api.eventLog('repair');
+    const drained = await api.eventLog('flush');
+    expect(drained.flush.ok, JSON.stringify(drained)).toBe(true);
+    // A timer run may have sent them first, so check Firestore rather than this flush's own count.
+    expect((await logEventsSince(cfg, since)).filter((e) => e.fields.type === 'test.fill').length).toBeGreaterThan(0);
+    // Rebuilds queued by the closing may log while it runs; what matters is that the fill is gone.
+    expect(drained.status.bufferedTypes['test.fill'] ?? 0).toBe(0);
+    expect(drained.status.backoffUntil).toBe('');
 
-  // What was dropped while full is on record, as one counts event.
-  const recent = await logEventsSince(cfg, since);
-  expect(recent.some((e) => e.fields.type === 'log.counts' && (e.fields.counts?.['log.dropped'] ?? 0) > 0)).toBe(true);
-  // Both closings are logged by their event ID: the one made during the outage waited in the buffer.
-  const reopened = await api.console('block', { args: { kind: 'block', start, end: addDays(start, 1), reason: 'אחר', note: `${runTag} יומן ריק` } });
-  expect(reopened).toMatchObject({ ok: true });
-  expect(await api.console('unblock', { id: reopened.id })).toMatchObject({ ok: true });
-  await api.eventLog('flush');
-  const logged = await logEvents(cfg, 'id', reopened.id);
-  expect(logged.map((e) => e.fields.type).sort()).toEqual(['console.block', 'console.unblock']);
-  expect((await logEvents(cfg, 'id', closed.id)).map((e) => e.fields.type).sort()).toEqual(['console.block', 'console.unblock']);
+    // What was dropped while full is on record, as one counts event.
+    const recent = await logEventsSince(cfg, since);
+    expect(recent.some((e) => e.fields.type === 'log.counts' && (e.fields.counts?.['log.dropped'] ?? 0) > 0)).toBe(true);
+    // Both closings are logged by their event ID: the one made during the outage waited in the buffer.
+    const reopened = await api.console('block', { args: { kind: 'block', start, end: addDays(start, 1), reason: 'אחר', note: `${runTag} יומן ריק` } });
+    expect(reopened).toMatchObject({ ok: true });
+    expect(await api.console('unblock', { id: reopened.id })).toMatchObject({ ok: true });
+    await api.eventLog('flush');
+    const logged = await logEvents(cfg, 'id', reopened.id);
+    expect(logged.map((e) => e.fields.type).sort()).toEqual(['console.block', 'console.unblock']);
+    expect((await logEvents(cfg, 'id', closed.id)).map((e) => e.fields.type).sort()).toEqual(['console.block', 'console.unblock']);
+  } finally {
+    await api.eventLog('repair');
+  }
 });

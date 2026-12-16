@@ -1,0 +1,72 @@
+// The one table of the staging suite's dates (plain JS, so the node spec lint reads it too:
+// tests/lint/e2e-specs.test.mjs). Each spec file that writes to the calendars gets a window of nights
+// relative to the run date (E2E_RUN_DATE, exported with E2E_RUN_ID), apart from every other file's by
+// at least one free night, so files never meet each other's data and the global teardown can clean up
+// once per run. The base of a window is a hash of the run id within `offset`: every worker of a run
+// (and a worker restarted after a failure) gets the same dates, and consecutive runs different ones.
+//
+// `offset`: the base's range, in days after the run date. `span`: every night the file uses (holds,
+// bookings, closings and the stays its live checks ask about), from `span[0]` to before `span[1]`,
+// in days from the base.
+//
+// Dates outside the table, on purpose:
+// - "today" (tests that need it keep israelToday(): G4, G12, O11's past closing, O13's stay already
+//   started, PAY's payment dates, U and PAY via the console's own today);
+// - prices-only dates inside booking's window: G16 (today + 300–302), O15 (today + 320), O14
+//   (today + 330). They set prices, never nights; O15's request is refused by the price check, which
+//   runs before the conflict check, so it never asks about those nights' availability.
+
+/** The windows, in run order of the files. */
+export const WINDOWS = {
+  // L1: base..base+1; L2: base+10.
+  'eventlog.spec.ts': { offset: [60, 90], span: [0, 11] },
+  // early(0..3) = base-40..base-10 (O10–O13, each up to +9); slot(0..10) = base..base+50; O16's
+  // wedding (slot 10 + 1) and its check two days later end at base+54.
+  'console.spec.ts': { offset: [150, 190], span: [-40, 54] },
+  // slot(0..16) = base..base+80, each up to +4 (G18's check of the day after its wedding).
+  'booking.spec.ts': { offset: [245, 280], span: [0, 85] },
+};
+
+/** At least one free night between any two files' windows. */
+export const MIN_GAP_NIGHTS = 1;
+
+/** The last night a booking can start: the site books up to 365 days ahead. */
+export const BOOKING_HORIZON_DAYS = 365;
+
+/**
+ * Throws unless every pair of windows keeps MIN_GAP_NIGHTS apart for every base each may get, and
+ * every window ends inside the booking horizon. Run at spec load (slots.ts) and by the spec lint.
+ */
+export function checkWindows(windows = WINDOWS) {
+  const list = Object.entries(windows).map(([file, w]) => ({ file, from: w.offset[0] + w.span[0], to: w.offset[1] + w.span[1] }));
+  for (const w of list) {
+    if (!(w.from < w.to)) throw new Error(`${w.file}: an empty window`);
+    if (w.to > BOOKING_HORIZON_DAYS) throw new Error(`${w.file}: its nights run to day ${w.to}, past the ${BOOKING_HORIZON_DAYS}-day booking window`);
+  }
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const [a, b] = list[i].from <= list[j].from ? [list[i], list[j]] : [list[j], list[i]];
+      if (a.to + MIN_GAP_NIGHTS > b.from) {
+        throw new Error(`${a.file} (days ${a.from}–${a.to}) and ${b.file} (days ${b.from}–${b.to}) are not ${MIN_GAP_NIGHTS} night(s) apart`);
+      }
+    }
+  }
+  return list;
+}
+
+/** FNV-1a, 32 bits: a stable number from text (no randomness, so every worker agrees). */
+export function stableHash(text) {
+  let h = 0x811c9dc5;
+  for (const ch of String(text)) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+/** A file's base, in days after the run date, for this run id. */
+export function baseOffset(file, runId, windows = WINDOWS) {
+  const w = windows[file];
+  if (!w) throw new Error(`${file} has no window in tests/e2e/lib/windows.js`);
+  return w.offset[0] + (stableHash(`${runId}:${file}`) % (w.offset[1] - w.offset[0] + 1));
+}

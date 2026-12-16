@@ -1,12 +1,19 @@
 // Read-only checks of the live site and production backend (tests/e2e/PLAN.md §5). Writes nothing.
 import { expect, test } from '@playwright/test';
-import { snapshot, webApp } from './lib/backend';
+import { snapshot, timingPresence, webApp } from './lib/backend';
 import { pricesCsvUrl, production as cfg } from './lib/env';
 import { recaptchaToken } from './lib/site';
 import { checkPriceList } from '../../shared/rules.js';
 import { parseCsv } from '../../src/lib/csv';
 
 const api = webApp(cfg);
+
+// Production answers never carry the staging suite's timings (`_t`, apps-script/src/Timing.js): every
+// answer this file read is checked (tests/e2e/lib/backend.ts counts them).
+test.afterAll(() => {
+  const seen = timingPresence();
+  expect(seen.withTiming, `${seen.withTiming} of ${seen.calls} production answers carried _t`).toBe(0);
+});
 
 test('the site answers on every address and ends at https://shorashimstay.com/', async ({ request }) => {
   for (const url of ['https://shorashimstay.com/', 'http://shorashimstay.com/', 'https://www.shorashimstay.com/', 'http://www.shorashimstay.com/']) {
@@ -131,6 +138,7 @@ test('a first visit shows the cookie banner and sends nothing to Meta before a c
   page.on('request', (r) => /connect\.facebook\.net|facebook\.com\/tr/.test(r.url()) && meta.push(r.url()));
   await page.goto('https://shorashimstay.com/');
   await expect(page.getByRole('region', { name: 'עוגיות' })).toBeVisible();
+  // e2e-lint: allow-sleep proving a negative: nothing reaches Meta in the first seconds without a choice.
   await page.waitForTimeout(3000);
   expect(meta, 'nothing may reach Meta before the visitor accepts').toEqual([]);
   await context.close();

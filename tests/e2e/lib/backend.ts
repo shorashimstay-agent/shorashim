@@ -1,11 +1,16 @@
 // Talks to a deployed booking web app and to the owner's copies of its calendars and sheets.
 import crypto from 'node:crypto';
-import { type BackendConfig, e2e, RUN_PREFIX, snapshotCsvUrl } from './env';
-import { type CalendarEvent, GoogleAccount, waitFor } from './google';
+import { type BackendConfig, e2e, RUN_PREFIX, runId, snapshotCsvUrl, staging } from './env';
+import { type CalendarEvent, currentTest, GoogleAccount, GVIZ_POLL, settle, SHEETS_POLL, timed, waitFor } from './google';
+import { recordKeys, recordTiming } from './runfiles';
 
 export const owner = new GoogleAccount('owner', e2e.owner.token);
 export const guestA = e2e.guestA.token ? new GoogleAccount('guestA', e2e.guestA.token) : null;
 export const guestB = e2e.guestB.token ? new GoogleAccount('guestB', e2e.guestB.token) : null;
+// The owner is the staging account: every event it creates is this run's, for teardown's prunes.
+owner.onCreated = (ids) => {
+  if (staging.testHooks === true) recordKeys(runId, ids);
+};
 
 /** Same as the script's sign_: HMAC-SHA256, web-safe base64 without padding. */
 export function sign(cfg: BackendConfig, id: string): string {
@@ -18,11 +23,71 @@ export function testSig(cfg: BackendConfig, action: string): { t: string; sig: s
   return { t, sig: sign(cfg, `test:${action}:${t}`) };
 }
 
+/** What a staging answer's `_t` holds (apps-script/src/Timing.js); production answers have none. */
+export interface CallTiming {
+  ms: number;
+  lockWaitMs: number;
+  lockHeldMs: number;
+  locks: number;
+  userLockWaitMs: number;
+  userLockHeldMs: number;
+  replayed: boolean;
+  sites?: Record<string, { w: number; h: number; n: number }>;
+  recaptchaScore?: number | null;
+}
+
+// Each answer's `_t`, taken off it before any assertion sees the answer; timingOf reads it back.
+const timings = new WeakMap<object, CallTiming>();
+// How many answers this process read, and how many carried `_t` (the production smoke asserts none).
+const presence = { calls: 0, withTiming: 0 };
+
+/** The `_t` the backend sent with this answer (staging only), or undefined. */
+export function timingOf(answer: unknown): CallTiming | undefined {
+  return answer && typeof answer === 'object' ? timings.get(answer) : undefined;
+}
+
+/** Answers read so far in this worker, and how many of them carried `_t`. */
+export function timingPresence(): { calls: number; withTiming: number } {
+  return { ...presence };
+}
+
+/** The step name of one web-app call: its action, and the console op (never ids or arguments). */
+function callName(init: { query?: string; body?: any }): string {
+  if (init.body) return `api ${init.body.action}${init.body.op ? ':' + init.body.op : ''}`;
+  return `api ${new URLSearchParams((init.query ?? '').replace(/^\?/, '')).get('action') ?? 'get'}`;
+}
+
+/**
+ * One web-app call, as a step of the running test. Its `_t` (staging) is recorded with the call's time
+ * for the run's summary and removed from the answer; the refs and event ids the answer names are
+ * recorded as this run's keys (staging only).
+ */
+function call(cfg: BackendConfig, init: { query?: string; body?: unknown }, accept: (json: any) => boolean): Promise<any> {
+  const name = callName(init as any);
+  return timed(name, async () => {
+    const started = Date.now();
+    const { json, attempts } = await callOnce(cfg, init, accept);
+    presence.calls++;
+    let t: CallTiming | undefined;
+    if (json && typeof json === 'object' && '_t' in json) {
+      presence.withTiming++;
+      t = json._t as CallTiming;
+      delete json._t;
+      timings.set(json, t);
+    }
+    recordTiming({ kind: 'api', name, ms: Date.now() - started, attempts, test: currentTest()?.title, t });
+    if (cfg.testHooks === true && json && typeof json === 'object') {
+      recordKeys(runId, [json.ref, json.refAlias, json.id, json.iCalUID, json.eventId].map((k: unknown) => (typeof k === 'string' ? k : undefined)));
+    }
+    return json;
+  });
+}
+
 /**
  * Google's redirect in front of Apps Script sometimes returns an HTML error page or turns a POST into
  * a GET (which answers with doGet's default). Retry until the answer has the shape the caller expects.
  */
-async function call(cfg: BackendConfig, init: { query?: string; body?: unknown }, accept: (json: any) => boolean): Promise<any> {
+async function callOnce(cfg: BackendConfig, init: { query?: string; body?: unknown }, accept: (json: any) => boolean): Promise<{ json: any; attempts: number }> {
   let last = '';
   let polls = 0;
   for (let attempt = 1; attempt <= 6; attempt++) {
@@ -41,14 +106,14 @@ async function call(cfg: BackendConfig, init: { query?: string; body?: unknown }
       // answer comes once it finishes, as the owner console polls for it. Not an attempt of its own.
       if (json?.ok === false && json.error === 'in_progress' && polls++ < 12) {
         attempt--;
-        await new Promise((r) => setTimeout(r, 5000));
+        await settle(5000, 'the same call is still running');
         continue;
       }
-      if (accept(json)) return json;
+      if (accept(json)) return { json, attempts: attempt };
     } catch (err) {
       last = String(err);
     }
-    await new Promise((r) => setTimeout(r, 1000 * attempt));
+    await settle(1000 * attempt, 'no usable answer, retry');
   }
   throw new Error(`web app gave no usable answer: ${last}`);
 }
@@ -74,8 +139,21 @@ export const webApp = (cfg: BackendConfig) => ({
   },
   post: (body: Record<string, unknown>) => call(cfg, { body }, notDefault),
   decide: (action: 'approve' | 'decline', id: string, sig = sign(cfg, id)) => call(cfg, { body: { action, id, sig } }, notDefault),
-  fireSheetEdit: (row: number) => {
-    return call(cfg, { body: { action: 'testFireSheetEdit', row, ...testSig(cfg, 'testFireSheetEdit') } }, (j) => 'confirmTicked' in j);
+  /**
+   * Staging only: hands row `row`'s ticked box to the real onSheetEdit. `expectId` is the request the
+   * suite read in that row; the answer's `branch` says what the handler did (decided, refused,
+   * no_action, or mismatch/not_ticked/no_id, which decideInSheet retries).
+   */
+  fireSheetEdit: (row: number, expectId?: string) => {
+    return call(cfg, { body: { action: 'testFireSheetEdit', row, expectId, ...testSig(cfg, 'testFireSheetEdit') } }, (j) => 'confirmTicked' in j);
+  },
+  /** Staging only: rebuilds the snapshot and the admin sheet now (refreshMirrors_), instead of waiting for the trigger. */
+  refreshMirrors: () => {
+    return call(cfg, { body: { action: 'testRefreshMirrors', ...testSig(cfg, 'testRefreshMirrors') } }, (j) => 'refreshed' in j || j.ok === false);
+  },
+  /** Staging only: the trigger runs' lock times, the mirror rebuilds and the reCAPTCHA scores (Timing.js's ring). */
+  timings: () => {
+    return call(cfg, { body: { action: 'testTimings', ...testSig(cfg, 'testTimings') } }, (j) => Array.isArray(j.records) || j.ok === false);
   },
   /** Staging only: makes one request's hold reminder due now and runs it (apps-script/src/Reminders.js). */
   fireHoldReminder: (ref: string) => {
@@ -180,7 +258,7 @@ export const webApp = (cfg: BackendConfig) => ({
 });
 
 export async function snapshot(cfg: BackendConfig): Promise<{ from: string; to: string; generatedAt: string; blocked: string[] }> {
-  const csv = await (await fetch(snapshotCsvUrl(cfg))).text();
+  const csv = await timed('gviz snapshot', async () => (await fetch(snapshotCsvUrl(cfg))).text());
   const cells = csv.split('\n')[1].split('","').map((c) => c.replace(/^"|"$/g, ''));
   return { from: cells[0], to: cells[1], generatedAt: cells[2], blocked: cells[3] ? cells[3].split(',') : [] };
 }
@@ -211,12 +289,45 @@ export function randomPhone(): string {
 
 // ---- Owner-side lookups
 
-export async function requestEvents(cfg: BackendConfig, text: string): Promise<CalendarEvent[]> {
-  return owner.events(cfg.calendars.requests, { q: text, showDeleted: false });
+/**
+ * Whether an event's title names exactly this guest: one of its " · " parts, after any leading symbol
+ * (⏳, ⌛), is the name. Calendar's `q` search matches words, so "… אלון" also finds "… אלונה"; this
+ * keeps only the event the test means.
+ */
+export function titleNames(summary: string | undefined, name: string): boolean {
+  return String(summary ?? '')
+    .split(' · ')
+    .some((part) => part.replace(/^[^\p{L}\p{N}]+/u, '') === name);
 }
 
-export async function bookingEvents(cfg: BackendConfig, text: string): Promise<CalendarEvent[]> {
-  return owner.events(cfg.calendars.bookings, { q: text, showDeleted: false });
+/**
+ * The pending requests whose title names `text` exactly; `{ exact: false }` keeps every word match (a
+ * search by ref or by a note, which is not in the title).
+ */
+export async function requestEvents(cfg: BackendConfig, text: string, { exact = true } = {}): Promise<CalendarEvent[]> {
+  const found = await owner.events(cfg.calendars.requests, { q: text, showDeleted: false });
+  return exact ? found.filter((ev) => titleNames(ev.summary, text)) : found;
+}
+
+/** The bookings calendar's events whose title names `text` exactly, or with `{ exact: false }` every word match. */
+export async function bookingEvents(cfg: BackendConfig, text: string, { exact = true } = {}): Promise<CalendarEvent[]> {
+  const found = await owner.events(cfg.calendars.bookings, { q: text, showDeleted: false });
+  return exact ? found.filter((ev) => titleNames(ev.summary, text)) : found;
+}
+
+/**
+ * Staging only: rebuilds the snapshot and the admin sheet now, instead of waiting up to minutes for
+ * the trigger the backend queued. A call made after the action's answer that says `refreshed` has
+ * rebuilt from the calendars as they are after it (the hook runs the rebuild itself, under the same
+ * mutex); a call that could not get the mutex is repeated. Callers then read the sheet or the
+ * snapshot with a short poll, for the read-after-write lag of the Sheets API and gviz.
+ */
+export async function refreshMirrors(cfg: BackendConfig): Promise<void> {
+  await waitFor('a forced rebuild of the snapshot and the admin sheet', async () => {
+    const res = await webApp(cfg).refreshMirrors();
+    if (res.ok === false) throw new Error(`testRefreshMirrors: ${res.error}`);
+    return res.refreshed === true;
+  }, 180_000, 2_000);
 }
 
 /** The admin sheet's בקשות tab as objects, with the 1-based sheet row of each. */
@@ -287,7 +398,7 @@ export async function mailbox(cfg: BackendConfig, q: string, match: (m: Captured
   return waitFor(`${count} recorded email(s) for ${q}`, async () => {
     const found = await mailboxNow(cfg, q, match);
     return found.length >= count ? found : null;
-  }, timeoutMs, 3_000);
+  }, timeoutMs);
 }
 
 /** The staging mailbox's messages for `q` and `match` now, without waiting. */
@@ -321,23 +432,37 @@ export async function calendarWrites(cfg: BackendConfig, id: string, count = 1, 
     const res = await webApp(cfg).calendarWrites(id);
     if (res.ok === false) throw new Error(`testCalendarWrites: ${res.error}`);
     return res.writes.length >= count ? (res.writes as CalendarWrite[]) : null;
-  }, timeoutMs, 3_000);
+  }, timeoutMs);
 }
 
 // ---- Cleanup
 
+/** Runs `fn` over `items`, at most `limit` at a time. */
+async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) await fn(items[next++]);
+    })
+  );
+}
+
 /**
- * Removes everything test runs created: staging events tagged E2E- (deleted with sendUpdates=none:
+ * Removes everything test runs created: staging events tagged `tag` (deleted with sendUpdates=none:
  * staging never invites anyone, apps-script/src/Mail.js), the references in the recent-decisions
- * list, the ביטולים lines, and the test events found in the guests' calendars (Google may still add
- * an event to a gmail.com attendee's calendar when told to send no invitation). It reads no
- * inbox: staging records its emails and invitations instead of sending them.
+ * list, the ביטולים lines, the history and payment rows, and the test events found in the guests'
+ * calendars (Google may still add an event to a gmail.com attendee's calendar when told to send no
+ * invitation). It reads no inbox: staging records its emails and invitations instead of sending them.
+ * `keys` are refs and event ids a run recorded (.e2e-keys): they only widen the row prunes; Calendar
+ * events are deleted only when they carry the tag. Called once per run, from the global setup (every
+ * earlier run's leftovers, tag E2E-) and teardown (this run's tag).
  */
-export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<string[]> {
+export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX, keys: string[] = []): Promise<string[]> {
   const log: string[] = [];
   const from = new Date(Date.now() - 400 * 86400000).toISOString();
   const refs = new Set<string>();
-  const ids = new Set<string>();
+  const ids = new Set<string>(keys);
+  const found: { key: 'requests' | 'bookings' | 'channels'; ev: CalendarEvent }[] = [];
   for (const key of ['requests', 'bookings', 'channels'] as const) {
     for (const ev of await owner.events(cfg.calendars[key], { q: tag, timeMin: from })) {
       // The number is a property since P1 (shared on requests, private on bookings), else in the request.
@@ -346,37 +471,43 @@ export async function cleanup(cfg: BackendConfig, tag = RUN_PREFIX): Promise<str
       if (ref) refs.add(ref);
       if (ev.iCalUID) ids.add(ev.iCalUID);
       if (p.fromRequestId) ids.add(p.fromRequestId);
-      await owner.deleteEvent(cfg.calendars[key], ev.id, 'none');
-      log.push(`deleted ${key} event "${ev.summary}"`);
+      found.push({ key, ev });
     }
   }
-  // The payments ledger (P6), by the same keys as the history, before the decisions and the cancellation
-  // lines it finds the tag's bookings through are pruned.
-  const payments = await webApp(cfg).prunePayments([...refs, ...ids], tag);
+  // Four deletes at a time; Calendar's rate-limit answers are retried with backoff (google.ts).
+  await pool(found, 4, async ({ key, ev }) => {
+    try {
+      await owner.deleteEvent(cfg.calendars[key], ev.id, 'none');
+      log.push(`deleted ${key} event "${ev.summary}"`);
+    } catch (err) {
+      log.push(`LEFT OVER: ${key} event "${ev.summary}" (${String(err).slice(0, 120)})`);
+    }
+  });
+  // Numbers recorded by the run (keys that are refs) count for the decisions list too.
+  for (const k of keys) if (/^(SH-[A-Z0-9]+|\d{4,})$/.test(k)) refs.add(k);
+  const api = webApp(cfg);
+  const all = [...refs, ...ids];
+  // The payments ledger (P6) and the change history (P4), by the same keys, and by the tag through the
+  // decisions list and the cancellation lines: so before those two are pruned.
+  const [payments, history] = await Promise.all([api.prunePayments(all, tag), api.pruneHistory(all, tag)]);
   if (payments.ok === false) log.push(`LEFT OVER: payment rows (the backend answered ${payments.error})`);
   else if (payments.removed) log.push(`removed ${payments.removed} payment row(s)`);
-  // The change history (P4): the events just deleted, and (by the tag) the declined and cancelled ones,
-  // found through the decisions list and the cancellation lines, so before those are pruned.
-  const history = await webApp(cfg).pruneHistory([...refs, ...ids], tag);
   if (history.ok === false) log.push(`LEFT OVER: history rows (the backend answered ${history.error})`);
   else if (history.removed || history.dropped) log.push(`removed ${history.removed + history.dropped} history row(s)`);
-  if (refs.size) {
-    const pruned = await webApp(cfg).pruneDecisions([...refs]);
-    log.push(`pruned ${pruned.removed} decision(s)`);
-  }
   // Cancelled test bookings have no event left; their only trace is a ביטולים line.
-  const cancelled = await webApp(cfg).pruneCancellations(tag);
+  const [pruned, cancelled] = await Promise.all([refs.size ? api.pruneDecisions([...refs]) : Promise.resolve(null), api.pruneCancellations(tag)]);
+  if (pruned) log.push(`pruned ${pruned.removed} decision(s)`);
   if (cancelled.ok === false) log.push(`LEFT OVER: ביטולים lines (the backend answered ${cancelled.error})`);
   else if (cancelled.removed) log.push(`removed ${cancelled.removed} cancellation line(s)`);
   // Google may add a test event to a gmail.com attendee's own calendar even with sendUpdates=none.
   for (const [label, guest, conf] of [['guestA', guestA, e2e.guestA], ['guestB', guestB, e2e.guestB]] as const) {
     if (!guest || !conf.calendar) continue;
-    for (const ev of await guest.events('primary', { q: tag, timeMin: from })) {
+    await pool(await guest.events('primary', { q: tag, timeMin: from }), 4, async (ev) => {
       await guest.deleteEvent('primary', ev.id);
       log.push(`deleted ${label} calendar copy "${ev.summary}"`);
-    }
+    });
   }
   return log;
 }
 
-export { waitFor };
+export { GVIZ_POLL, settle, SHEETS_POLL, waitFor };
