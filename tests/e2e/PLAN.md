@@ -12,7 +12,7 @@ Tests never write to production. There is one backend codebase and two deploymen
 
 | | Production | Staging (what the suite writes to) |
 |---|---|---|
-| Google account | shorashimstay@gmail.com | shorashimzichron@gmail.com, so test runs never use production's daily Gmail quota (about 11 recipients a run) |
+| Google account | shorashimstay@gmail.com | shorashimzichron@gmail.com, so test runs never use production's daily Gmail quota (one email a run, see below) |
 | Apps Script project | "Shorashim Booking" | "Shorashim Booking (staging)" — same code, different `Config.js` |
 | Config file | `SHORASHIM_PROD_CONFIG` in `.env` | `SHORASHIM_STAGING_CONFIG` in `.env` |
 | Calendars | שורשים – הזמנות / בקשות / ערוצים | בדיקות – הזמנות / בקשות / ערוצים, in the staging account |
@@ -33,6 +33,19 @@ typing in the Sheets UI. So the suite makes the real edit as the owner (it sets 
 logic, the sheet reads and the writes are all the production code. The only part replaced is
 Google's trigger dispatch. The suite checks separately, through signed `diag`, that the real
 `onSheetEdit` trigger is installed.
+
+### Why staging records its emails instead of sending them
+The staging account sends about 100 emails a day (MailApp); calendar invitations and cancellations
+are sent by Google Calendar and do not count. Every email the script sends goes through one function,
+`sendMail_` (`apps-script/src/Mail.js`): the owner's notification, the booking summary, the hold
+reminder, the price-sheet alert and the bot alerts. Production always sends. Staging
+(`testHooks: true`) records each message (to, subject, text, html, time) in a mailbox in the script
+cache (the newest 100, kept six hours) and answers as if it had sent it, so the answers, event log,
+markers and console behave as after a real send. The suite reads the mailbox through the
+staging-only, HMAC-signed `testMailbox` hook (`mailbox` in `tests/e2e/lib/backend.ts`) and checks
+each email's recipient, subject and content there. One email a run is really sent, as the delivery
+smoke: R3's owner notification (its request is named "…דואר", `realTestMail_`), read from the real
+inbox with its console link.
 
 ## 2. Actors and accounts
 
@@ -97,9 +110,11 @@ console (O9); emails sent before that open this page, so it stays covered.
 - E6: the nights stay blocked.
 - E7: opening the page again shows "הבקשה כבר טופלה". Repeating approve returns the same result;
   decline after approve returns `not_found`.
+- E8: guest A is sent the booking summary (read from the staging mailbox): Hebrew, right to left,
+  the number and the hours, no price.
 
 **D — Owner declines from the email** (guest B, new dates) `[UI]`
-- D1: request submitted → owner email → the signed decision page's דחיית הבקשה, then accept the confirm dialog.
+- D1: request submitted → owner email (recorded, not sent; its console link names the request) → the signed decision page's דחיית הבקשה, then accept the confirm dialog.
 - D2: the ⏳ event is deleted, no booking is created, the nights are free again (web app +
   snapshot), and guest B receives nothing.
 - D3: the admin sheet shows "נדחתה ✗".

@@ -40,7 +40,7 @@ function load({ now = T0 } = {}) {
     ScriptApp,
     MailApp: { sendEmail: (mail) => mails.push(mail) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
-    CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v) }) },
+    CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), getAll: (keys) => Object.fromEntries(keys.filter((k) => cache.has(k)).map((k) => [k, cache.get(k)])) }) },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (key) => (props.has(key) ? props.get(key) : null),
@@ -58,6 +58,7 @@ function load({ now = T0 } = {}) {
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Summary.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/Reminders.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(here, 'src/GuestMail.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(here, 'src/Mail.js'), 'utf8'), ctx);
   Object.assign(ctx, {
     logEvent_: (type, fields) => logged.push({ type, ...fields }),
     countLogNoise_: () => {},
@@ -323,6 +324,27 @@ test('guestEmail_ never throws, sets reply-to, and can add a table of rows', () 
   assert.deepEqual({ ...h.ctx.guestEmail_('guest@example.com', 'en', 's', ['x']) }, { ok: false, error: 'quota' });
   h.ctx.MailApp.sendEmail = () => { throw new Error('<script>'); };
   assert.deepEqual({ ...h.ctx.guestEmail_('guest@example.com', 'en', 's', ['<b>']) }, { ok: false, error: 'send' });
+});
+
+test('on staging the reminder email is recorded in the mailbox, not sent, and its line reads as sent; production sends it', () => {
+  for (const testHooks of [true, false]) {
+    const h = load();
+    h.ctx.CONFIG.testHooks = testHooks;
+    const req = h.request('aaa@google.com');
+    h.clock.now = T0 + 23 * HOUR;
+    h.ctx.onHoldReminderDue();
+    assert.equal(h.mails.length, testHooks ? 0 : 1);
+    assert.equal(h.schedule()['aaa@google.com'].email, 'sent');
+    assert.deepEqual(h.logged.filter((l) => l.type === 'hold.reminder_email').map((l) => l.result), ['sent']);
+    const recorded = h.ctx.mailboxSearch_(req.ref);
+    assert.equal(recorded.length, testHooks ? 1 : 0);
+    if (testHooks) {
+      assert.equal(recorded[0].to, 'guest@example.com');
+      assert.match(recorded[0].subject, /התאריכים שמורים עבורך עד/);
+      assert.match(recorded[0].text, /051-500-6613/);
+      assert.match(recorded[0].text, /שמירת התאריכים תבוטל/);
+    }
+  }
 });
 
 test('staging\'s test hook makes a reminder claimable now; without testHooks the request\'s own time rules', () => {

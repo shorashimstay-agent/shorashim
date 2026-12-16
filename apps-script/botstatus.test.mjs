@@ -35,7 +35,7 @@ function load({ secret = SECRET, now = 1700000000000 } = {}) {
   const mails = [];
   const triggers = [];
   const cache = new Map();
-  const MailApp = { sendEmail: (to, subject, body) => mails.push({ to, subject, body }) };
+  const MailApp = { sendEmail: (o) => mails.push({ to: o.to, subject: o.subject, body: o.body }) };
   const ScriptApp = {
     getProjectTriggers: () => triggers.map((name) => ({ getHandlerFunction: () => name })),
     newTrigger: (name) => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => triggers.push(name) }) }) }),
@@ -47,6 +47,7 @@ function load({ secret = SECRET, now = 1700000000000 } = {}) {
     static now() { return clock.now; }
   } });
   vm.runInContext(fs.readFileSync(path.join(here, 'src/BotStatus.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(here, 'src/Mail.js'), 'utf8'), ctx);
   ctx.logEvent_ = (type, fields) => logged.push({ type, ...fields });
   ctx.countLogNoise_ = (name) => noise.push(name);
   return { ctx, props, logged, noise, mails, triggers, clock };

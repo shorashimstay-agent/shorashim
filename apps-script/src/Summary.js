@@ -207,11 +207,14 @@ function sendBookingSummaryOnce_(item, actor) {
   // A consumer Gmail account sends to about 100 recipients a day; when they are used up, say so
   // rather than fail with a generic error (staging met this on 15.12.2026).
   // Over the quota Google reports a negative number (-1 measured on staging, 15.12.2026).
+  // Staging records its emails instead of sending them (Mail.js), so it needs no quota.
   var left = null;
-  try {
-    left = MailApp.getRemainingDailyQuota();
-  } catch (quotaErr) {
-    left = null;
+  if (!mailCaptured_()) {
+    try {
+      left = MailApp.getRemainingDailyQuota();
+    } catch (quotaErr) {
+      left = null;
+    }
   }
   if (typeof left === 'number' && left <= 0) {
     try {
@@ -344,15 +347,6 @@ function hoursReport_() {
     }
   }
   return { ok: true, today: today, rows: rows, changed: rows.filter(function (r) { return r.changes; }), clashes: clashes, overlapping: overlapping };
-}
-
-/**
- * Staging only: the suite's requests (names starting "E2E-") send the owner no notification unless
- * the name says "דואר", which only the scenarios that check that email use. The staging account sends
- * about 100 emails a day, and a full run would otherwise spend ~25 of them on unread notifications.
- */
-function quietTestRequest_(req) {
-  return CONFIG.testHooks === true && /^E2E-/.test(String(req.name || '')) && String(req.name).indexOf('דואר') < 0;
 }
 
 /** The props, checked against the property limit (throws rather than letting Google cut a value). */

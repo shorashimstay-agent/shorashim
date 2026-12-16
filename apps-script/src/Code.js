@@ -69,6 +69,10 @@ function doPost(e) {
     if (body.action === 'testFireHoldReminder' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
       return json_(testFireHoldReminder_(String(body.ref || '')));
     }
+    // Staging only: the emails recorded instead of sent (Mail.js), by a ref or the run's tag.
+    if (body.action === 'testMailbox' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
+      return json_({ ok: true, mails: mailboxSearch_(String(body.q || '')) });
+    }
     if (body.action === 'testFailRequestDelete' && CONFIG.testHooks === true && validSig_('test:' + body.t, body.sig) && Math.abs(Date.now() - Number(body.t)) < 300000) {
       PropertiesService.getScriptProperties().setProperty(TEST_FAIL_REQUEST_DELETE_KEY, String(Date.now()));
       return json_({ ok: true });
@@ -2027,7 +2031,8 @@ function createRequestOnce_(body) {
   scheduleMirrorRefresh_();
   mark('scheduleRefresh');
   try {
-    if (!quietTestRequest_(req)) notifyOwner_(eventId, req, check.campaign, priceNote);
+    // Staging records it instead of sending it, except the suite's delivery smoke (Mail.js).
+    notifyOwner_(eventId, req, check.campaign, priceNote);
   } catch (err) {
     console.error('owner notification failed', err);
   }
@@ -2219,13 +2224,13 @@ function notifyOwner_(eventId, req, campaign, priceNote) {
     '<p><a href="' + esc_(waLink_(req.phone, 'שלום ' + req.name + ', קיבלנו את בקשת ההזמנה שלך בשורשים')) + '" style="color:#1E6B37">WhatsApp ל' + esc_(req.name) + '</a>' +
     ' · <a href="tel:' + esc_(req.phone.replace(/[^\d+]/g, '')) + '" style="color:#8B6B48">התקשרות</a></p>' +
     '</div>';
-  MailApp.sendEmail({
+  sendMail_({
     to: CONFIG.notifyEmail || CONFIG.ownerEmail,
     subject: 'בקשת הזמנה ' + req.ref + ': ' + stayDatesShort_(req) + ' · ' + req.name,
     body: ownerLines_(req, campaign, priceNote).join('\n') + '\n\nלאישור או דחייה: ' + consoleRequestUrl_(eventId, req.ref),
     htmlBody: html,
     name: 'שורשים – הזמנות',
-  });
+  }, realTestMail_(req));
 }
 
 function decisionPage_(id, sig) {

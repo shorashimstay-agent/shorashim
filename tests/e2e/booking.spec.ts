@@ -13,6 +13,11 @@ import {
   nights,
   owner,
   ownerNotification,
+  capturedOwnerNotification,
+  isHoldReminder,
+  isSummary,
+  mailbox,
+  mailboxNow,
   randomPhone,
   requestEvents,
   requestRows,
@@ -130,7 +135,8 @@ test('A + G1: a manual block shows in the web app, the snapshot and the date pic
 });
 
 test('R + E: guest books on the site, owner is emailed and approves from the email', async ({ page }) => {
-  // 'דואר': the staging backend notifies the owner only for test requests named so (quietTestRequest_).
+  // 'דואר': the suite's one real email (realTestMail_, apps-script/src/Mail.js). The staging backend
+  // records every other email in its mailbox instead of sending it; R3 proves delivery to a real inbox.
   const name = guestName('אורחת א דואר');
   const [checkIn, checkOut] = [slot(1), addDays(slot(1), 2)];
   const stay = nights(checkIn, checkOut);
@@ -177,6 +183,7 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
     expect(row.confirm).toBe(false);
   });
   await test.step('R6: the guest has had no email yet', async () => {
+    expect(await mailboxNow(cfg, ref, (m) => m.to.includes(e2e.guestA.email)), 'none recorded by the staging backend').toHaveLength(0);
     test.skip(!guestA, 'no token for guest A');
     expect(await guestA!.messages(`"${runTag}" newer_than:1d`)).toHaveLength(0);
   });
@@ -227,10 +234,23 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
     expect(await api.decide('approve', id)).toMatchObject({ ok: true, result: 'approved' });
     expect(await api.decide('decline', id)).toMatchObject({ ok: false, error: 'not_found' });
   });
+  await test.step('E8: guest A is sent the booking summary: Hebrew, right to left, the number and the hours, no price', async () => {
+    // Recorded by the staging backend instead of sent (R3 is the one real delivery).
+    const [mail] = await mailbox(cfg, ref, isSummary(ref));
+    expect(mail.to).toBe(e2e.guestA.email);
+    expect(mail.from).toBe('שורשים');
+    expect(mail.text).toContain(`שלום ${name},`);
+    expect(mail.text).toContain(`מספר הזמנה: ${ref}`);
+    expect(mail.text).toContain('מ-15:00');
+    expect(mail.text).toContain('051-500-6613');
+    expect(mail.text, 'no price in guest messages').not.toMatch(/₪|מחיר/);
+    expect(mail.html).toContain('dir="rtl"');
+    expect(mail.html).toContain(`>${ref}<`);
+  });
 });
 
 test('C1: a request from an ad keeps its campaign tag apart, shows it to the owner, and the booking keeps guest data private', async ({ page }) => {
-  const name = guestName('קמפיין דואר');
+  const name = guestName('קמפיין');
   const [checkIn, checkOut] = [slot(15), addDays(slot(15), 1)];
   await openBooking(page);
   const campaign = { source: 'meta', medium: 'paid', campaign: 'כלות אוקטובר', content: 'וידאו' };
@@ -243,7 +263,8 @@ test('C1: a request from an ad keeps its campaign tag apart, shows it to the own
   const shared = ev.extendedProperties?.shared ?? {};
   expect(JSON.parse(shared.campaign), 'the tag is its own property').toEqual(campaign);
   expect(JSON.parse(shared.request).campaign, 'and never inside the request').toBeUndefined();
-  const { mail } = await ownerNotification(cfg, res.ref);
+  // Recorded by the staging backend instead of sent (R3 is the one real delivery).
+  const { mail } = await capturedOwnerNotification(cfg, res.ref);
   expect(mail.text, 'the owner sees where the request came from').toContain('מקור: meta / כלות אוקטובר / וידאו');
   expect(await api.decide('approve', ev.iCalUID)).toMatchObject({ ok: true, result: 'approved' });
   const [booking] = await waitFor('the booking event', async () => {
@@ -258,11 +279,16 @@ test('C1: a request from an ad keeps its campaign tag apart, shows it to the own
 });
 
 test('D: owner declines from the email; the nights open again and the guest gets nothing', async ({ page }) => {
-  const name = guestName('אורח ב דואר');
+  const name = guestName('אורח ב דחייה');
   const [checkIn, checkOut] = [slot(2), addDays(slot(2), 1)];
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'couple', checkIn, checkOut, adults: 1, name, phone: randomPhone(), email: e2e.guestB.email });
-  const { id } = await ownerNotification(cfg, ref);
+  // The owner's notification, recorded by the staging backend instead of sent (R3 is the one real
+  // delivery); the decision page is opened for the request its link names.
+  const { id, mail } = await capturedOwnerNotification(cfg, ref);
+  expect(mail.to).toBe(cfg.notifyEmail ?? cfg.ownerEmail);
+  expect(mail.subject).toContain(ref);
+  expect(id).toBe((await onlyRequestEvent(name)).iCalUID);
   expect(await blocked([checkIn])).toBe(true);
 
   await test.step('D1: decline on the decision page and confirm the dialog', async () => {
@@ -277,6 +303,8 @@ test('D: owner declines from the email; the nights open again and the guest gets
     await waitFor('nights freed in the web app', () => free([checkIn]), 150_000);
     await snapshotShows([checkIn], false);
     if (guestB) expect(await guestB.messages(`to:${e2e.guestB.email} "${name}" newer_than:1d`)).toHaveLength(0);
+    // Nor any email recorded for him in the staging mailbox.
+    expect(await mailboxNow(cfg, ref, (m) => m.to.includes(e2e.guestB.email))).toHaveLength(0);
   });
   await test.step('D3: the admin sheet shows it declined', async () => {
     await waitFor('declined row', async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status === 'נדחתה ✗'), 240_000);
@@ -296,24 +324,18 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
     }, 120_000, 10_000);
     expect(fired.ok).toBe(true);
   });
-  await test.step('H2: the guest gets it, in Hebrew, with the number and the request', async () => {
-    const mailbox = guestA;
-    if (!mailbox) return;
-    const mails = await waitFor('reminder email', async () => {
-      // Gmail does not match a phone number as a phrase: the number is checked in the body.
-      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"שמורים עבורך" newer_than:1d`, { spam: true });
-      return found.length ? found : null;
-    }, 180_000);
-    // Spam is searched too: between the two test accounts, which exchange many automated mails a
-    // day, Gmail files it as spam; from the production sender to a clean mailbox it reaches the
-    // inbox (checked by hand, 2026-12-15).
+  await test.step('H2: the guest is sent it, in Hebrew, with the number and the request, once', async () => {
+    // Recorded by the staging backend instead of sent (R3 is the one real delivery).
+    const mails = await mailbox(cfg, ref, isHoldReminder(ref), 1, 180_000);
     expect(mails).toHaveLength(1);
-    // Once: no second copy arrives in the next 30 seconds either.
+    // Once: no second copy is recorded in the next 30 seconds either.
     await new Promise((r) => setTimeout(r, 30_000));
-    expect(await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"שמורים עבורך" newer_than:1d`, { spam: true })).toHaveLength(1);
+    expect(await mailboxNow(cfg, ref, isHoldReminder(ref))).toHaveLength(1);
+    expect(mails[0].to).toBe(e2e.guestA.email);
     expect(mails[0].subject).toContain('התאריכים שמורים עבורך עד');
     expect(mails[0].text).toContain('051-500-6613');
     expect(mails[0].text).toContain('שמירת התאריכים תבוטל');
+    expect(mails[0].html).toContain('dir="rtl"');
   });
   await test.step('H3: the request is declined, so no later scenario finds it', async () => {
     // Left pending, its description ("הערכת מחיר") matched G9's calendar search for "מחיר".
@@ -790,17 +812,12 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
     const shared = bookings[0].extendedProperties?.shared ?? {};
     expect(Object.keys(shared), 'nothing private where the invited guest can read it').toEqual(['source']);
   });
-  const summaries = async (count: number) => {
-    const mailbox = guestA;
-    if (!mailbox) return [];
-    return waitFor(`${count} summary email(s)`, async () => {
-      const found = await mailbox.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
-      return found.length >= count ? found : null;
-    }, 180_000);
-  };
+  // Recorded by the staging backend instead of sent (R3 is the one real delivery), so each summary
+  // here is counted exactly and costs no email quota.
+  const summaries = (count: number) => mailbox(cfg, ref, isSummary(ref), count);
   await test.step('M3: the guest gets the summary with the number and the hours, and no price', async () => {
-    if (!guestA) return; // the steps after this one still run without guest A's mailbox
     const [mail] = await summaries(1);
+    expect(mail.to).toBe(e2e.guestA.email);
     expect(mail.subject).toContain(ref);
     expect(mail.text).toContain(`מספר הזמנה: ${ref}`);
     expect(mail.text).toContain('מ-15:00');
@@ -811,32 +828,28 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
   });
   await test.step('M4: the owner resends it; a retried click is not another email', async () => {
     const booking = (await bookingEvents(cfg, name))[0];
-    // One resend (the staging account's daily email budget is small), then the same click retried.
+    // One resend, then the same click retried.
     expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
     // A retried click (same requestId) is not another email.
     expect(await api.console('sendSummary', { id: booking.iCalUID, args: { requestId: `e2e-resend-${runTag}` } })).toMatchObject({ ok: true, emailed: true });
-    if (guestA) {
-      await summaries(2);
-      // Settle, then count again: a fourth email from a broken retry would arrive a little later.
-      await new Promise((r) => setTimeout(r, 60_000));
-      expect(await guestA.messages(`to:${e2e.guestA.email} "${ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true })).toHaveLength(2);
-    }
+    await summaries(2);
+    // Settle, then count again: a third send from a broken retry would come a little later.
+    await new Promise((r) => setTimeout(r, 60_000));
+    expect(await mailboxNow(cfg, ref, isSummary(ref))).toHaveLength(2);
   });
   await test.step('M5: a phone booking sends a summary only when the owner ticks it', async () => {
     const phoneName = guestName('סיכום טלפוני');
     const start = addDays(slot(15), 2);
     const made = await api.console('block', { args: { requestId: `e2e-phone-sum-${runTag}`, kind: 'phone', start, end: addDays(start, 1), stayType: 'couple', name: phoneName, phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '', sendSummary: true } });
     expect(made).toMatchObject({ ok: true, result: 'booked', invited: true, emailed: true });
-    if (guestA) {
-      const [mail] = await waitFor('phone booking summary', async () => {
-        const found = await guestA!.messages(`to:${e2e.guestA.email} "${made.ref}" subject:"פרטי ההזמנה" newer_than:1d`, { spam: true });
-        return found.length ? found : null;
-      }, 180_000);
-      expect(mail.text, 'no price in guest messages').not.toMatch(/₪|מחיר/);
-    }
+    const [mail] = await mailbox(cfg, made.ref, isSummary(made.ref));
+    expect(mail.to).toBe(e2e.guestA.email);
+    expect(mail.subject).toContain(made.ref);
+    expect(mail.text, 'no price in guest messages').not.toMatch(/₪|מחיר/);
     // Without the flag (an unticked box, or an older console page): booked, no summary.
     const quiet = await api.console('block', { args: { requestId: `e2e-phone-nosum-${runTag}`, kind: 'phone', start: addDays(slot(14), 3), end: addDays(slot(14), 4), stayType: 'couple', name: guestName('בלי סיכום'), phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '' } });
     expect(quiet).toMatchObject({ ok: true, result: 'booked', invited: true });
     expect(quiet.emailed).toBeUndefined();
+    expect(await mailboxNow(cfg, quiet.ref, isSummary(quiet.ref)), 'not even recorded').toHaveLength(0);
   });
 });
