@@ -427,8 +427,9 @@
     priceEdit, validateEdit, seedPricing, cleanLabel, EXTRA_PRICE_MAX, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX,
     money as moneyOf, validatePayment, PAYMENT_METHODS, PAYMENT_KINDS, PAYMENT_AMOUNT_MAX } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
-  // payPending: per booking id, a payment or void whose answer was uncertain, checked when its card loads.
-  var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {}, payPending: {} };
+  // payPending: per booking id, a payment or void with no definite answer yet; payRefused: per booking id,
+  // a refusal that came while its card was not open, shown when it next opens.
+  var state = { data: null, tab: 'requests', month: null, day: null, confirming: null, busy: {}, results: [], block: null, dayConfirm: null, dayBusy: null, cancel: null, summary: {}, payPending: {}, payRefused: {} };
   // The owner email's button opens /admin/?request=<event id>&ref=<reference>: that request is shown
   // first, marked, once the data has loaded (after the login, if one is needed).
   var linked = (function () {
@@ -1941,6 +1942,8 @@
     }, function () { $('search-results').innerHTML = '<p class="warnline">אין חיבור. נסו שוב.</p>'; });
   });
   function openBooking(ref, id, opener) {
+    // A payment typed in and not saved is not dropped without asking (reopening the same booking too).
+    if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return;
     // A form or confirm belongs to the card it was opened on; a write in progress stays in payPending.
     state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
     var seq = state.cardSeq = (state.cardSeq || 0) + 1;
@@ -1959,7 +1962,7 @@
       loadHistory(res.booking);
       var h = document.querySelector('#booking-card h3');
       if (h) { h.setAttribute('tabindex', '-1'); h.focus(); }
-      checkPayPending(res.booking, true);
+      if (!showRefused(res.booking)) checkPayPending(res.booking, true);
     }, function () { if (seq === state.cardSeq) $('booking-card').innerHTML = '<div class="panel"><p class="warnline">אין חיבור. נסו שוב.</p></div>'; });
   }
   function renderCard() {
@@ -1987,7 +1990,7 @@
       '<div id="card-history">' + historyBlock() + '</div>' +
       (b.summaryPending ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה.</p>' : '') +
       (state.cardNote ? '<p class="what">' + esc(state.cardNote) + '</p>' : '') +
-      (state.cardOffline === b.id && !(b.payable && pendingOf(b.id)) ? '<p class="warnline" role="status">אין חיבור.</p><div class="actions"><button type="button" class="btn" data-pay="reload">בדיקה שוב</button></div>' : '') +
+      (state.cardOffline && state.cardOffline.id === b.id && !(b.payable && pendingOf(b.id)) ? '<p class="warnline" role="status">' + esc(state.cardOffline.text) + '</p><div class="actions"><button type="button" class="btn" data-pay="reload">בדיקה שוב</button></div>' : '') +
       '<div class="actions wrap">' +
       (b.kind === 'booking' && b.editable && !(state.edit && state.edit.id === b.id) ? '<button type="button" class="btn" data-card="edit">עריכת ההזמנה</button>' : '') +
       (b.kind === 'booking' && b.email && b.ref ? '<button type="button" class="btn quiet" data-card="summary"' + (state.cardSummaryBusy ? ' aria-disabled="true"' : '') + '>שליחת סיכום</button>' : '') +
@@ -2121,7 +2124,7 @@
     if (state.payNote && state.payNote.cardId === b.id) html += '<p class="' + (state.payNote.warn ? 'warnline' : 'what') + '" role="status">' + esc(state.payNote.text) + '</p>';
     if (pend) {
       // One notice for the write that has no definite answer yet, and one way on: check again (same requestId).
-      html += '<div class="warnbox" id="pay-pending" role="status" tabindex="-1">' + esc(pendingText(pend) + (state.cardOffline === b.id && !pend.inFlight ? ' אין חיבור.' : '')) + '</div>' +
+      html += '<div class="warnbox" id="pay-pending" role="status" tabindex="-1">' + esc(pendingText(pend) + (state.cardOffline && state.cardOffline.id === b.id && !pend.inFlight ? ' ' + state.cardOffline.text : '')) + '</div>' +
         '<div class="actions"><button type="button" class="btn" data-pay="recheck"' + (pend.inFlight ? ' aria-disabled="true"' : '') + '>בדיקה שוב</button></div>';
     }
     if (state.pay && state.pay.cardId === b.id && !pend) html += payForm(b);
@@ -2159,6 +2162,50 @@
     var what = pend.kind === 'voidPayment' ? 'ביטול הרישום' : 'הרישום';
     return pend.inFlight ? what + ' נשלח… מחכים לתשובה.' : 'לא ידוע אם ' + what + ' נשמר (אין תשובה ברורה מהשרת). אפשר לבדוק שוב: זה לא יירשם פעמיים.';
   }
+  /** Whether focus may move for an answer that came on its own: it is in the money block, or nowhere. */
+  function focusInPay() {
+    var a = document.activeElement, box = $('card-money');
+    return !a || a === document.body || !!(box && box.contains(a));
+  }
+  /** "רישום תשלום", or the card's heading when there is none. */
+  function focusOpenOrHead() {
+    var open = document.querySelector('#booking-card [data-pay="open"]');
+    if (open) open.focus();
+    else { var h = $('card-h'); if (h) h.focus(); }
+  }
+  /** Whether the payment form holds something typed and not saved. */
+  function dirtyPayForm() {
+    return !!(state.pay && (String(state.pay.f.amount || '').trim() || state.pay.f.method));
+  }
+  /** A refusal's reason, by the write it answers. */
+  function refusalText(kind, res) {
+    if (kind === 'voidPayment') {
+      if (res.error === 'too_much') return 'אחרי הביטול הסכום ששולם יהיה שלילי (הוחזר יותר ממה שנשאר). אפשר לבטל קודם את ההחזר.';
+      if (res.error === 'invalid') return 'אי אפשר לבטל את הרישום הזה.';
+      if (res.error === 'id_reused') return 'הבקשה הזאת כבר שמורה כרישום אחר. בדקו ברשימת התשלומים.';
+      return PAY_REFUSALS[res.error];
+    }
+    return res.error === 'too_much' ? 'ההחזר גדול ממה ששולם (' + money0(res.paid) + '). לא נרשם דבר.' : PAY_REFUSALS[res.error];
+  }
+  /**
+   * Shows a refusal on its card: the payment form back with its fields and the reason (focus on it), or
+   * for a void the note. `focus` false: an answer that came on its own while focus was elsewhere.
+   */
+  function showRefusal(b, out, focus) {
+    if (out.kind === 'addPayment' && out.form) return openPayForm(b, out.form, out.text, out.fields, focus === false);
+    state.payNote = { cardId: b.id, warn: true, text: 'ביטול הרישום לא בוצע: ' + out.text };
+    renderCard();
+    announce(state.payNote.text);
+    if (focus !== false) focusOpenOrHead();
+  }
+  /** A refusal kept for this booking while its card was closed: shown now that it opened. */
+  function showRefused(b) {
+    var out = state.payRefused[b.id];
+    if (!out) return false;
+    delete state.payRefused[b.id];
+    showRefusal(b, out, true);
+    return true;
+  }
   /** The write with no definite answer for this booking, if any. */
   function pendingOf(id) { return state.payPending[id] || null; }
   /** The card now open, if it is this booking (a reload replaces the card object, never the booking). */
@@ -2184,16 +2231,17 @@
     return html + '</div>';
   }
 
-  function openPayForm(b, f, error, errors) {
+  function openPayForm(b, f, error, errors, keepFocus) {
     state.payVoid = null;
     state.pay = { cardId: b.id, f: f || { kind: 'payment', amount: '', date: state.data ? state.data.today : '', method: '' }, errors: errors || {}, error: error || '' };
     renderCard();
+    if (keepFocus) { if (error) announce(error); return; }
     if (error) focusFirst('#pay-error');
     else { var t = $('pay-title'); if (t) t.focus(); }
   }
 
   /** The answer of a payment op that went through: the card takes its rows and money, the lists and the history refresh. */
-  function paymentSaved(b, res, text) {
+  function paymentSaved(b, res, text, focus) {
     if (res.payments) {
       b.payments = res.payments;
       if (res.cancelMoney) b.cancelMoney = res.cancelMoney;
@@ -2202,7 +2250,7 @@
     state.payNote = { cardId: b.id, text: text };
     renderCard();
     announce(text);
-    focusFirst('#booking-card [data-pay="open"]');
+    if (focus !== false) focusOpenOrHead();
     loadHistory(b);
     if (!res.payments) reloadCard(b);
   }
@@ -2239,8 +2287,7 @@
   /** Sends (or sends again) a booking's write under its requestId, and settles its entry by the answer. */
   function sendPay(id, entry) {
     entry.inFlight = true;
-    if (cardFor(id)) { renderCard(); focusFirst('#pay-pending'); }
-    announce(pendingText(entry));
+    showPending(id, entry);
     call(entry.kind, { id: id, args: entry.args }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
       if (state.payPending[id] !== entry) return;
       entry.inFlight = false;
@@ -2248,40 +2295,55 @@
       var definite = res.ok || PAY_DEFINITE.indexOf(res.error) >= 0;
       if (!definite) {
         // Kept: the next "בדיקה שוב" (or the card's next opening) asks again with the same requestId.
-        if (cur) { renderCard(); focusFirst('#pay-pending'); announce(pendingText(entry)); reloadCard(cur); }
+        if (cur) { showPending(id, entry); reloadCard(cur); }
         return;
       }
       delete state.payPending[id];
       load(true);
-      if (!cur) return;
+      var keep = focusInPay();
       if (res.ok) {
-        var text = entry.kind === 'voidPayment' ? 'הרישום בוטל.' : (entry.args.kind === 'refund' ? 'ההחזר נרשם' : 'התשלום נרשם') + (res.duplicate ? ' (כבר היה רשום).' : '.');
-        return paymentSaved(cur, res, text);
+        if (cur) paymentSaved(cur, res, savedText(entry) + (res.duplicate ? ' (כבר היה רשום).' : ''), keep);
+        return;
       }
-      if (entry.kind === 'addPayment' && entry.form) {
-        // A named refusal: nothing was written. The form comes back as it was, with the reason.
-        var error = res.error === 'too_much' ? 'ההחזר גדול ממה ששולם (' + money0(res.paid) + '). לא נרשם דבר.' : PAY_REFUSALS[res.error];
-        return openPayForm(cur, entry.form, error, res.error === 'invalid' ? res.fields || {} : {});
-      }
-      state.payNote = { cardId: id, warn: true, text: res.error === 'too_much' ? 'אי אפשר לבטל: אחרי הביטול הסכום ששולם יהיה שלילי (הוחזר יותר ממה שנשאר). אפשר לבטל קודם את ההחזר.' : res.error === 'invalid' ? 'אי אפשר לבטל את הרישום הזה.' : PAY_REFUSALS[res.error] };
-      renderCard();
-      announce(state.payNote.text);
-      focusFirst('#booking-card [data-pay="open"]');
+      // A named refusal: nothing was written. The form comes back as it was (or the void's note), on this
+      // card now, or when it next opens; it is said at once either way.
+      var out = { kind: entry.kind, form: entry.form, text: refusalText(entry.kind, res), fields: res.error === 'invalid' ? res.fields || {} : {} };
+      if (cur) return showRefusal(cur, out, keep);
+      state.payRefused[id] = out;
+      announce((entry.kind === 'voidPayment' ? 'ביטול הרישום לא בוצע: ' : 'התשלום לא נרשם: ') + out.text);
     });
   }
 
+  /** What a write that went through says, by its kind. */
+  function savedText(entry) {
+    return entry.kind === 'voidPayment' ? 'הרישום בוטל.' : entry.args && entry.args.kind === 'refund' ? 'ההחזר נרשם.' : 'התשלום נרשם.';
+  }
+
+  /** Draws the pending notice; it is focused (a role=status that speaks for itself) or else announced once. */
+  function showPending(id, entry) {
+    if (!cardFor(id)) return;
+    var keep = focusInPay();
+    renderCard();
+    if (keep) focusFirst('#pay-pending');
+    else announce(pendingText(entry));
+  }
+
   /**
-   * A card loaded: a write with no definite answer is done if a row carries its requestId. Otherwise,
-   * when the card was just opened (`replay`), it is sent once more with the same requestId.
+   * A card loaded: a write with no definite answer is done if a row carries its requestId (the lists
+   * then refresh). Otherwise, when the card was just opened (`replay`), it is sent once more with the
+   * same requestId.
    */
   function checkPayPending(b, replay) {
     var pend = b && pendingOf(b.id);
     if (!pend || pend.inFlight || b.paymentsError || !b.payments) return;
     if (b.payments.some(function (x) { return x.id === pend.requestId; })) {
       delete state.payPending[b.id];
-      state.payNote = { cardId: b.id, text: 'הרישום נשמר.' };
+      load(true);
+      var keep = focusInPay();
+      state.payNote = { cardId: b.id, text: savedText(pend) };
       renderCard();
-      announce('הרישום נשמר.');
+      announce(state.payNote.text);
+      if (keep) focusOpenOrHead();
       return;
     }
     if (replay) sendPay(b.id, pend);
@@ -2302,7 +2364,7 @@
     if (!btn) return false;
     var act = btn.getAttribute('data-pay');
     if (btn.getAttribute('aria-disabled') === 'true') return true;
-    if (act === 'reload') { announce('טוענים מחדש'); reloadCard(b, '#booking-card [data-pay]'); return true; }
+    if (act === 'reload') { announce('טוענים מחדש'); reloadCard(b, focusOpenOrHead); return true; }
     if (act === 'recheck') {
       var pend = pendingOf(b.id);
       if (pend && !pend.inFlight) { state.cardOffline = null; sendPay(b.id, pend); }
@@ -2314,8 +2376,7 @@
     if (act === 'close') { state.pay = null; renderCard(); focusFirst('#booking-card [data-pay="open"]'); return true; }
     if (act === 'void') {
       // A payment typed in and not saved is not dropped without asking.
-      var draft = state.pay && (String(state.pay.f.amount).trim() || state.pay.f.method);
-      if (draft && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return true;
+      if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return true;
       state.pay = null;
       state.payNote = null;
       state.payVoid = { cardId: b.id, paymentId: btn.getAttribute('data-pid') };
@@ -2745,23 +2806,28 @@
 
   /** Re-reads the card after a save (the new hash and state), keeping the result shown. */
   function reloadCard(b, focusSel) {
-    var failed = function () {
+    var failed = function (text) {
       // No card came back: say so, with a way to try again (a pending payment's notice has its own).
       if (!cardFor(b.id)) return;
-      state.cardOffline = b.id;
+      state.cardOffline = { id: b.id, text: text };
       renderCard();
-      announce('אין חיבור.');
+      announce(text);
     };
     return call('getBooking', { id: b.id, args: { ref: b.ref } }).then(function (res) {
       if (!cardFor(b.id)) return;
-      if (!res.ok) return failed();
+      if (!res.ok) return failed(res.error === 'not_found' ? 'ההזמנה לא נמצאה — אולי בוטלה או נמחקה.' : 'אין חיבור.');
       state.cardOffline = null;
       state.card = res.booking;
       renderCard();
       loadHistory(state.card);
-      if (focusSel) focusFirst(focusSel);
+      if (typeof focusSel === 'function') focusSel();
+      else if (focusSel) focusFirst(focusSel);
       checkPayPending(state.card, false);
-    }, failed);
+    }, function (err) {
+      // Logged out: the login screen is shown; nothing is drawn behind it.
+      if (err && err.message === 'unauthorized') return;
+      failed('אין חיבור.');
+    });
   }
 
   function saveEdit() {

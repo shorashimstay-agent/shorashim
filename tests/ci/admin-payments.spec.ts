@@ -39,7 +39,7 @@ function listItem(extra: Record<string, unknown> = {}) {
 }
 
 type Answer = Record<string, unknown> | 'abort';
-type Fake = { delays?: Record<string, number[]>; getBookingFail?: boolean[]; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean };
+type Fake = { delays?: Record<string, number[]>; getBookingFail?: boolean[]; bookingsAfter?: unknown[]; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean };
 
 async function fakeConsole(page: Page, opts: Fake = {}) {
   const calls: Array<{ op: string; id: string; args: any }> = [];
@@ -54,11 +54,13 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
   /** The fake ledger: an ok answer appends the row to the card, as the backend would. */
   const answerFor = (c: any, args: any, answer: Answer | undefined, row: Row) => {
     if (answer === 'abort') return 'abort';
-    if (answer && answer.ok === false) return answer;
+    if (answer && answer.ok === false && !answer.recorded) return answer;
     if (!c.payments.some((p: Row) => p.id === row.id)) {
       c.payments.push(row);
       if (row.kind === 'void') c.payments.find((p: Row) => p.id === row.voids).voided = true;
     }
+    // `recorded`: the row is written, but the answer is lost (an unclear answer for a saved row).
+    if (answer && answer.recorded) { const { recorded, ...lost } = answer; return lost; }
     return { ok: true, payments: c.payments, ...(answer ?? {}) };
   };
   await page.route(`${FAKE}**`, async (route) => {
@@ -69,7 +71,7 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
       const priceList = buildPriceList(BASE, [], TODAY, false);
       return route.fulfill({ json: {
         ok: true, today: TODAY, generatedAt: new Date().toISOString(), holdHours: 24, blockReasons: ['אחר'], holdChoices: [24],
-        prices: BASE, priceList, requests: [], decisions: [], bookings: opts.bookings ?? [listItem()], channels: [], paymentsError: !!opts.paymentsError,
+        prices: BASE, priceList, requests: [], decisions: [], bookings: (calls.some((c) => c.op === 'addPayment') && opts.bookingsAfter) || opts.bookings || [listItem()], channels: [], paymentsError: !!opts.paymentsError,
         health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [] },
       } });
     }
@@ -314,6 +316,71 @@ test('"רישום שגוי – לבטל" asks before dropping a payment typed in
   await expect(page.locator('#pay-form'), 'no form while the void is sent').toHaveCount(0);
   await expect(page.locator('#status')).toContainText('הרישום בוטל.');
   expect(calls.filter((c) => c.op === 'voidPayment')).toHaveLength(1);
+});
+
+test('a refusal that comes while the card is closed is said at once, and shown when the card opens again: the form back with its fields and reason', async ({ page }) => {
+  await fakeConsole(page, { add: [{ ok: false, error: 'too_much', paid: 500 }], delays: { addPayment: [3000] } });
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-form').getByRole('button', { name: 'החזר לאורח' }).click();
+  await page.locator('#pay-amount').fill('600');
+  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
+  await page.getByRole('button', { name: 'שמירת הרישום' }).click();
+  await expect(pending(page)).toContainText('נשלח');
+  await page.locator('#booking-card [data-card="close"]').click();
+  await expect(page.locator('#status')).toContainText('התשלום לא נרשם: ההחזר גדול ממה ששולם (₪500).');
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(page.locator('#pay-error')).toContainText('ההחזר גדול ממה ששולם (₪500). לא נרשם דבר.');
+  await expect(page.locator('#pay-error')).toBeFocused();
+  await expect(page.locator('#pay-amount')).toHaveValue('600');
+  await expect(page.locator('#pay-form [data-pay-choice="kind"][data-value="refund"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(pending(page)).toHaveCount(0);
+});
+
+test('an unclear answer for a row that was saved: the reloaded card finds it, says "התשלום נרשם." and the list label changes', async ({ page }) => {
+  await fakeConsole(page, {
+    add: [{ ok: false, error: 'server_error', recorded: true }],
+    bookingsAfter: [listItem({ paid: 1800, payment: { key: 'full', label: 'שולמה במלואה', tone: 'ok' } })],
+  });
+  await openCard(page);
+  await expect(page.locator('#bookings-upcoming')).toContainText('תשלום: שולמה מקדמה');
+  await payForm(page, '1300');
+  await expect(page.locator('#status')).toContainText('התשלום נרשם.');
+  await expect(pending(page)).toHaveCount(0);
+  await expect(labels(page)).toContainText('תשלום: שולמה במלואה');
+  await expect(page.locator('#bookings-upcoming'), 'the lists refreshed').toContainText('תשלום: שולמה במלואה');
+});
+
+test('an answer for one booking that comes while another booking’s card is open lands on its own booking', async ({ page }) => {
+  const other = { id: 'book-2', ref: '1003', name: 'נועה בדיקה', payments: [] };
+  await fakeConsole(page, { cards: [card(), card(other)], bookings: [listItem(), listItem({ id: 'book-2', ref: '1003', name: 'נועה בדיקה', start: '2026-12-20', end: '2026-12-22', paid: 0 })], delays: { addPayment: [3000] } });
+  await openCard(page);
+  await payForm(page, '700');
+  await expect(pending(page)).toContainText('נשלח');
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'נועה בדיקה', exact: true }).click();
+  await expect(page.locator('#card-h')).toHaveText('נועה בדיקה');
+  await expect(pending(page), 'not on the other booking').toHaveCount(0);
+  await page.waitForTimeout(3500);
+  await expect(page.locator('#card-h')).toHaveText('נועה בדיקה');
+  await expect(money(page)).not.toContainText('התשלום נרשם');
+  await expect(money(page)).toContainText('שולם₪0');
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(money(page)).toContainText('שולם₪1,200');
+  await expect(pending(page)).toHaveCount(0);
+});
+
+test('opening a card asks before dropping a payment typed in and not saved, the same booking too', async ({ page }) => {
+  await fakeConsole(page);
+  await openCard(page);
+  await page.getByRole('button', { name: 'רישום תשלום' }).click();
+  await page.locator('#pay-amount').fill('250');
+  page.once('dialog', (d) => d.dismiss());
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(page.locator('#pay-amount'), 'kept when the owner says no').toHaveValue('250');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(page.locator('#card-h')).toBeFocused();
+  await expect(page.locator('#pay-form')).toHaveCount(0);
 });
 
 test('a manual price over a 10% discount: the card shows the manual price and the discount it makes, not the percentage', async ({ page }) => {
