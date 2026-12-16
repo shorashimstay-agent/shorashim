@@ -12,8 +12,8 @@ const FAKE = 'https://script.google.com/macros/s/ci-fake/exec';
 const TODAY = '2026-11-17';
 const BASE = { perNight: 1050, weekendPerNight: 1200, thirdGuestPercent: 35, bride_day: 1850, bride_night_day: 2650, wedding_night: 1150, bride_day_wedding_night: 2750 };
 
-type Row = { id: string; date: string; amount: number; kind: string; method: string; voids?: string; voided?: boolean; by?: string };
-const pay = (id: string, amount: number, extra: Partial<Row> = {}): Row => ({ id, date: '2026-11-10', amount, kind: 'payment', method: 'transfer', voids: '', voided: false, by: 'מסוף · שרי', ...extra });
+type Row = { id: string; date: string; amount: number; kind: string; voids?: string; voided?: boolean; by?: string };
+const pay = (id: string, amount: number, extra: Partial<Row> = {}): Row => ({ id, date: '2026-11-10', amount, kind: 'payment', voids: '', voided: false, by: 'מסוף · שרי', ...extra });
 
 /** A website booking with an agreed price of 2,000 and a 10% discount (P5), and what it has paid. */
 function card(extra: Record<string, unknown> = {}) {
@@ -88,7 +88,7 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
     if (body.op === 'addPayment') {
       const c = cards.find((x) => x.id === body.id)!;
       const a = body.args;
-      const out = answerFor(c, a, adds.shift(), { id: a.requestId, date: a.date, amount: a.amount, kind: a.kind, method: a.method, voids: '', voided: false, by: 'מסוף · שרי' });
+      const out = answerFor(c, a, adds.shift(), { id: a.requestId, date: a.date, amount: a.amount, kind: a.kind, voids: '', voided: false, by: 'מסוף · שרי' });
       if (out === 'abort') return route.abort();
       await route.fulfill({ json: out });
       answered[body.op] = (answered[body.op] ?? 0) + 1;
@@ -97,7 +97,7 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
     if (body.op === 'voidPayment') {
       const c = cards.find((x) => x.id === body.id)!;
       const t = c.payments.find((p: Row) => p.id === body.args.paymentId);
-      const out = answerFor(c, body.args, voids.shift(), { id: body.args.requestId, date: TODAY, amount: t.amount, kind: 'void', method: t.method, voids: t.id, by: 'מסוף · שרי' });
+      const out = answerFor(c, body.args, voids.shift(), { id: body.args.requestId, date: TODAY, amount: t.amount, kind: 'void', voids: t.id, by: 'מסוף · שרי' });
       if (out === 'abort') return route.abort();
       await route.fulfill({ json: out });
       answered[body.op] = (answered[body.op] ?? 0) + 1;
@@ -131,7 +131,8 @@ test('the card: original, discount and final price, paid and balance; both label
   expect(lines.replace(/\s+/g, ' ')).toContain('מחיר מקורי ₪2,000 הנחה 10% −₪200 מחיר סופי ₪1,800 שולם ₪500 יתרה ₪1,300');
   await expect(labels(page)).toContainText('הזמנה: מאושרת');
   await expect(labels(page)).toContainText('תשלום: שולמה מקדמה');
-  await expect(money(page).locator('ul.pays')).toContainText('10.11.2026 · תשלום ₪500 · העברה · מסוף · שרי');
+  await expect(money(page).locator('ul.pays')).toContainText('10.11.2026 · תשלום ₪500 · מסוף · שרי');
+  await expect(money(page), 'no payment method (out of scope)').not.toContainText('העברה');
   await axe(page);
 });
 
@@ -146,11 +147,10 @@ test('the payment form: validation said and focused, then a payment recorded: pa
   await expect(page.locator('#pay-amount')).toBeFocused();
   await expect(page.locator('#pay-amount')).toHaveAttribute('aria-invalid', 'true');
   await expect(page.locator('#pay-form')).toContainText('הזינו סכום.');
-  await expect(page.locator('#pay-form')).toContainText('בחרו אמצעי תשלום.');
+  await expect(page.locator('#pay-form'), 'no method field (out of scope)').not.toContainText('אמצעי תשלום');
   await expect(page.locator('#status')).toContainText('יש שדות לתקן');
   await axe(page);
   await page.locator('#pay-amount').fill('1,300');
-  await page.locator('#pay-form').getByRole('button', { name: 'העברה', exact: true }).click();
   await page.getByRole('button', { name: 'שמירת הרישום' }).click();
   await expect(page.locator('#pay-form'), 'the whole-number fields’ own message').toContainText('מספר שלם בלבד, בלי פסיקים, רווחים או אותיות.');
   await page.locator('#pay-amount').fill('0');
@@ -170,7 +170,7 @@ test('the payment form: validation said and focused, then a payment recorded: pa
   await expect(labels(page), 'the booking label is unchanged').toContainText('הזמנה: מאושרת');
   await expect(money(page)).toContainText('יתרה₪0');
   const sent = calls.find((c) => c.op === 'addPayment')!;
-  expect(sent.args).toMatchObject({ kind: 'payment', amount: 1300, date: TODAY, method: 'transfer' });
+  expect(sent.args).toEqual({ requestId: sent.args.requestId, kind: 'payment', amount: 1300, date: TODAY });
   expect(sent.args.requestId).toMatch(/^[\w-]{8,64}$/);
   await expect(page.getByRole('button', { name: 'רישום תשלום' })).toBeFocused();
 });
@@ -181,7 +181,6 @@ test('a refund beyond what was paid is refused plainly; the next attempt has a n
   await page.getByRole('button', { name: 'רישום תשלום' }).click();
   await page.locator('#pay-form').getByRole('button', { name: 'החזר לאורח' }).click();
   await page.locator('#pay-amount').fill('600');
-  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
   await page.getByRole('button', { name: 'שמירת הרישום' }).click();
   await expect(page.locator('#pay-error')).toContainText('ההחזר גדול ממה ששולם (₪500). לא נרשם דבר.');
   await expect(page.locator('#pay-error')).toBeFocused();
@@ -195,10 +194,9 @@ test('a refund beyond what was paid is refused plainly; the next attempt has a n
 });
 
 /** Fills and saves the payment form. */
-async function payForm(page: Page, amount: string, method = 'מזומן') {
+async function payForm(page: Page, amount: string) {
   await page.getByRole('button', { name: 'רישום תשלום' }).click();
   await page.locator('#pay-amount').fill(amount);
-  await page.locator('#pay-form').getByRole('button', { name: method, exact: true }).click();
   await page.getByRole('button', { name: 'שמירת הרישום' }).click();
 }
 const pending = (page: Page) => page.locator('#pay-pending');
@@ -206,7 +204,7 @@ const pending = (page: Page) => page.locator('#pay-pending');
 test('an unclear answer: the form closes, one notice with "בדיקה שוב", which sends the same requestId; a network retry inside one call resends it too', async ({ page }) => {
   const calls = await fakeConsole(page, { add: [{ ok: false, error: 'server_error' }, 'abort'] });
   await openCard(page);
-  await payForm(page, '1300', 'ביט');
+  await payForm(page, '1300');
   await expect(pending(page)).toContainText('לא ידוע אם הרישום נשמר');
   await expect(page.locator('#pay-form'), 'no frozen form').toHaveCount(0);
   await expect(page.getByRole('button', { name: 'רישום תשלום' })).toHaveAttribute('aria-disabled', 'true');
@@ -218,7 +216,7 @@ test('an unclear answer: the form closes, one notice with "בדיקה שוב", w
   const sent = calls.filter((c) => c.op === 'addPayment');
   expect(sent.length, 'the unclear answer, the aborted attempt and post()’s retry').toBe(3);
   expect(new Set(sent.map((c) => c.args.requestId)).size).toBe(1);
-  await payForm(page, '10', 'אחר');
+  await payForm(page, '10');
   await expect(page.locator('#status')).toContainText('התשלום נרשם.');
   expect(calls.filter((c) => c.op === 'addPayment').at(-1)!.args.requestId, 'a new write, a new requestId').not.toBe(sent[0].args.requestId);
 });
@@ -332,7 +330,6 @@ test('a refusal that comes while the card is closed is said at once, and shown w
   await page.getByRole('button', { name: 'רישום תשלום' }).click();
   await page.locator('#pay-form').getByRole('button', { name: 'החזר לאורח' }).click();
   await page.locator('#pay-amount').fill('600');
-  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
   await page.getByRole('button', { name: 'שמירת הרישום' }).click();
   await expect(pending(page)).toContainText('נשלח');
   await page.locator('#booking-card [data-card="close"]').click();
@@ -437,7 +434,6 @@ test('a definite refusal the backend may give (not_configured) is said, and the 
   await openCard(page);
   await page.getByRole('button', { name: 'רישום תשלום' }).click();
   await page.locator('#pay-amount').fill('100');
-  await page.locator('#pay-form').getByRole('button', { name: 'מזומן', exact: true }).click();
   await page.getByRole('button', { name: 'שמירת הרישום' }).click();
   await expect(page.locator('#pay-error')).toContainText('גיליון הניהול לא מוגדר');
   await expect(page.locator('#pay-amount'), 'not locked: nothing was written').toBeEnabled();
@@ -481,30 +477,35 @@ test('a failed ledger read: "התשלומים לא נטענו", no payment label
   await expect(labels(page)).not.toContainText('תשלום:');
 });
 
-test('a cancelled booking: the fee fixed at cancellation, the paid total and the credit to return; a refund recorded on it', async ({ page }) => {
+test('a cancelled booking: no payment label anywhere; its card shows the fee fixed at cancellation, the paid total and the credit to return, as information; a refund recorded on it', async ({ page }) => {
   const cancelled = {
     kind: 'cancelled', id: 'gone-1', ref: '1009', refAlias: '', name: 'מירה בוטלה', stayLabel: 'חופשה זוגית', start: '01.03.2027', end: '03.03.2027', status: 'בוטלה', historyKeys: ['1009', 'gone-1'],
     cancelledAt: '10.11.2026 09:00', price: '₪2,000 (מוסכם)', cancelledBy: 'האורח', nights: '2', payable: true, payments: [pay('dep-9', 1500)],
-    cancelMoney: { fee: 1000, paid: 1500, credit: 500, owed: 0, key: 'credit', label: 'זיכוי להחזרה ₪500', tone: 'bad' },
+    cancelMoney: { fee: 1000, paid: 1500, credit: 500 },
   };
-  const calls = await fakeConsole(page, { cards: [cancelled], found: [{ kind: 'cancelled', id: 'gone-1', ref: '1009', refAlias: '', name: 'מירה בוטלה', stayLabel: 'חופשה זוגית', start: '01.03.2027', end: '03.03.2027', status: 'בוטלה', payment: { key: 'credit', label: 'זיכוי להחזרה ₪500', tone: 'bad' } }], add: [{ cancelMoney: { fee: 1000, paid: 1000, credit: 0, owed: 0, key: 'settled', label: 'סגורה', tone: 'plain' } }] });
+  const calls = await fakeConsole(page, { cards: [cancelled], found: [{ kind: 'cancelled', id: 'gone-1', ref: '1009', refAlias: '', name: 'מירה בוטלה', stayLabel: 'חופשה זוגית', start: '01.03.2027', end: '03.03.2027', status: 'בוטלה', payment: null }], add: [{ cancelMoney: { fee: 1000, paid: 1000, credit: 0 } }] });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
   await page.locator('#search-q').fill('1009');
   await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
   const result = page.locator('#search-results');
   await expect(result).toContainText('הזמנה: בוטלה');
-  await expect(result).toContainText('תשלום: זיכוי להחזרה ₪500');
+  await expect(result, 'no payment label on a cancelled booking').not.toContainText('תשלום:');
   await result.getByRole('button').click();
-  await expect(labels(page)).toContainText('תשלום: זיכוי להחזרה ₪500');
-  expect((await money(page).locator('dl.lines').innerText()).replace(/\s+/g, ' ')).toContain('דמי ביטול (נקבעו בביטול) ₪1,000 שולם ₪1,500 זיכוי להחזרה ₪500');
+  await expect(labels(page)).toContainText('הזמנה: בוטלה');
+  await expect(labels(page)).not.toContainText('תשלום:');
+  expect((await money(page).locator('dl.lines').innerText()).replace(/\s+/g, ' ')).toContain('דמי ביטול לפי התנאים (נקבעו בביטול) ₪1,000 שולם ₪1,500 זיכוי להחזרה ₪500');
+  await expect(money(page)).toContainText('לידיעה בלבד');
+  await expect(page.locator('#booking-card'), 'nothing marks it as owed').not.toContainText(/יתרה לגבייה|סגורה/);
   await axe(page);
   await page.getByRole('button', { name: 'רישום תשלום' }).click();
   await page.locator('#pay-form').getByRole('button', { name: 'החזר לאורח' }).click();
   await page.locator('#pay-amount').fill('500');
-  await page.locator('#pay-form').getByRole('button', { name: 'העברה', exact: true }).click();
   await page.getByRole('button', { name: 'שמירת הרישום' }).click();
-  await expect(labels(page)).toContainText('תשלום: סגורה');
+  await expect(page.locator('#status')).toContainText('ההחזר נרשם.');
+  await expect(labels(page)).not.toContainText('תשלום:');
+  expect((await money(page).locator('dl.lines').innerText()).replace(/\s+/g, ' ')).toContain('₪1,000 שולם ₪1,000');
+  await expect(money(page).locator('dl.lines')).not.toContainText('זיכוי');
   expect(calls.find((c) => c.op === 'addPayment')!).toMatchObject({ id: 'gone-1', args: { kind: 'refund', amount: 500 } });
 });
 

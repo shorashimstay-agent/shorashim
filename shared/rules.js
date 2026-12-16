@@ -1873,21 +1873,22 @@ export function validateEdit(current, changes, opts) {
 // Payments, the balance and the payment status (P6; docs/private/p6-payments-plan.md). The ledger
 // (the admin sheet's `תשלומים` tab) is append-only: a payment, a refund, or a `void` row that cancels a
 // wrong one. Everything below is derived from its rows and the booking's price, never stored. The
-// amounts are shown in the console only, never in a guest message.
+// amounts are shown in the console only, never in a guest message. The site takes no payments: it
+// tracks what the owner records by hand. How a payment was made is not recorded for now (user decision,
+// 16.12.2026: the methods are still being defined); the ledger keeps its column for later.
 
-export var PAYMENT_METHODS = { cash: 'מזומן', transfer: 'העברה', bit: 'ביט', paybox: 'פייבוקס', card: 'כרטיס אשראי', other: 'אחר' };
 export var PAYMENT_KINDS = { payment: 'תשלום', refund: 'החזר' };
 export var PAYMENT_AMOUNT_MAX = 100000;
 // The payment status labels (D6), and the pill tone each one takes in the console.
 export var PAYMENT_STATUS = { none: 'טרם נקבע מחיר', full: 'שולמה במלואה', waiting: 'ממתינה לתשלום', deposit: 'שולמה מקדמה' };
-export var PAYMENT_TONE = { none: 'plain', full: 'ok', waiting: 'warn', deposit: 'ota', credit: 'bad', owed: 'warn', settled: 'plain' };
+export var PAYMENT_TONE = { none: 'plain', full: 'ok', waiting: 'warn', deposit: 'ota' };
 
 /**
  * A payment as the console enters it: kind `payment` or `refund`, a whole amount from 1 to
  * PAYMENT_AMOUNT_MAX, the day it was paid (a real date, not after `today`, which the caller passes:
- * this module never reads the clock) and a method from PAYMENT_METHODS.
- * @param {{ kind?: unknown, amount?: unknown, date?: unknown, method?: unknown }} input @param {string} today
- * @returns {{ ok: boolean, errors: Record<string, string>, payment: { kind: string, amount: number, date: string, method: string } | null }}
+ * this module never reads the clock). Anything else in the input (an older page's `method`) is ignored.
+ * @param {{ kind?: unknown, amount?: unknown, date?: unknown }} input @param {string} today
+ * @returns {{ ok: boolean, errors: Record<string, string>, payment: { kind: string, amount: number, date: string } | null }}
  */
 export function validatePayment(input, today) {
   input = input || {};
@@ -1902,11 +1903,8 @@ export function validatePayment(input, today) {
   if (!date) errors.date = 'required';
   else if (!isRealDate(date)) errors.date = 'invalid';
   else if (date > today) errors.date = 'future';
-  var method = String(input.method || '');
-  if (!method) errors.method = 'required';
-  else if (!Object.prototype.hasOwnProperty.call(PAYMENT_METHODS, method)) errors.method = 'invalid';
   var ok = !Object.keys(errors).length;
-  return { ok: ok, errors: errors, payment: ok ? { kind: kind, amount: amount, date: date, method: method } : null };
+  return { ok: ok, errors: errors, payment: ok ? { kind: kind, amount: amount, date: date } : null };
 }
 
 /**
@@ -1964,21 +1962,16 @@ export function money(price, rows) {
 }
 
 /**
- * A cancelled booking's money: the fee fixed when it was cancelled (null: not known) against what is
- * paid now. Its label is the credit to return, the fee still owed, or "סגורה" when they are equal;
- * none when the fee is unknown, or for a line from before P6 with no payments recorded (`legacy`: it
- * may have been settled outside the system).
- * @param {number | null} fee @param {number} paid @param {boolean} legacy
- * @returns {{ fee: number | null, paid: number, credit: number, owed: number, key: string, label: string, tone: string }}
+ * A cancelled booking's money, as information only (user decision, 16.12.2026): the fee under the
+ * terms fixed when it was cancelled (null: not known), what is paid now, and the credit to return when
+ * more was paid than the fee. It carries no payment label, and nothing marks a fee as owed.
+ * @param {number | null} fee @param {number} paid
+ * @returns {{ fee: number | null, paid: number, credit: number }}
  */
-export function cancelledMoney(fee, paid, legacy) {
+export function cancelledMoney(fee, paid) {
   var known = fee !== null && fee !== undefined && !isNaN(Number(fee));
   var f = known ? Number(fee) : null;
-  var credit = known && paid > f ? paid - f : 0;
-  var owed = known && f > paid ? f - paid : 0;
-  var key = !known || legacy ? '' : credit ? 'credit' : owed ? 'owed' : 'settled';
-  var label = key === 'credit' ? 'זיכוי להחזרה ₪' + credit.toLocaleString('en-US') : key === 'owed' ? 'יתרה לגבייה ₪' + owed.toLocaleString('en-US') : key === 'settled' ? 'סגורה' : '';
-  return { fee: f, paid: paid, credit: credit, owed: owed, key: key, label: label, tone: key ? PAYMENT_TONE[key] : '' };
+  return { fee: f, paid: paid, credit: known && paid > f ? paid - f : 0 };
 }
 
 /**

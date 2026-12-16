@@ -137,15 +137,11 @@ function resultOf_(x) {
 
 /**
  * A result's payment label (P6), from the paid totals read once for the whole search: a booking that
- * takes payments gets its payment status, a cancelled one its credit, fee owed or "סגורה". Requests,
- * closings and events made by hand in Google Calendar get none.
+ * takes payments gets its payment status. Cancelled bookings (16.12.2026: their card shows the facts
+ * only), requests, closings and events made by hand in Google Calendar get none.
  */
 function paymentLabelOf_(x, paid) {
   if (x.kind === 'booking' && payable_(x.props)) return paymentStatus(priceOf_(x.req, x.props).amount, paid.paid[x.id] || 0);
-  if (x.kind === 'cancelled' && x.id) {
-    var m = cancelMoneyOf_(x.row, paid.has[x.id] || []);
-    return m.label ? { key: m.key, label: m.label, tone: m.tone } : null;
-  }
   return null;
 }
 
@@ -175,7 +171,7 @@ function searchBookings_(q) {
   });
   var shown = hits.slice(0, SEARCH_MAX);
   var paid = null;
-  if (shown.some(function (x) { return x.kind !== 'request'; })) {
+  if (shown.some(function (x) { return x.kind === 'booking'; })) {
     try {
       paid = paidByEvent_();
     } catch (err) {
@@ -190,7 +186,7 @@ function searchBookings_(q) {
       return out;
     }),
     more: hits.length > SEARCH_MAX,
-    paymentsError: !paid && shown.some(function (x) { return x.kind !== 'request'; }),
+    paymentsError: !paid && shown.some(function (x) { return x.kind === 'booking'; }),
   };
 }
 
