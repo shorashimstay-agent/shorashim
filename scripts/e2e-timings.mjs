@@ -172,7 +172,10 @@ if (polls.length) {
 }
 
 // ---- Backend calls, with the staging answers' lock figures (replays left out of the lock figures)
-const calls = records.filter((r) => r.kind === 'api');
+// Calls made outside a test are the background flusher's (scripts/e2e-flush.ts): counted apart.
+const calls = records.filter((r) => r.kind === 'api' && r.test);
+const outside = records.filter((r) => r.kind === 'api' && !r.test);
+if (outside.length) console.log(`\nbackend calls outside the tests (the flusher): ${outside.length}, ${s1(outside.reduce((a, c) => a + c.ms, 0))} s`);
 if (calls.length) {
   const by = new Map();
   const sites = new Map();
