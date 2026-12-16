@@ -554,6 +554,36 @@ test('the cancel dialog shows what was paid and the credit to return beside the 
   await expect(page.locator('#cf-paid')).toContainText('זיכוי להחזרה לאורח: ₪1,500.');
 });
 
+test('paid below the guest’s fee: the cancel dialog says what was paid and marks nothing as owed', async ({ page }) => {
+  await fakeConsole(page, { bookings: [listItem({ paid: 300 })] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
+  await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
+  await expect(page.locator('#cf-fee')).toContainText('₪900');
+  await expect(page.locator('#cf-paid')).toHaveText('שולם עד כה: ₪300.');
+  await expect(page.locator('#cancel-panel')).not.toContainText(/יתרה|לגבייה/);
+});
+
+test('a cancelled booking whose fee is more than was paid: what was paid, no credit row, nothing marked as owed', async ({ page }) => {
+  const cancelled = {
+    kind: 'cancelled', id: 'gone-2', ref: '1010', refAlias: '', name: 'דן בוטל', stayLabel: 'חופשה זוגית', start: '01.03.2027', end: '03.03.2027', status: 'בוטלה', historyKeys: ['1010', 'gone-2'],
+    cancelledAt: '10.11.2026 09:00', price: '₪2,000 (מוסכם)', cancelledBy: 'האורח', nights: '2', payable: true, payments: [pay('dep-10', 400)],
+    cancelMoney: { fee: 1000, paid: 400, credit: 0 },
+  };
+  await fakeConsole(page, { cards: [cancelled], found: [{ kind: 'cancelled', id: 'gone-2', ref: '1010', refAlias: '', name: 'דן בוטל', stayLabel: 'חופשה זוגית', start: '01.03.2027', end: '03.03.2027', status: 'בוטלה', payment: null }] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#search-q').fill('1010');
+  await page.getByRole('button', { name: 'חיפוש', exact: true }).click();
+  await page.locator('#search-results').getByRole('button').click();
+  const lines = (await money(page).locator('dl.lines').innerText()).replace(/\s+/g, ' ');
+  expect(lines).toContain('דמי ביטול לפי התנאים (נקבעו בביטול) ₪1,000 שולם ₪400');
+  await expect(money(page).locator('dl.lines')).not.toContainText('זיכוי');
+  await expect(page.locator('#booking-card')).not.toContainText(/יתרה|לגבייה/);
+  await expect(labels(page)).not.toContainText('תשלום:');
+});
+
 test('a price of 0 (a 100% discount): the cancel dialog says a fee of ₪0, as the cancellation line writes it', async ({ page }) => {
   const nullFees = { guest: { band: 'full', percent: 100, fee: null, daysBefore: 3, statutory: false }, us: { band: 'ours', percent: 0, fee: null, daysBefore: 3, statutory: false } };
   await fakeConsole(page, { bookings: [listItem({ priceNow: 0, paid: 0, payment: { key: 'full', label: 'שולמה במלואה', tone: 'ok' }, cancelFees: nullFees })] });

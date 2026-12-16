@@ -199,6 +199,16 @@ test('the same requestId: the same payment is a duplicate (no row, no history); 
   assert.equal(h.ledgerRows().length, 1);
 });
 
+test('a row recorded with a method (before methods were dropped), retried by its requestId without one, is a duplicate', () => {
+  // row() writes 'cash' in the method column, as rows from before 16.12.2026 hold it.
+  const h = harness({ events: [booking('b1')], ledger: [row('old-0000001', 'b1', 'payment', 500)] });
+  assert.equal(h.ledgerRows()[0][6], "'cash");
+  const again = add(h, 'b1', { requestId: 'old-0000001', amount: 500, date: '2026-12-20' });
+  assert.deepEqual([again.ok, again.duplicate, again.money.paid], [true, true, 500]);
+  assert.equal(h.ledgerRows().length, 1, 'no second row');
+  assert.equal(h.seen.history.length, 0);
+});
+
 test('the same requestId twice through the console: one row (consoleOnce_ and then the ledger, once the cache has expired)', () => {
   const h = harness({ events: [booking('b1')], ledger: [] });
   const body = { op: 'addPayment', id: 'b1', actorName: 'שרי', args: { kind: 'payment', amount: 700, date: TODAY, requestId: 'cons-00001' } };

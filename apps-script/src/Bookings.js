@@ -207,7 +207,7 @@ function getBooking_(ref, id) {
     card.price = x.row.price;
     card.cancelledBy = x.row.by;
     card.nights = x.row.nights;
-    // P6: the fee fixed at cancellation, what is paid now, and the credit or the fee owed. A refund can
+    // P6: the fee fixed at cancellation, what is paid now, and the credit to return (information only). A refund can
     // still be recorded on it (a line without its event id cannot take payments).
     card.feeText = x.row.feeText;
     card.payable = !!x.id;
