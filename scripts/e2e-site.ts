@@ -10,10 +10,11 @@
 // VITE_* in the environment. The hash is written only after a successful build. Playwright's webServer
 // (playwright.config.ts) runs `build` before `vite preview`; scripts/e2e.sh runs it in the background
 // while the backend deploys, so the webServer usually finds it done.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadEnv } from 'vite';
 import { snapshotCsvUrl, staging } from '../tests/e2e/lib/env';
 import { ROOT } from '../tests/e2e/lib/runfiles';
 
@@ -27,9 +28,12 @@ function testPricesCsv(): string {
   return `"${fs.readFileSync(path.join(ROOT, 'tests/e2e/fixtures/prices.json'), 'utf8').replace(/"/g, '""')}",""`;
 }
 
-/** The VITE_* values of the staging build: the four the suite sets, and any other in the environment. */
+/**
+ * The VITE_* values of the staging build: the four the suite sets, over any other the build would see,
+ * from the environment or the project's .env files (Vite's own loadEnv, as `vite build` reads them).
+ */
 export function siteEnv(): Record<string, string> {
-  const extra = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => k.startsWith('VITE_') && v !== undefined) as [string, string][]);
+  const extra = loadEnv('production', ROOT, 'VITE_');
   return {
     ...extra,
     VITE_BOOKING_API_URL: staging.webAppUrl,
@@ -61,7 +65,7 @@ export function siteHash(): string {
   return h.digest('hex');
 }
 
-function build(): number {
+async function build(): Promise<number> {
   const hash = siteHash();
   const built = fs.existsSync(path.join(ROOT, OUT_DIR, 'index.html'));
   if (built && fs.existsSync(HASH_FILE) && fs.readFileSync(HASH_FILE, 'utf8').trim() === hash) {
@@ -70,8 +74,20 @@ function build(): number {
   }
   fs.rmSync(HASH_FILE, { force: true });
   const started = Date.now();
-  const res = spawnSync('npm', ['run', 'build', '--', '--outDir', OUT_DIR, '--emptyOutDir'], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, ...siteEnv() } });
-  if (res.status !== 0) return res.status ?? 1;
+  // Its own process group, so stopping this script (scripts/e2e.sh on exit) stops npm, the image step and Vite too.
+  const child = spawn('npm', ['run', 'build', '--', '--outDir', OUT_DIR, '--emptyOutDir'], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, ...siteEnv() }, detached: true });
+  const stop = (signal: NodeJS.Signals) => {
+    try {
+      if (child.pid) process.kill(-child.pid, signal);
+    } catch {
+      // Already gone.
+    }
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.once('SIGTERM', () => stop('SIGTERM'));
+  process.once('SIGINT', () => stop('SIGINT'));
+  const status = await new Promise<number>((resolve) => child.on('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0))));
+  if (status !== 0) return status;
   // Written only now: an interrupted or failed build is always redone.
   fs.writeFileSync(HASH_FILE, hash + '\n');
   console.log(`[e2e-site] built ${OUT_DIR} in ${Math.round((Date.now() - started) / 1000)} s (${hash.slice(0, 12)})`);
@@ -79,7 +95,7 @@ function build(): number {
 }
 
 const command = process.argv[2];
-if (command === 'build') process.exit(build());
+if (command === 'build') process.exit(await build());
 else if (command === 'hash') console.log(siteHash());
 else {
   console.error('usage: npx tsx scripts/e2e-site.ts build|hash');

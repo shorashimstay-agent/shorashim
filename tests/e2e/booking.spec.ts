@@ -30,7 +30,7 @@ import {
   waitFor,
   webApp,
 } from './lib/backend';
-import { e2e, pricesCsvUrl, runId, runTag, staging as cfg } from './lib/env';
+import { e2e, pricesCsvUrl, runDate, runId, runTag, staging as cfg } from './lib/env';
 import { parseCsv } from '../../src/lib/csv';
 import { buildPriceList, checkPriceList, estimatePrice, quoteStay } from '../../shared/rules.js';
 import { decisionFrame, isSelectable, openDecision, isShownBooked, openBooking, pickInBar, recaptchaToken, submitBooking } from './lib/site';
@@ -47,7 +47,7 @@ const slot = (i: number) => {
   if (i > LAST_SLOT) throw new Error(`slot ${i} is past LAST_SLOT; raise it only if it stays within the booking window`);
   return addDays(base, i * 5);
 };
-if (addDays(slot(LAST_SLOT), 4) > addDays(israelToday(), 365)) throw new Error('the scenario slots run past the booking window');
+if (addDays(slot(LAST_SLOT), 4) > addDays(runDate, 365)) throw new Error('the scenario slots run past the booking window');
 
 const guestName = (who: string) => `${runTag} ${who}`;
 
@@ -358,19 +358,30 @@ test('H: the guest is emailed a hold reminder with the call number, once', async
 
 /**
  * Forces the rebuild the request queued, reads the request's pending row, then makes the owner's edit
- * and fires the real onSheetEdit for that row, naming the request it read there (expectId).
+ * and fires the real onSheetEdit for that row, naming the request it read there (expectId). Each
+ * attempt has its own requestId, so a retry of a call whose answer was lost gets that call's answer
+ * instead of running the handler again on a cell it already unticked.
  * A mirror rebuild landing between the read and the handler may rewrite the rows: the box is then
  * unticked (not_ticked), or the row holds another request and the handler undoes the edit (mismatch).
- * The owner would read and tick again, and so does this, for up to 60 seconds.
+ * Then this reads again first: no pending row and no request event left means the decision was made
+ * (as the owner would see it), otherwise it ticks again, for up to 60 seconds.
  */
 async function decideInSheet(ref: string, choice: 'אישור' | 'דחייה' | '') {
   await refreshMirrors(cfg);
   const until = Date.now() + 60_000;
-  for (;;) {
-    const row = await waitFor(`admin sheet row for ${ref}`, async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status.startsWith('ממתינה')), 180_000, SHEETS_POLL);
+  const pendingRow = async () => (await requestRows(cfg)).find((r) => r.ref === ref && r.status.startsWith('ממתינה'));
+  const tag = choice === 'אישור' ? 'a' : choice === 'דחייה' ? 'd' : 'n';
+  let row = await waitFor(`admin sheet row for ${ref}`, pendingRow, 180_000, SHEETS_POLL);
+  for (let attempt = 1; ; attempt++) {
     await owner.setValues(cfg.adminSheetId, `בקשות!N${row.row}:O${row.row}`, [[choice, true]]);
-    const fired = await api.fireSheetEdit(row.row, row.id);
-    if (!['not_ticked', 'mismatch', 'no_id'].includes(fired.branch) || Date.now() > until) return { row, fired };
+    const fired = await api.fireSheetEdit(row.row, row.id, `e2e-sheet-${runId}-${ref}-${tag}${attempt}`);
+    // The handler's own error after it chose (a toast outside the Sheets UI): reported, not a failure.
+    if (fired.error) console.log(`[S] onSheetEdit for ${ref} (${fired.branch}): ${fired.error}`);
+    if (!['not_ticked', 'mismatch', 'no_id', 'error'].includes(fired.branch)) return { row, fired };
+    const again = await pendingRow();
+    if (!again && choice && (await requestEvents(cfg, ref, { exact: false })).length === 0) return { row, fired: { ...fired, branch: 'decided' } };
+    if (Date.now() > until) return { row, fired };
+    row = again ?? (await waitFor(`admin sheet row for ${ref}, again`, pendingRow, Math.max(1_000, until - Date.now()), SHEETS_POLL));
   }
 }
 

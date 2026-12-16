@@ -222,6 +222,13 @@ if (calls.length) {
     console.log('  script lock by site (web calls): n | wait s | held s');
     for (const [site, o] of [...sites].sort((a, b) => b[1].h - a[1].h)) console.log(`  ${String(o.n).padStart(5)} | ${sec(o.w)} | ${sec(o.h)}  ${site}`);
   }
+  // Why call() retried: what the rejected attempts got back (an HTML error page, a server_error…).
+  const why = new Map();
+  for (const c of calls) for (const r of c.rejected ?? []) why.set(`${c.name}: ${r.slice(0, 100)}`, (why.get(`${c.name}: ${r.slice(0, 100)}`) ?? 0) + 1);
+  if (why.size) {
+    console.log('  retried attempts, by what came back:');
+    for (const [k, n] of [...why].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${String(n).padStart(5)} × ${k}`);
+  }
   const untimed = calls.filter((c) => !c.t).length;
   if (untimed) console.log(`  ${untimed} call(s) without _t (an older backend, or not a JSON object)`);
 }

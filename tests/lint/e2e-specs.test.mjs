@@ -1,10 +1,11 @@
 // Rules the staging suite's specs keep (docs: tests/e2e/lib/windows.js, tests/e2e/lib/google.ts), checked
 // on the source with TypeScript's parser, in `npm test` (so in CI too):
-// 1. No fixed sleeps: no waitForTimeout or setTimeout in a spec, except inside code that runs in the
-//    page (page.evaluate and the like) or on a line marked `e2e-lint: allow-sleep <why>` (on that line or
-//    the one before). Waits poll with waitFor; a needed fixed wait is lib's settle(), named in the report.
-// 2. No module-level randomness or mutable state: no `let`/`var` at module scope, no empty array, Map or
-//    Set held there, and no Math.random or Date.now outside a function. Every worker of a run, and a worker
+// 1. No fixed sleeps: no waitForTimeout or setTimeout in a spec, called or aliased, except inside code
+//    that runs in the page (page.evaluate and the like) or on a line marked `e2e-lint: allow-sleep <why>`
+//    (on that line or the one before). Waits poll with waitFor; a needed fixed wait is lib's settle(), named in the report.
+// 2. No module-level randomness or mutable state: no `let`/`var` at module scope, no object or array
+//    literal held there unless `as const` or frozen, no Map or Set, and no Math.random, Date.now,
+//    new Date() or israelToday() while the module loads (the dates come from the run date). Every worker of a run, and a worker
 //    restarted after a failure, must compute the same dates and refs.
 // 3. The date table: every pair of files' windows is at least one night apart for every base (and the
 //    check catches a table that is not), and each file takes its base from its own window.
@@ -37,15 +38,14 @@ export function sleepFindings(name, text) {
   const sf = parse(name, text);
   const lines = text.split('\n');
   const out = [];
+  // Every mention, not only calls: `const wait = setTimeout`, `{ setTimeout: t } = globalThis`,
+  // `page['waitForTimeout']` and `globalThis.setTimeout` are the same sleep.
   (function visit(node) {
-    if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      const what = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
-      if (what === 'setTimeout' || what === 'waitForTimeout') {
-        const line = lineOf(sf, node);
-        const allowed = lines[line].includes(ALLOW) || (line > 0 && lines[line - 1].includes(ALLOW));
-        if (!allowed && !inPage(node)) out.push(`${name}:${line + 1}: ${what}`);
-      }
+    const what = ts.isIdentifier(node) ? node.text : ts.isStringLiteral(node) ? node.text : '';
+    if (what === 'setTimeout' || what === 'waitForTimeout') {
+      const line = lineOf(sf, node);
+      const allowed = lines[line].includes(ALLOW) || (line > 0 && lines[line - 1].includes(ALLOW));
+      if (!allowed && !inPage(node)) out.push(`${name}:${line + 1}: ${what}`);
     }
     ts.forEachChild(node, visit);
   })(sf);
@@ -63,8 +63,9 @@ export function moduleStateFindings(name, text) {
       if (!(flags & ts.NodeFlags.Const)) at(st, 'let/var at module scope');
       for (const d of st.declarationList.declarations) {
         const init = d.initializer;
-        // An empty array is an accumulator; a filled one is a table (a11y's LEGAL paths).
-        if (init && ts.isArrayLiteralExpression(init) && init.elements.length === 0) at(d, 'an empty array (an accumulator) at module scope');
+        // A table is fine when it cannot change: `as const`, or Object.freeze(…).
+        const frozen = init && ((ts.isAsExpression(init) && init.type.getText(sf) === 'const') || (ts.isCallExpression(init) && init.expression.getText(sf) === 'Object.freeze'));
+        if (init && !frozen && (ts.isArrayLiteralExpression(init) || ts.isObjectLiteralExpression(init))) at(d, `a mutable ${ts.isArrayLiteralExpression(init) ? 'array' : 'object'} at module scope (make it \`as const\`)`);
         if (init && ts.isNewExpression(init) && ts.isIdentifier(init.expression) && /^(Map|Set|WeakMap|Array)$/.test(init.expression.text)) at(d, `a ${init.expression.text} held at module scope`);
       }
     }
@@ -76,6 +77,8 @@ export function moduleStateFindings(name, text) {
         const fn = node.expression.name.text;
         if ((obj === 'Math' && fn === 'random') || (obj === 'Date' && fn === 'now') || (obj === 'crypto' && /^random/.test(fn))) at(node, `${obj}.${fn}() while the module loads`);
       }
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'israelToday') at(node, 'israelToday() while the module loads (use the run date)');
+      if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Date') at(node, 'new Date() while the module loads');
       if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) at(node, 'a counter while the module loads');
       ts.forEachChild(node, visit);
     })(st);
@@ -88,7 +91,7 @@ test('the lint catches what it should, and lets page code and marked waits throu
     "import { test } from '@playwright/test';",
     'let seq = 0;',
     'const seen = [];',
-    "const PATHS = ['/terms/', '/privacy/'];",
+    "const PATHS = ['/terms/', '/privacy/'] as const;",
     'const cache = new Map();',
     'const base = 245 + Math.floor(Math.random() * 36);',
     'const stamp = Date.now();',
@@ -102,14 +105,23 @@ test('the lint catches what it should, and lets page code and marked waits throu
     `  await page.waitForTimeout(100); // ${ALLOW} why`,
     '  seq++;',
     '});',
+    'const wait = setTimeout;',
+    "const later = globalThis['setTimeout'];",
+    "const TABLE = { a: 1 };",
+    "const FROZEN = Object.freeze({ a: 1 });",
+    'const base = addDays(israelToday(), 245);',
+    'const now = new Date();',
   ].join('\n');
-  assert.deepEqual(sleepFindings('x.spec.ts', sample), ['x.spec.ts:10: setTimeout', 'x.spec.ts:11: waitForTimeout']);
+  assert.deepEqual(sleepFindings('x.spec.ts', sample), ['x.spec.ts:10: setTimeout', 'x.spec.ts:11: waitForTimeout', 'x.spec.ts:18: setTimeout', 'x.spec.ts:19: setTimeout']);
   assert.deepEqual(moduleStateFindings('x.spec.ts', sample), [
     'x.spec.ts:2: let/var at module scope',
-    'x.spec.ts:3: an empty array (an accumulator) at module scope',
+    'x.spec.ts:3: a mutable array at module scope (make it `as const`)',
     'x.spec.ts:5: a Map held at module scope',
     'x.spec.ts:6: Math.random() while the module loads',
     'x.spec.ts:7: Date.now() while the module loads',
+    'x.spec.ts:20: a mutable object at module scope (make it `as const`)',
+    'x.spec.ts:22: israelToday() while the module loads (use the run date)',
+    'x.spec.ts:23: new Date() while the module loads',
   ]);
 });
 
@@ -146,7 +158,7 @@ test('the date table: every pair of windows a night apart for every base, inside
 test('each spec file that writes nights takes its base from its own window', () => {
   for (const file of Object.keys(WINDOWS)) {
     const text = fs.readFileSync(path.join(E2E, file), 'utf8');
-    const bases = [...text.matchAll(/fileBase\('([^']+)'\)/g)].map((m) => m[1]);
-    assert.deepEqual(bases, [file], `${file} uses fileBase('${file}') once`);
+    const bases = [...text.matchAll(/const base = fileBase\('([^']+)'\)/g)].map((m) => m[1]);
+    assert.deepEqual(bases, [file], `${file}: const base = fileBase('${file}')`);
   }
 });
