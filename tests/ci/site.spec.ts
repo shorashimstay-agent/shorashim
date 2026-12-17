@@ -7,6 +7,15 @@ import { MAX_DAY_PARTICIPANTS, addDays, buildPriceList, busySpans, estimatePrice
 import { openBooking, submitBooking } from '../e2e/lib/site';
 import type { StayType } from '../../src/lib/stay';
 
+// A date whose day before and day after are in its own month, moving forward from the given one: tests that
+// read the neighbouring days in the calendar need them on the month it shows (a date from "today + N" can
+// fall on the 1st or the last of a month, and the test would then wait for a day that is not rendered).
+const withNeighboursInMonth = (date: string): string => {
+  let d = date;
+  while (addDays(d, -1).slice(0, 7) !== d.slice(0, 7) || addDays(d, 1).slice(0, 7) !== d.slice(0, 7)) d = addDays(d, 1);
+  return d;
+};
+
 const israelToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
 
 interface Sent {
@@ -297,8 +306,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     test('after a prep day, the calendar offers the next bride at 17:30 but no couple stay that evening', async ({ page }) => {
       // A weekday prep day: Friday's and Saturday's prep days have their own hours (shared/rules.js),
       // so a date 50 days out that lands on one made this test depend on the day it ran.
-      let prep = addDays(israelToday(), 50);
-      while ([5, 6].includes(new Date(`${prep}T12:00:00Z`).getUTCDay())) prep = addDays(prep, 1);
+      let prep = withNeighboursInMonth(addDays(israelToday(), 50));
+      while ([5, 6].includes(new Date(`${prep}T12:00:00Z`).getUTCDay())) prep = withNeighboursInMonth(addDays(prep, 1));
       const sent = await fakeBackend(page, { booked: [{ stayType: 'bride_day', checkIn: prep }] });
       // A couple cannot check in on the prep day's evening, nor stay the night before it.
       await openBar(page);
@@ -480,7 +489,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       await button.click();
       await expect(button).toHaveAttribute('aria-pressed', 'true');
       // The calendar marks the stay itself: arrival the day before the wedding, departure the day after.
-      const wedding = addDays(israelToday(), 45);
+      const wedding = withNeighboursInMonth(addDays(israelToday(), 45));
       await pickDates(page, [wedding]);
       const label = (d: string) => page.locator(`.shorashim-calendar [data-day="${d}"] button`).getAttribute('aria-label');
       expect(await label(addDays(wedding, -1))).toContain('תאריך ההגעה שנבחר');
@@ -538,8 +547,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     });
 
     test('a prep day of another bride on the day before makes the combined package unavailable', async ({ page }) => {
-      let wedding = addDays(israelToday(), 50);
-      while ([5, 6].includes(new Date(`${addDays(wedding, -1)}T12:00:00Z`).getUTCDay())) wedding = addDays(wedding, 1);
+      let wedding = withNeighboursInMonth(addDays(israelToday(), 50));
+      while ([5, 6].includes(new Date(`${addDays(wedding, -1)}T12:00:00Z`).getUTCDay())) wedding = withNeighboursInMonth(addDays(wedding, 1));
       await fakeBackend(page, { booked: [{ stayType: 'bride_day', checkIn: addDays(wedding, -1) }] });
       await page.goto('/#bride-page');
       const booking = page.locator('#booking');
