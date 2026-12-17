@@ -468,14 +468,14 @@ test('a combined request shows its wedding date and two nights; over held nights
   const request = {
     id: 'req-combined', ref: 'SH-CI001', holding: true, holdUntil: new Date(Date.now() + 20 * 3600000).toISOString(), stayType: 'bride_combined',
     stayLabel: 'לילה לפני + יום התארגנות + ליל כלולות', checkIn: D, checkOut: '2026-12-11', start: '2026-12-09', end: '2026-12-11', nights: 2,
-    held: ['2026-12-09', '2026-12-10'], adults: 2, participants: 6, name: 'כלה בדיקה', phone: '0501234567', email: '', notes: '', estimate: 3800, conflicts: [],
+    held: ['2026-12-09', '2026-12-10'], adults: 2, participants: 5, name: 'כלה בדיקה', phone: '0501234567', email: '', notes: '', estimate: 3800, conflicts: [],
   };
   await fakeConsole(page, { base: WITH_COMBINED, requests: [request] });
   await page.goto('/admin/');
   const card = page.locator('[data-request-id="req-combined"]');
   await expect(card).toContainText('תאריך החתונה');
   await expect(card).toContainText('2 לילות');
-  await expect(card).toContainText('6 משתתפי יום');
+  await expect(card).toContainText('5 משתתפי יום');
   await expect(card).toContainText('לילה לפני + יום התארגנות + ליל כלולות');
   // Over the nights it holds, the console offers a phone booking of a bride package, never the combined one.
   await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();

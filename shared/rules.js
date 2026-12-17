@@ -30,8 +30,9 @@ export var REMINDER_CALL_NUMBER = '972515006613';
 export var MAX_ADULTS = 3;
 // Bride-day packages: people present during the day, including the bride, her companions and the
 // professionals. Optional on the server (requests from before it existed carry none).
-// Up to 6 including the bride (the owner's decision of 29.11.2026, ClickUp z8r3fe82ff).
-export var MAX_DAY_PARTICIPANTS = 6;
+// Up to 5 including the bride (owner decision 17.12.2026, from the bride agreement; was 6 since
+// 29.11.2026, ClickUp z8r3fe82ff).
+export var MAX_DAY_PARTICIPANTS = 5;
 export var DAY_PARTICIPANT_TYPES = ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined'];
 export var NOTES_MAX = 450;
 
@@ -1379,17 +1380,24 @@ export function campaignLabel(campaign) {
 }
 
 // Cancelling a booking from the owner console. The terms (src/legal/content.ts, "ביטול ושינוי
-// הזמנה") set the fee as a share of the booking price, by how long is left before the agreed start
-// of the stay, in Israel time:
-// - 14 days or more: free; 7 to 14 days: 50%; under 7 days (or not arriving): 100%
+// הזמנה") set the fee as a share of the booking price, by the calendar days left from the day of the
+// cancellation to the day the stay starts, in Israel time (the bride agreement's bands, owner decision
+// 17.12.2026, for every booking):
+// - d >= CANCEL_FREE_DAYS (30): free; d > CANCEL_QUARTER_DAYS (14): 25%; d > CANCEL_HALF_DAYS (7):
+//   50%; otherwise (7 or fewer, or not arriving): 100%. CANCEL_HALF_DAYS was inclusive before
+//   17.12.2026 and is exclusive now.
+// - the console counts from the day the owner cancels in the system, standing in for the day the
+//   notice arrived
 // - the statutory right: cancelled within 14 days of the confirmation, with at least 7 days that are
 //   not rest days left before the arrival day, the fee is 5% or ₪100, whichever is lower, and it
 //   prevails
 // - when we cancel, there is no fee: the guest chooses a full refund or new dates
 // Nothing is charged by the system (payment is at the start of the stay); the console only shows it.
 
-export var CANCEL_FREE_DAYS = 14;
+export var CANCEL_FREE_DAYS = 30;
+export var CANCEL_QUARTER_DAYS = 14;
 export var CANCEL_HALF_DAYS = 7;
+export var CANCEL_QUARTER_PERCENT = 25;
 export var STATUTORY_WINDOW_DAYS = 14;
 export var STATUTORY_MIN_DAYS = 7;
 export var STATUTORY_RATE = 5;
@@ -1436,23 +1444,23 @@ export function workingDaysBetween(from, to) {
  * The fee the terms set for cancelling at `now` (local 'YYYY-MM-DDTHH:mm'). `startsAt` is when the
  * stay starts (stayStartsAt), `confirmed` the date the booking was confirmed ('' when unknown: the
  * statutory right is then not assumed), `price` the booking price in shekels (0 when unknown: the fee
- * has no amount), and `by` 'guest' or 'us'. Returns the band (ours, free, half, full or statutory),
- * the percentage the band names (null for the statutory fee, which is capped), the fee in shekels
- * (null without a price), and the whole days left.
+ * has no amount), and `by` 'guest' or 'us'. Returns the band (ours, free, quarter, half, full or
+ * statutory), the percentage the band names (null for the statutory fee, which is capped), the fee in
+ * shekels (null without a price), and the calendar days left (from the date of `now` to the date of
+ * `startsAt`; the hours do not count).
  * @param {{ startsAt: string, now: string, confirmed: string, price: number, by: 'guest' | 'us' }} o
  * @returns {{ band: string, percent: number | null, fee: number | null, daysBefore: number, statutory: boolean }}
  */
 export function cancellationFee(o) {
   var price = Number(o.price) > 0 ? Number(o.price) : 0;
-  var minutesLeft = toMinutes(o.startsAt) - toMinutes(o.now);
-  var daysBefore = Math.floor(minutesLeft / 1440);
-  if (o.by === 'us') return { band: 'ours', percent: 0, fee: price ? 0 : null, daysBefore: daysBefore, statutory: false };
-  var percent = minutesLeft >= CANCEL_FREE_DAYS * 1440 ? 0 : minutesLeft >= CANCEL_HALF_DAYS * 1440 ? 50 : 100;
-  var band = percent === 0 ? 'free' : percent === 50 ? 'half' : 'full';
   var today = String(o.now).slice(0, 10);
+  var daysBefore = daysBetween(today, String(o.startsAt).slice(0, 10));
+  if (o.by === 'us') return { band: 'ours', percent: 0, fee: price ? 0 : null, daysBefore: daysBefore, statutory: false };
+  var percent = daysBefore >= CANCEL_FREE_DAYS ? 0 : daysBefore > CANCEL_QUARTER_DAYS ? CANCEL_QUARTER_PERCENT : daysBefore > CANCEL_HALF_DAYS ? 50 : 100;
+  var band = percent === 0 ? 'free' : percent === CANCEL_QUARTER_PERCENT ? 'quarter' : percent === 50 ? 'half' : 'full';
   var sinceConfirmed = o.confirmed ? daysBetween(o.confirmed, today) : NaN;
   var statutory = sinceConfirmed >= 0 && sinceConfirmed <= STATUTORY_WINDOW_DAYS && workingDaysBetween(today, String(o.startsAt).slice(0, 10)) >= STATUTORY_MIN_DAYS;
-  // The statutory fee (at most 5%) is always below the 50% and 100% bands, so where it applies it wins.
+  // The statutory fee (at most 5%) is always below the 25%, 50% and 100% bands, so where it applies it wins.
   if (statutory && percent > 0) {
     var legal = price ? Math.min(Math.round((price * STATUTORY_RATE) / 100), STATUTORY_CAP) : null;
     return { band: 'statutory', percent: null, fee: legal, daysBefore: daysBefore, statutory: true };
@@ -1834,7 +1842,8 @@ export function validateEdit(current, changes, opts) {
   if (has('adults') || has('participants')) {
     if (started) errors.adults = 'started';
     if (!isWhole(next.adults, 1, MAX_ADULTS)) errors.adults = 'invalid';
-    if (bride && !isWhole(next.participants, 0, MAX_DAY_PARTICIPANTS)) errors.participants = 'invalid';
+    // A value saved under an older, higher limit stays valid until the participants themselves change.
+    if (bride && has('participants') && !isWhole(next.participants, 0, MAX_DAY_PARTICIPANTS)) errors.participants = 'invalid';
   }
   if (Object.keys(errors).length) return { ok: false, errors: errors };
 

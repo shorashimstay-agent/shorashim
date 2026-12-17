@@ -39,7 +39,7 @@ function listItem(extra: Record<string, unknown> = {}) {
 }
 
 type Answer = Record<string, unknown> | 'abort';
-type Fake = { delays?: Record<string, number[]>; getBookingFail?: boolean[]; bookingsAfter?: unknown[]; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean };
+type Fake = { delays?: Record<string, number[]>; getBookingFail?: boolean[]; bookingsAfter?: unknown[]; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean; bot?: unknown };
 
 async function fakeConsole(page: Page, opts: Fake = {}) {
   const calls: Array<{ op: string; id: string; args: any }> & { answered?: Record<string, number> } = [];
@@ -74,7 +74,7 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
       return route.fulfill({ json: {
         ok: true, today: TODAY, generatedAt: new Date().toISOString(), holdHours: 24, blockReasons: ['אחר'], holdChoices: [24],
         prices: BASE, priceList, requests: [], decisions: [], bookings: (calls.some((c) => c.op === 'addPayment') && opts.bookingsAfter) || opts.bookings || [listItem()], channels: [], paymentsError: !!opts.paymentsError,
-        health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [] },
+        health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [], ...(opts.bot ? { bot: opts.bot } : {}) },
       } });
     }
     calls.push({ op: body.op, id: body.id, args: body.args });
@@ -593,4 +593,50 @@ test('a price of 0 (a 100% discount): the cancel dialog says a fee of ₪0, as t
   await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
   await expect(page.locator('#cf-fee')).toContainText('סכום: ₪0.');
   await expect(page.locator('#cf-fee')).not.toContainText('לא נקבע מחיר');
+});
+
+test('the cancel dialog names the 25% band, and a band the page does not know shows its percent', async ({ page }) => {
+  const quarter = { guest: { band: 'quarter', percent: 25, fee: 500, daysBefore: 20, statutory: false }, us: { band: 'ours', percent: 0, fee: 0, daysBefore: 20, statutory: false } };
+  await fakeConsole(page, { bookings: [listItem({ cancelFees: quarter })] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
+  await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
+  await expect(page.locator('#cf-fee')).toContainText('25% ממחיר ההזמנה: נותרו 15 עד 29 ימים עד יום תחילת האירוח.');
+  await expect(page.locator('#cf-fee')).toContainText('סכום: ₪500');
+  await expect(page.locator('#cf-fee')).toContainText('מחושב ליום הביטול במערכת');
+});
+
+test('a fee band from a newer backend shows its percent, never "undefined"', async ({ page }) => {
+  const unknown = { guest: { band: 'xyz', percent: 40, fee: 800, daysBefore: 20, statutory: false }, us: { band: 'ours', percent: 0, fee: 0, daysBefore: 20, statutory: false } };
+  await fakeConsole(page, { bookings: [listItem({ cancelFees: unknown })] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
+  await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
+  await expect(page.locator('#cf-fee')).toContainText('40% ממחיר ההזמנה.');
+  await expect(page.locator('#cf-fee')).not.toContainText('undefined');
+});
+
+test('the bot panel shows the ground-truth sync, and warns only when it is stale or failed', async ({ page }) => {
+  const now = Date.now();
+  const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
+  const bot = (groundTruth: unknown) => ({ receivedAt: iso(60000), status: { mode: 'SHADOW', whatsapp: 'ready', counts: {}, ...(groundTruth === undefined ? {} : { groundTruth }) } });
+  const open = async (b: unknown) => {
+    await fakeConsole(page, { bot: b });
+    await page.goto('/admin/');
+    await page.locator('nav.tabs button[data-tab="bot"]').click();
+  };
+  await open(bot({ syncedAt: iso(2 * 3600000), ok: true, files: 3, ageHours: 2, configured: true }));
+  await expect(page.locator('#bot-panel')).toContainText('סנכרון מקור אמת');
+  await expect(page.locator('#bot-gt-warning')).toHaveCount(0);
+  await open(bot({ syncedAt: iso(2 * 3600000), ok: false, files: 3, ageHours: 2, configured: true }));
+  await expect(page.locator('#bot-gt-warning')).toHaveText('הסנכרון האחרון של מקור האמת נכשל; הבוט ממשיך עם הגרסה הקודמת');
+  await open(bot({ syncedAt: iso(49 * 3600000), ok: false, files: 3, ageHours: 49, configured: true }));
+  await expect(page.locator('#bot-gt-warning')).toHaveText('הבוט לא סנכרן את מקור האמת יותר מ־48 שעות');
+  for (const malformed of [undefined, 'x', { syncedAt: 'not a time', ok: true }, { syncedAt: null, ok: false }]) {
+    await open(bot(malformed));
+    await expect(page.locator('#bot-panel')).toContainText('מצב');
+    await expect(page.locator('#bot-panel')).not.toContainText('סנכרון מקור אמת');
+  }
 });

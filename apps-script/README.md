@@ -125,7 +125,9 @@ A page for the owner, made for the phone, at **https://shorashimstay.com/admin**
   a definite refusal. The deleted event is gone from every reader (the website, the sheets,
   and later the channel feeds), so ביטולים is the booking's only record afterwards: it is protected,
   never rewritten by the mirror refresh, and `setup` keeps it. The fee is what the terms set, by the
-  time left before the stay starts (14+ days free, 7–14 half, under 7 full; nothing when we cancel), or
+  calendar days left before the day the stay starts (30+ free, 15–29 25%, 8–14 half, 7 or fewer full;
+  nothing when we cancel; the bride agreement's bands, owner decision 17.12.2026; business rules come
+  from the owner's ground-truth folder, so change them there first), or
   the statutory 5% / ₪100 when the booking was confirmed at most 14 days ago and at least 7 days
   that are not Saturdays are left (holidays are not known, so this is guidance). The system charges
   nothing; `overview` gives each cancellable booking its `cancelFees` as of now, by the guest and by

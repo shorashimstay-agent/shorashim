@@ -307,14 +307,14 @@ test('the owner text gives the hours a bride package holds, and the night before
 test('messages for the combined package give the 15:30 arrival the day before and the 13:00 departure the day after', () => {
   const ctx = load();
   ctx.heDate_ = (d) => d;
-  const req = { stayType: 'bride_combined', checkIn: '2026-11-20', checkOut: '2026-11-21', start: '2026-11-19', end: '2026-11-21', adults: 3, participants: 6, estimate: 3800, name: 'דנה', phone: '0501234567', ref: 'SH-T3' };
+  const req = { stayType: 'bride_combined', checkIn: '2026-11-20', checkOut: '2026-11-21', start: '2026-11-19', end: '2026-11-21', adults: 3, participants: 5, estimate: 3800, name: 'דנה', phone: '0501234567', ref: 'SH-T3' };
   assert.deepEqual([...ctx.stayLines_(req)], [
     'סוג האירוח: לילה לפני + יום התארגנות + ליל כלולות',
     'תאריך החתונה: 2026-11-20',
     'הגעה: 2026-11-19 מ-15:30 (יום לפני החתונה)',
     'עזיבה: 2026-11-21 עד 13:00 (למחרת החתונה, שני לילות)',
     'מספר אורחים: 3',
-    'משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): 6',
+    'משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): 5',
   ]);
   const owner = [...ctx.ownerLines_(req)];
   assert.ok(owner.includes('שמור ביומן: 2026-11-19 15:30 עד 2026-11-21 13:00'), owner.join('\n'));

@@ -35,6 +35,11 @@ files.
 
 `node scripts/design-contract.mjs` checks these; the pipeline runs it on every push.
 
+- **Business rules are the owner's decisions.** Prices, hours, cancellation terms, the number of
+  guests and participants, parking and every other policy are kept in the owner's ground-truth
+  folder. Don't change them in page text on your own; ask. Keep the texts that state them as they are
+  when you restyle a page.
+
 - **The booking form** (`src/components/BookingSection.tsx`) is layout only. Its behaviour comes
   from `useBookingForm()` and the pieces in `src/booking/parts.tsx`. Restyle and rearrange them
   freely, but keep: `DatePicker`, `FieldError` with `described(...)`, `Honeypot`, `Announcer`,

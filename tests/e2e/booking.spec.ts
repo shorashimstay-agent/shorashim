@@ -556,11 +556,11 @@ test('G18: the combined package holds 15:30 the day before to 13:00 the day afte
   const name = guestName('מסלול משולב');
   const wedding = addDays(slot(16), 2);
   await openBooking(page);
-  const ref = await submitBooking(page, { stayType: 'bride_combined', checkIn: wedding, adults: 3, participants: 6, name, phone: randomPhone() });
+  const ref = await submitBooking(page, { stayType: 'bride_combined', checkIn: wedding, adults: 3, participants: 5, name, phone: randomPhone() });
   const ev = await onlyRequestEvent(name);
   expect([ev.start.date, ev.end.date]).toEqual([addDays(wedding, -1), addDays(wedding, 1)]);
   expect(JSON.parse(ev.extendedProperties!.shared!.request)).toMatchObject({
-    ref, stayType: 'bride_combined', checkIn: wedding, checkOut: addDays(wedding, 1), nights: 2, adults: 3, participants: 6,
+    ref, stayType: 'bride_combined', checkIn: wedding, checkOut: addDays(wedding, 1), nights: 2, adults: 3, participants: 5,
     estimate: pricesFile.base.bride_combined,
   });
   expect(ev.description).toContain('מ-15:30 (יום לפני החתונה)');
