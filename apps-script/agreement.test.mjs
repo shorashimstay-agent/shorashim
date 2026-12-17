@@ -353,3 +353,32 @@ test('agreementData_: a corrected time is printed, and the same corrections give
   booking.extendedProperties.private.pricing = JSON.stringify({ base: 2650, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: 2650, agreed: false });
   assert.equal(ctx.agreementData_('uid1@google.com', {}).error, 'price_not_agreed');
 });
+
+test('the status op: a live agreement is checked under its issued corrections; one that can no longer be built is out of date; a new send reads the booking afresh', () => {
+  const ctx = load();
+  const booking = { id: 'ev1', iCalUID: 'uid1@google.com', status: 'confirmed', created: '2026-12-11T10:00:00Z', start: { dateTime: '2027-04-12T17:30:00+03:00' }, end: { dateTime: '2027-04-13T16:00:00+03:00' },
+    extendedProperties: { shared: { source: 'website', ref: '1042' }, private: { pricing: JSON.stringify({ base: 2650, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: 2650, agreed: true }), request: JSON.stringify({ stayType: 'bride_night_day', checkIn: '2027-04-13', start: '2027-04-12', end: '2027-04-13', name: 'כלה', phone: '0501234567', email: 'b@example.com' }) } } };
+  ctx.findBooking_ = () => JSON.parse(JSON.stringify(booking));
+  ctx.fmt_ = (d) => new Date(d).toISOString().slice(0, 10);
+  const issuedWith = (fix) => {
+    const d = ctx.agreementData_('uid1@google.com', fix).d;
+    return { hash: ctx.agreementHash_(d), issued: { fix: d.fix } };
+  };
+  const status = () => ctx.agreementConsoleCall_({ op: 'agreementStatus', id: 'uid1@google.com' });
+  booking.extendedProperties.private.agreement = JSON.stringify({ state: 'waiting', since: Date.now(), docId: 'd1', ...issuedWith({ entryTime: '15:00' }) });
+  assert.equal(status().agreement.outOfDate, false, 'the same corrections: current');
+  // the price is no longer agreed: the live agreement can't be rebuilt, so it is out of date
+  const pricing = booking.extendedProperties.private.pricing;
+  booking.extendedProperties.private.pricing = JSON.stringify({ ...JSON.parse(pricing), agreed: false });
+  const s = status();
+  assert.equal(s.agreement.outOfDate, true);
+  assert.equal(s.agreement.outOfDateWhy, 'price_not_agreed');
+  booking.extendedProperties.private.pricing = pricing;
+  // a cancelled one: a new send starts from the booking, without the old corrections
+  booking.extendedProperties.private.agreement = JSON.stringify({ state: 'cancelled', since: Date.now(), docId: 'd1', ...issuedWith({ entryTime: '15:00' }) });
+  const c = status();
+  assert.equal(c.eligible, true);
+  assert.equal(c.agreement.outOfDate, undefined);
+  // a wedding date outside the stay is ignored, and other stay types never take one
+  assert.equal(ctx.agreementData_('uid1@google.com', { wedding: '2030-01-01' }).d.wedding, '2027-04-13');
+});

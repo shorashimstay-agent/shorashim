@@ -2104,7 +2104,10 @@
     var seq = state.agrSeq = (state.agrSeq || 0) + 1;
     call('agreementStatus', { id: b.id }).then(function (res) {
       if (seq !== state.agrSeq || !state.card || state.card.id !== b.id) return;
-      state.agr = res.ok ? { id: b.id, status: res.agreement, eligible: res.eligible, why: res.why, needWedding: !!res.needWedding } : { id: b.id, error: res.error };
+      // The last action's message and WhatsApp link survive the reload that follows it.
+      var keep = state.agrKeep && state.agrKeep.id === b.id ? state.agrKeep : {};
+      state.agrKeep = null;
+      state.agr = res.ok ? { id: b.id, status: res.agreement, eligible: res.eligible, why: res.why, needWedding: !!res.needWedding, msg: keep.msg, msgBad: keep.msgBad, wa: keep.wa } : { id: b.id, error: res.error };
       showAgreement();
     }, function () { if (seq === state.agrSeq) { state.agr = { id: b.id, error: 'network' }; showAgreement(); } });
   }
@@ -2163,7 +2166,7 @@
       (p.ext ? row('לילות נוספים', esc(agrDate(p.ext.in)) + ' עד ' + esc(agrDate(p.ext.out))) : '') +
       row('מחיר כולל מע״מ', '₪' + esc(Number(p.price).toLocaleString('en-US'))) +
       row('הקישור יישלח', p.email === 'yes' ? 'במייל, ואפשר גם בוואטסאפ' : 'בוואטסאפ (אין מייל בהזמנה)') +
-      '</dl>' + ((p.warnings || []).indexOf('times_corrected') >= 0 ? '<p class="warnline">השעות שונות מהשעות הרגילות של המסלול. ההסכם יישלח עם השעות שתוקנו.</p>' : '') + (g.needWedding ? '<label for="agr-wedding">תאריך החתונה</label><input id="agr-wedding" type="date" value="' + esc(g.wedding || '') + '">' : '') +
+      '</dl>' + ((p.warnings || []).indexOf('times_corrected') >= 0 ? '<p class="warnline">השעות שונות מהשעות הרגילות של המסלול. ההסכם יישלח עם השעות שתוקנו.</p>' : '') +
       '<div class="actions two"><button type="button" class="btn primary" data-agr="send"' + (g.busy ? ' aria-disabled="true"' : '') + '>' + (g.busy ? 'שולחים…' : 'שליחה לחתימה') + '</button>' +
       '<button type="button" class="btn quiet" data-agr="back"' + (g.busy ? ' aria-disabled="true"' : '') + '>ביטול</button></div></div>';
   }
@@ -2180,6 +2183,11 @@
       showAgreement();
     });
   }
+  // Reloads the agreement after an action, keeping its message and WhatsApp link.
+  function agrReload(g) {
+    state.agrKeep = { id: g.id, msg: g.msg, msgBad: g.msgBad, wa: g.wa };
+    if (state.card && state.card.id === g.id) setTimeout(function () { loadAgreement(state.card); }, 0);
+  }
   function agrPreview(newAgreement) {
     var g = state.agr;
     var fix = g.fix || {};
@@ -2189,6 +2197,7 @@
         g.preview = res; g.newAgreement = !!newAgreement;
         // The times before any correction: only a field the owner changed from them is sent.
         if (!g.fix) g.base = { in: res.entry.time, out: res.exit.time };
+        g.previewedFix = g.fix || {};
         return;
       }
       if (res.error === 'wedding_date_needed') { g.needWedding = true; g.preview = null; g.msg = agrError(res.error); g.msgBad = true; return; }
@@ -2205,25 +2214,23 @@
     if (what === 'wedding-go') {
       var w0 = $('agr-wedding0') && $('agr-wedding0').value;
       if (!w0) { g.msg = agrError('wedding_date_needed'); g.msgBad = true; showAgreement(); return; }
-      g.wedding = w0; g.fix = null; g.base = null; agrPreview(false); return;
+      g.wedding = w0; g.fix = null; g.base = null; g.previewedFix = null; agrPreview(false); return;
     }
-    if (what === 'preview' || what === 'preview-new') { g.fix = null; g.base = null; agrPreview(what === 'preview-new'); return; }
-    if (what === 'back') { g.preview = null; g.fix = null; g.base = null; showAgreement(); return; }
+    if (what === 'preview' || what === 'preview-new') { g.fix = null; g.base = null; g.previewedFix = null; agrPreview(what === 'preview-new'); return; }
+    if (what === 'back') { g.preview = null; g.fix = null; g.base = null; g.previewedFix = null; showAgreement(); return; }
     if (what === 'send') {
       var tin = $('agr-in') && $('agr-in').value, tout = $('agr-out') && $('agr-out').value;
-      var wed = $('agr-wedding') && $('agr-wedding').value;
-      if (wed) g.wedding = wed;
       if (g.needWedding && !g.wedding) { g.msg = agrError('wedding_date_needed'); g.msgBad = true; showAgreement(); return; }
       var base = g.base || { in: g.preview.entry.time, out: g.preview.exit.time };
       var fix = {};
       if (tin && tin !== base.in) fix.entryTime = tin;
       if (tout && tout !== base.out) fix.exitTime = tout;
-      var prev = g.fix || {};
+      var prev = g.previewedFix || {};
       // A changed correction is previewed first, so the owner sees what will be printed before sending.
       if (fix.entryTime !== prev.entryTime || fix.exitTime !== prev.exitTime) { g.fix = fix; agrPreview(g.newAgreement); return; }
       agrRun('agreementSend', { requestId: requestId(), wedding: g.wedding || undefined, entryTime: fix.entryTime, exitTime: fix.exitTime, newAgreement: g.newAgreement || undefined }, function (res, g) {
         g.preview = null;
-        if (res.ok) { g.msg = res.state === 'waiting' ? (res.invite === 'emailed' ? 'ההסכם נשלח והקישור נשלח במייל.' : 'ההסכם נוצר. שלחו את הקישור בוואטסאפ.') : 'ההסכם נוצר וממתין לאישור SignWell. רעננו בעוד דקה.'; g.wa = res.whatsapp || ''; if (state.card) setTimeout(function () { loadAgreement(state.card); }, 0); }
+        if (res.ok) { g.msg = res.state === 'waiting' ? (res.invite === 'emailed' ? 'ההסכם נשלח והקישור נשלח במייל.' : 'ההסכם נוצר. שלחו את הקישור בוואטסאפ.') : 'ההסכם נוצר וממתין לאישור SignWell. רעננו בעוד דקה.'; g.wa = res.whatsapp || ''; agrReload(g); }
         else { g.msg = agrError(res.error) + (res.reason ? ' ' + res.reason : ''); g.msgBad = true; }
       });
       return;
@@ -2238,7 +2245,7 @@
     if (what === 'cancel') {
       if (!window.confirm('לבטל את ההסכם? הקישור הקיים יפסיק לעבוד.')) return;
       agrRun('agreementCancel', { requestId: requestId() }, function (res, g) {
-        if (res.ok) { g.msg = 'ההסכם בוטל.'; g.wa = ''; if (state.card) setTimeout(function () { loadAgreement(state.card); }, 0); }
+        if (res.ok) { g.msg = 'ההסכם בוטל.'; g.wa = ''; agrReload(g); }
         else { g.msg = agrError(res.error); g.msgBad = true; }
       });
       return;
@@ -3072,6 +3079,7 @@
       if (focusSel) renderCard();
       else renderCardKeepFocus();
       loadHistory(state.card);
+      loadAgreement(state.card);
       if (typeof focusSel === 'function') focusSel();
       else if (focusSel) focusFirst(focusSel);
       if (!showSaved(state.card)) checkPayPending(state.card, false);

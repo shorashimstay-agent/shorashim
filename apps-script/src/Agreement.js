@@ -260,10 +260,13 @@ function agreementData_(id, opts) {
   if (!req || !STAY_TYPES[req.stayType] || req.stayType === 'couple') return { ok: false, error: 'no_agreement_for_type' };
   var range = itemRange_(item);
   var atEvent = requestAtEvent(req, range);
-  var wedding = (opts && opts.wedding) || atEvent.checkIn;
-  if (req.stayType === 'wedding_night' && range.nights > 1 && !(opts && opts.wedding)) return { ok: false, error: 'wedding_date_needed' };
   var price = priceOf_(req, props);
   if (!price.agreed || price.amount === null) return { ok: false, error: 'price_not_agreed' };
+  // Only a wedding night of more than one night needs the owner to name the wedding date: one of its nights.
+  var askWedding = req.stayType === 'wedding_night' && range.nights > 1;
+  var given = opts && /^\d{4}-\d{2}-\d{2}$/.test(String(opts.wedding || '')) && String(opts.wedding) >= range.start && String(opts.wedding) < range.end ? String(opts.wedding) : '';
+  if (askWedding && !given) return { ok: false, error: 'wedding_date_needed' };
+  var wedding = askWedding ? given : atEvent.checkIn;
   var hours = agreementRulesHours_(wedding);
   var line = agreementLineFor_(req.stayType, wedding, hours);
   if (!line) return { ok: false, error: 'no_agreement_for_type' };
@@ -272,7 +275,7 @@ function agreementData_(id, opts) {
   var fix = {};
   if (opts && /^\d{2}:\d{2}$/.test(String(opts.entryTime || ''))) fix.entryTime = String(opts.entryTime);
   if (opts && /^\d{2}:\d{2}$/.test(String(opts.exitTime || ''))) fix.exitTime = String(opts.exitTime);
-  if (opts && opts.wedding) fix.wedding = String(opts.wedding);
+  if (askWedding) fix.wedding = wedding;
   var span = storedSpan(req, range.start, range.end);
   var stay = agreementStay_(line, wedding, span, times, fix);
   if (stay.fit === 'mismatch') return { ok: false, error: 'stay_does_not_match_package' };
@@ -425,11 +428,15 @@ function agreementSend_(id, args) {
   var d = data.d;
   var nonce = Utilities.getUuid();
   var leftover = '';
+  // What the agreement says is known before SignWell sees it: stored with the claim, so a webhook that
+  // moves the agreement on first finds it there.
+  var hash = agreementHash_(d);
+  var issued = { line: d.line, entry: d.stay.entry, exit: d.stay.exit, ext: d.stay.ext, lineHours: d.times, price: d.price, wedding: d.wedding, fix: d.fix };
   var claim = agreementCas_(id, function (a) {
     var replacing = args.newAgreement === true && a.state === 'completed';
     if (AGREEMENT_CAN_SEND.indexOf(a.state) < 0 && !replacing) return null;
     if (a.state === 'failed' && a.docId) leftover = a.docId;
-    var next = { state: 'sending', since: Date.now(), nonce: nonce, previous: replacing ? { docId: a.docId, signedFileId: a.signedFileId, signedAt: a.signedAt } : a.previous || null };
+    var next = { state: 'sending', since: Date.now(), nonce: nonce, hash: hash, issued: issued, previous: replacing ? { docId: a.docId, signedFileId: a.signedFileId, signedAt: a.signedAt } : a.previous || null };
     return next;
   });
   if (!claim.ok) return claim.error === 'not_found' ? claim : { ok: false, error: 'already', agreement: agreementPublic_(claim.agreement || { state: 'none' }) };
@@ -452,15 +459,18 @@ function agreementSend_(id, args) {
   }
   if (created.code !== 201 && created.code !== 200) return agreementFail_(id, nonce, created.error || 'create ' + created.code);
   var docId = String((created.json && created.json.id) || '');
-  var hash = agreementHash_(d);
-  var issued = { line: d.line, entry: d.stay.entry, exit: d.stay.exit, ext: d.stay.ext, lineHours: d.times, price: d.price, wedding: d.wedding, fix: d.fix };
+  var movedOn = false;
   var stored = agreementCas_(id, function (a) {
-    if (a.state !== 'sending' || a.nonce !== nonce) return null;
-    a.docId = docId;
-    a.hash = hash;
-    a.issued = issued;
-    return a;
+    if (a.nonce !== nonce) return null;
+    if (a.state === 'sending' && (!a.docId || a.docId === docId)) {
+      a.docId = docId;
+      return a;
+    }
+    // The webhook adopted it and moved it on first: that is this send's success.
+    if (a.docId === docId && ['waiting', 'viewed', 'completing', 'signed_pdf_pending', 'completed'].indexOf(a.state) >= 0) movedOn = true;
+    return null;
   });
+  if (movedOn) return { ok: true, state: stored.agreement.state };
   if (!stored.ok) {
     // Cancelled or deleted while sending: the new document goes.
     if (!stored.agreement || stored.agreement.docId !== docId) agreementDeleteDoc_(docId, d.ref);
@@ -839,11 +849,17 @@ function agreementConsoleCall_(body) {
     if (!item) return { ok: false, error: 'not_found' };
     var props = eventProps_(item);
     var stored = agreementOf_(props, Date.now());
-    // The current values, with the corrections the agreement was issued with: only a change in the
-    // booking itself makes it out of date.
-    var data = agreementData_(id, (stored.issued && stored.issued.fix) || {});
+    var live = ['waiting', 'viewed', 'completing', 'signed_pdf_pending', 'completed'].indexOf(stored.state) >= 0;
+    // A live agreement is compared with the booking under the corrections it was issued with: only a
+    // change in the booking makes it out of date. Otherwise the booking is read afresh for a new send.
+    var data = agreementData_(id, live && stored.issued && stored.issued.fix ? stored.issued.fix : {});
     var needWedding = !data.ok && data.error === 'wedding_date_needed';
-    return { ok: true, agreement: agreementPublic_(stored, props, data.ok ? data.d : null), eligible: data.ok || needWedding, needWedding: needWedding, why: data.ok || needWedding ? '' : data.error };
+    var pub = agreementPublic_(stored, props, data.ok ? data.d : null);
+    if (live && stored.hash && !data.ok && !needWedding) {
+      pub.outOfDate = true;
+      pub.outOfDateWhy = data.error;
+    }
+    return { ok: true, agreement: pub, eligible: data.ok || needWedding, needWedding: needWedding, why: data.ok || needWedding ? '' : data.error };
   }
   return null;
 }
