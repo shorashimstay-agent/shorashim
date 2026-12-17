@@ -81,7 +81,7 @@ API = "https://script.googleapis.com/v1"
 CONFIG_KEYS = (
     "calendars", "hmacSecret", "ownerEmail", "notifyEmail", "webAppUrl", "recaptchaSecret", "adminSheetId",
     "availabilitySheetId", "testHooks", "pricesSheetId", "pricesPublishedGid", "consolePasswordHash", "recaptchaMinScore", "firestore",
-    "botStatusSecret", "botBridgeSecret",
+    "botStatusSecret", "botBridgeSecret", "signwell", "agreement",
 )
 
 
@@ -142,6 +142,9 @@ def refuse_test_hooks(env, cfg):
     so guests and the owner would silently stop hearing anything."""
     if env == "production" and cfg.get("testHooks") is not False and cfg.get("testHooks") not in (None, ""):
         sys.exit("The production config has testHooks set: production would record its emails instead of sending them. Remove it.")
+    sw = cfg.get("signwell") or {}
+    if env == "production" and sw.get("apiKey") and sw.get("testMode") is not False:
+        sys.exit("The production config's signwell.testMode is not false: brides would get agreements that bind nobody. Set it to false.")
 
 
 def push_version(s, cfg, description):

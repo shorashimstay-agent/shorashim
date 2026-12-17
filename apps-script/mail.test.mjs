@@ -100,6 +100,9 @@ const FETCH_ALLOWED = [
   ['Code.js', /^'https:\/\/www\.google\.com\/recaptcha\/api\/siteverify'/],
   ['EventLog.js', /^'https:\/\/firestore\.googleapis\.com\/v1\/projects\/'/],
   ['EventLog.js', /^'https:\/\/oauth2\.googleapis\.com\/token'/],
+  // The bride agreement: SignWell's API, and deleting the filled draft for good (Drive v3).
+  ['SignWell.js', /^SIGNWELL_API \+ path/, 'signwellCall_'],
+  ['Agreement.js', /^'https:\/\/www\.googleapis\.com\/drive\/v3\/files\/'/, 'agreementDeleteForever_'],
 ];
 
 /** What in these sources could invite or notify around calendarRequest_/calendarCall_ ([] when nothing). */

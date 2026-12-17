@@ -1,0 +1,330 @@
+// The bride agreement (Agreement.js) and its SignWell client (SignWell.js), run in Node with stand-ins
+// for the Google services and SignWell. The staging suite checks the real flow in SignWell's test mode.
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+const signed = (buf) => [...buf].map((b) => (b > 127 ? b - 256 : b));
+const Utilities = {
+  DigestAlgorithm: { SHA_256: 'sha256' },
+  Charset: { UTF_8: 'utf8' },
+  computeDigest: (alg, text) => signed(crypto.createHash('sha256').update(String(text), 'utf8').digest()),
+  computeHmacSha256Signature: (text, key) => signed(crypto.createHmac('sha256', key).update(String(text), 'utf8').digest()),
+  base64EncodeWebSafe: (bytes) => Buffer.from(bytes.map((b) => (b < 0 ? b + 256 : b))).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
+  base64Encode: (bytes) => Buffer.from(bytes).toString('base64'),
+  getUuid: () => crypto.randomUUID(),
+  sleep() {},
+};
+
+function load(globals = {}) {
+  const ctx = vm.createContext({
+    console: { log() {}, warn() {}, error() {} },
+    CONFIG: { adminSheetId: 'sheet', ownerEmail: 'owner@example.com', testHooks: true, signwell: { apiKey: 'k', hookId: 'hook-123', testMode: true, appId: 'app-1' }, agreement: { templateId: 't', folderId: 'f' } },
+    Utilities,
+    LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }), getUserLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
+    ...globals,
+  });
+  vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
+  for (const f of ['Timing.js', 'Code.js', 'EventLog.js', 'Mail.js', 'GuestMail.js', 'Summary.js', 'History.js', 'Bookings.js', 'Editing.js', 'Reminders.js', 'Payments.js', 'SignWell.js', 'Agreement.js']) {
+    vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  }
+  return ctx;
+}
+
+// The tab's rows as Sheets displays them (column B is the key; C and D are free text).
+const TAB = [
+  ['מסלולים, שעות וחסימות: המקור המוסכם', '', '', ''],
+  ['מסלול', 'מפתח (לא לשנות)', 'תופס את הבית מ־', 'עד'],
+  ['חופשה זוגית', 'couple', '15:00 ביום ההגעה', '11:00 ביום העזיבה'],
+  ['ליל כלולות', 'wedding_night', '15:00 ביום החתונה (ההגעה בפועל אחרי האירוע, בתיאום)', '12:00 למחרת'],
+  ['יום התארגנות בלבד', 'bride_day', '08:00 ביום ההתארגנות (בשישי אפשר גם 06:00, בתיאום)', '16:00 באותו יום'],
+  ['לילה לפני + יום התארגנות', 'bride_night_day', '15:00 ביום שלפני', '16:00 ביום ההתארגנות'],
+  ['יום התארגנות + ליל כלולות', 'bride_day_wedding_night', '08:00 ביום החתונה', '12:00 למחרת'],
+  ['המסלול המשולב', 'bride_combined', '15:00 ביום שלפני החתונה', '12:00 למחרת החתונה'],
+  ['סגירות', '—', '15:00 בלילה הראשון', '11:00 אחרי הלילה האחרון'],
+];
+
+test('the hours tab: keyed on column B, the leading HH:MM of C and D', () => {
+  const ctx = load();
+  const h = ctx.parseHoursTab_(TAB);
+  assert.deepEqual({ ...h.bride_day }, { in: '08:00', out: '16:00' });
+  assert.deepEqual({ ...h.bride_combined }, { in: '15:00', out: '12:00' });
+  assert.equal(h['—'], undefined);
+  assert.equal(h.bride_friday, undefined, 'no Friday rows until P2 adds them');
+  assert.deepEqual({ ...ctx.parseHoursTab_([['x', 'bride_day', '8:05 בבוקר', '16:00']]).bride_day }, { in: '08:05', out: '16:00' });
+  assert.equal(ctx.parseHoursTab_([['x', 'bride_day', 'בתיאום', '16:00']]).bride_day, undefined);
+});
+
+test('the ticked line: the stay type, and the Friday lines only on a Friday wedding with their rows', () => {
+  const ctx = load();
+  const noFriday = ctx.parseHoursTab_(TAB);
+  const withFriday = { ...noFriday, bride_friday: { in: '15:00', out: '11:00' }, bride_friday_wedding_night: { in: '15:00', out: '12:00' } };
+  const friday = '2027-04-16';
+  const tuesday = '2027-04-13';
+  assert.equal(ctx.weekdayOf_(friday), 5);
+  for (const t of ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined', 'wedding_night']) assert.equal(ctx.agreementLineFor_(t, tuesday, withFriday), t);
+  assert.equal(ctx.agreementLineFor_('bride_day', friday, withFriday), 'bride_friday');
+  assert.equal(ctx.agreementLineFor_('bride_night_day', friday, withFriday), 'bride_friday');
+  assert.equal(ctx.agreementLineFor_('bride_day_wedding_night', friday, withFriday), 'bride_friday_wedding_night');
+  assert.equal(ctx.agreementLineFor_('bride_combined', friday, withFriday), 'bride_friday_wedding_night');
+  assert.equal(ctx.agreementLineFor_('wedding_night', friday, withFriday), 'wedding_night');
+  assert.equal(ctx.agreementLineFor_('bride_day', friday, noFriday), 'bride_day', 'before P2 the tab has no Friday rows');
+  assert.equal(ctx.agreementLineFor_('couple', tuesday, withFriday), null);
+});
+
+test('the stay printed, and whether it fits the package', () => {
+  const ctx = load();
+  const times = { in: '15:00', out: '12:00' };
+  // equal
+  let s = ctx.agreementStay_('bride_combined', '2027-04-13', { start: '2027-04-12T15:30', end: '2027-04-14T13:00' }, times);
+  assert.equal(s.fit, 'equal');
+  assert.deepEqual({ ...s.entry }, { date: '2027-04-12', time: '15:00' }, 'the tab time at the package own end');
+  assert.deepEqual({ ...s.exit }, { date: '2027-04-14', time: '12:00' });
+  assert.equal(s.ext, null);
+  // extended after: the extra night keeps the stored time
+  s = ctx.agreementStay_('bride_combined', '2027-04-13', { start: '2027-04-12T15:30', end: '2027-04-15T13:00' }, times);
+  assert.equal(s.fit, 'extended');
+  assert.deepEqual({ ...s.exit }, { date: '2027-04-15', time: '13:00' });
+  assert.deepEqual({ ...s.ext }, { in: '2027-04-12', out: '2027-04-15' });
+  // extended before
+  s = ctx.agreementStay_('bride_day', '2027-04-13', { start: '2027-04-11T15:00', end: '2027-04-13T16:00' }, { in: '08:00', out: '16:00' });
+  assert.equal(s.fit, 'extended');
+  assert.deepEqual({ ...s.entry }, { date: '2027-04-11', time: '15:00' });
+  // shortened: a combined package held for one night only
+  s = ctx.agreementStay_('bride_combined', '2027-04-13', { start: '2027-04-12T15:30', end: '2027-04-13T16:00' }, times);
+  assert.equal(s.fit, 'mismatch');
+});
+
+test('the one-night cases follow storedSpan', () => {
+  const ctx = load();
+  const hours = { in: '15:00', out: '16:00' };
+  const req = { stayType: 'bride_night_day', checkIn: '2027-04-13' };
+  // held on the night before only
+  let span = ctx.storedSpan(req, '2027-04-12', '2027-04-13');
+  assert.equal(ctx.agreementStay_('bride_night_day', '2027-04-13', span, hours).fit, 'equal');
+  // held on the wedding night only: storedSpan returns the whole package
+  span = ctx.storedSpan(req, '2027-04-13', '2027-04-14');
+  assert.equal(ctx.agreementStay_('bride_night_day', '2027-04-13', span, hours).fit, 'equal');
+  // a 2-night wedding night counts as extended
+  const wn = { stayType: 'wedding_night', checkIn: '2027-04-13', checkOut: '2027-04-15' };
+  span = ctx.storedSpan(wn, '2027-04-13', '2027-04-15');
+  const s = ctx.agreementStay_('wedding_night', '2027-04-13', span, { in: '15:00', out: '12:00' });
+  assert.equal(s.fit, 'extended');
+  assert.deepEqual({ ...s.ext }, { in: '2027-04-13', out: '2027-04-15' });
+});
+
+function sampleData(ctx, over = {}) {
+  const hours = ctx.parseHoursTab_(TAB);
+  const times = hours.bride_night_day;
+  return {
+    name: 'כלה לדוגמה',
+    phone: '0501234567',
+    email: 'bride@example.com',
+    approved: '2026-12-11',
+    wedding: '2027-04-13',
+    price: 2650,
+    line: 'bride_night_day',
+    times,
+    hours,
+    stay: ctx.agreementStay_('bride_night_day', '2027-04-13', { start: '2027-04-12T17:30', end: '2027-04-13T16:00' }, times),
+    signatureName: 'שרי מרון',
+    signedOn: '2026-12-18',
+    ...over,
+  };
+}
+
+test('every placeholder is filled, exactly one box is ticked, and only the bride tags are left', () => {
+  const ctx = load();
+  const f = ctx.agreementFields_(sampleData(ctx));
+  assert.equal(f['box.bride_night_day'], '☒');
+  assert.equal(Object.keys(f).filter((k) => k.startsWith('box.') && f[k] === '☒').length, 1);
+  assert.equal(f['entry.date'], '12/04/2027');
+  assert.equal(f['entry.time'], '15:00');
+  assert.equal(f['bride_day.in'], '08:00', 'unticked lines carry the tab hours');
+  assert.equal(f['bride_friday.in'], '—', 'a line the tab lacks prints a dash');
+  assert.equal(f.email, 'bride@example.com');
+  assert.equal(ctx.agreementFields_(sampleData(ctx, { email: '' })).email, '—', 'the fallback signer address is never printed');
+  assert.equal(f['ext.line'], '');
+  const tags = ' {{signature:1:y}} {{date:1:y::::::y:dd/mm/yyyy}} ';
+  assert.equal(ctx.agreementFillProblem_('☒ ☐ ☐' + tags), '');
+  assert.match(ctx.agreementFillProblem_('☒ [[name]]' + tags), /^placeholder_left/);
+  assert.equal(ctx.agreementFillProblem_('☒ ☒' + tags), 'boxes:2');
+  assert.equal(ctx.agreementFillProblem_('☒ {{signature:1:y}}'), 'tags');
+  assert.equal(ctx.agreementFillProblem_('☒' + tags + '{{text:1:y}}'), 'tags');
+});
+
+test('the hash changes with what the agreement says, not with the signing day', () => {
+  const ctx = load();
+  const a = ctx.agreementHash_(sampleData(ctx));
+  assert.equal(ctx.agreementHash_(sampleData(ctx, { signedOn: '2027-01-01' })), a);
+  assert.notEqual(ctx.agreementHash_(sampleData(ctx, { phone: '0507654321' })), a);
+  assert.notEqual(ctx.agreementHash_(sampleData(ctx, { price: 2700 })), a);
+});
+
+test('lazy timeouts: a stale sending reads as failed, a stale completing as signed_pdf_pending', () => {
+  const ctx = load();
+  const now = Date.now();
+  const of = (a) => ctx.agreementOf_({ agreement: JSON.stringify(a) }, now).state;
+  assert.equal(of({ state: 'sending', since: now - 16 * 60000 }), 'failed');
+  assert.equal(of({ state: 'sending', since: now - 60000 }), 'sending');
+  assert.equal(of({ state: 'completing', since: now - 16 * 60000 }), 'signed_pdf_pending');
+  assert.equal(ctx.agreementOf_({}, now).state, 'none');
+  assert.equal(ctx.agreementOf_({ agreement: 'not json' }, now).state, 'none');
+  assert.equal(of({ state: 'bogus' }), 'none');
+});
+
+test("SignWell's 14 statuses map to our states", () => {
+  const ctx = load();
+  const m = Object.fromEntries(['Draft', 'Created', 'Sending', 'Sent', 'Pending', 'Viewed', 'Completed', 'Manually completed', 'Declined', 'Canceled', 'Bounced', 'Blocked', 'Error', 'Expired'].map((s) => [s, ctx.signwellStateOf_(s)]));
+  assert.deepEqual(m, { Draft: null, Created: null, Sending: null, Sent: 'waiting', Pending: 'waiting', Viewed: 'viewed', Completed: 'completing', 'Manually completed': 'completing', Declined: 'declined', Canceled: 'cancelled', Bounced: 'failed', Blocked: 'failed', Error: 'failed', Expired: 'expired' });
+  assert.equal(ctx.signwellStateOf_('Something new'), undefined);
+});
+
+test('the create body: embedded signing, no emails, no reminders, no reassigning, metadata as strings', () => {
+  const ctx = load();
+  const b = ctx.signwellCreateBody_('QUJD', 'a.pdf', { name: 'כלה', email: 'b@example.com' }, { ref: 1042, eventId: 'abc@google.com', nonce: 'n', env: 'staging' }, { expiresDays: 30 });
+  assert.equal(b.test_mode, true);
+  assert.equal(b.embedded_signing, true);
+  assert.equal(b.embedded_signing_notifications, false);
+  assert.equal(b.reminders, false);
+  assert.equal(b.allow_reassign, false);
+  assert.equal(b.allow_decline, true);
+  assert.equal(b.text_tags, true);
+  assert.equal(b.recipients[0].send_email, false);
+  assert.equal(b.api_application_id, 'app-1');
+  assert.equal(b.metadata.ref, '1042');
+  assert.equal(b.expires_in, 30);
+});
+
+test('webhook events: the hash of type@time keyed with the hook ID, and nothing older than a day', () => {
+  const ctx = load();
+  const now = Date.now();
+  const time = Math.floor(now / 1000);
+  const hash = (type, t, key = 'hook-123') => crypto.createHmac('sha256', key).update(`${type}@${t}`).digest('hex');
+  assert.equal(ctx.signwellEventCheck_({ type: 'document_completed', time, hash: hash('document_completed', time) }, 'hook-123', now), '');
+  assert.equal(ctx.signwellEventCheck_({ type: 'document_completed', time, hash: hash('document_completed', time, 'other') }, 'hook-123', now), 'bad_hash');
+  assert.equal(ctx.signwellEventCheck_({ type: 'document_viewed', time, hash: hash('document_completed', time) }, 'hook-123', now), 'bad_hash');
+  const old = time - 2 * 86400;
+  assert.equal(ctx.signwellEventCheck_({ type: 'document_completed', time: old, hash: hash('document_completed', old) }, 'hook-123', now), 'stale');
+  assert.equal(ctx.signwellEventCheck_({ type: 'x', time, hash: 'nothex' }, 'hook-123', now), 'malformed');
+  assert.equal(ctx.signwellEventCheck_({ type: 'x', time, hash: hash('x', time) }, '', now), 'no_hook');
+});
+
+// A booking store and a SignWell stand-in, for the state machine end to end.
+function world() {
+  const ctx = load();
+  const booking = { id: 'ev1', iCalUID: 'uid1@google.com', status: 'confirmed', created: '2026-12-11T10:00:00Z', start: { date: '2027-04-12' }, end: { date: '2027-04-14' }, extendedProperties: { shared: { source: 'website', ref: '1042' }, private: { request: JSON.stringify({ stayType: 'bride_night_day', checkIn: '2027-04-13', name: 'כלה', phone: '0501234567', email: 'b@example.com' }) } } };
+  const store = { booking, docs: {}, deleted: [], events: [], mails: [], history: [] };
+  ctx.findBooking_ = (id) => (id === booking.iCalUID && store.booking ? JSON.parse(JSON.stringify(store.booking)) : null);
+  ctx.calendarRequest_ = (key, method, p, q, payload) => ({ method, payload });
+  ctx.calendarCall_ = (r) => {
+    if (r.method === 'patch') Object.assign(store.booking.extendedProperties.private, r.payload.extendedProperties.private);
+    return {};
+  };
+  ctx.signwellGet_ = (id) => (store.docs[id] ? { code: 200, json: JSON.parse(JSON.stringify(store.docs[id])) } : { code: 404 });
+  ctx.signwellDelete_ = (id) => {
+    store.deleted.push(id);
+    delete store.docs[id];
+    return { done: true };
+  };
+  ctx.signwellCompletedPdf_ = () => ({ code: 200, bytes: { setName() { return this; } } });
+  ctx.agreementSaveSigned_ = () => 'file-1';
+  ctx.agreementAlert_ = (t) => store.mails.push(t);
+  ctx.logEvent_ = (t) => store.events.push(t);
+  ctx.historyAdd_ = (...a) => store.history.push(a);
+  ctx.guestEmail_ = (to, lang, subject) => (store.mails.push('guest:' + subject), { ok: true });
+  ctx.DriveApp = { getFileById: () => ({ getBlob: () => ({}) }) };
+  ctx.agreementData_ = () => ({ ok: false, error: 'x' });
+  const state = () => JSON.parse(store.booking.extendedProperties.private.agreement || '{"state":"none"}');
+  const setState = (a) => (store.booking.extendedProperties.private.agreement = JSON.stringify({ since: Date.now(), ...a }));
+  const doc = (id, status, meta) => (store.docs[id] = { id, status, test_mode: true, metadata: { ref: '1042', eventId: 'uid1@google.com', env: 'staging', ...meta }, recipients: [{ embedded_signing_url: 'https://www.signwell.com/docs/x' }] });
+  return { ctx, store, state, setState, doc };
+}
+
+test('adoption: a lost create is adopted by its nonce, and waits for Sent before the invitation', () => {
+  const w = world();
+  w.setState({ state: 'sending', nonce: 'n1' });
+  w.ctx.agreementApply_(w.doc('d1', 'Created', { nonce: 'n1' }), 'document_created');
+  assert.equal(w.state().state, 'sending', 'Created changes nothing but the stored ID');
+  assert.equal(w.state().docId, 'd1');
+  w.ctx.agreementApply_(w.doc('d1', 'Sent', { nonce: 'n1' }), 'document_sent');
+  assert.equal(w.state().state, 'waiting');
+  assert.deepEqual(w.store.deleted, []);
+});
+
+test('a late created or sent for a document already further on does nothing', () => {
+  const w = world();
+  w.setState({ state: 'viewed', docId: 'd1', nonce: 'n1' });
+  w.ctx.agreementApply_(w.doc('d1', 'Viewed', { nonce: 'n1' }), 'document_created');
+  w.ctx.agreementApply_(w.doc('d1', 'Sent', { nonce: 'n1' }), 'document_sent');
+  assert.equal(w.state().state, 'viewed');
+  assert.deepEqual(w.store.deleted, [], 'never deleted as an orphan');
+});
+
+test('an orphan (no booking holds it, nonce unknown) is deleted; a completed one never is', () => {
+  const w = world();
+  w.setState({ state: 'waiting', docId: 'd1', nonce: 'n1' });
+  w.ctx.agreementApply_(w.doc('d9', 'Sent', { nonce: 'other' }), 'document_created');
+  assert.deepEqual(w.store.deleted, ['d9']);
+  w.ctx.agreementApply_(w.doc('d8', 'Completed', { nonce: 'other' }), 'document_completed');
+  assert.ok(!w.store.deleted.includes('d8'));
+  assert.ok(w.store.mails.some((m) => /שכבר אינה פעילה/.test(m)), 'the owner hears of it');
+});
+
+test('completed: one winner saves the copy and emails the bride; a duplicate does nothing', () => {
+  const w = world();
+  w.setState({ state: 'viewed', docId: 'd1', nonce: 'n1' });
+  w.ctx.agreementApply_(w.doc('d1', 'Completed', { nonce: 'n1' }), 'document_completed');
+  assert.equal(w.state().state, 'completed');
+  assert.equal(w.state().signedFileId, 'file-1');
+  const mails = w.store.mails.length;
+  w.ctx.agreementApply_(w.doc('d1', 'Completed', { nonce: 'n1' }), 'document_signed');
+  assert.equal(w.store.mails.length, mails, 'no second email or alert');
+  assert.equal(w.store.mails.filter((m) => m.startsWith('guest:')).length, 1);
+});
+
+test('a later Completed finishes a signed_pdf_pending', () => {
+  const w = world();
+  w.setState({ state: 'signed_pdf_pending', docId: 'd1' });
+  w.ctx.agreementApply_(w.doc('d1', 'Completed'), 'document_completed');
+  assert.equal(w.state().state, 'completed');
+});
+
+test('declined and expired end an open agreement; another environment or booking is ignored', () => {
+  const w = world();
+  w.setState({ state: 'waiting', docId: 'd1' });
+  w.ctx.agreementApply_(w.doc('d1', 'Declined'), 'document_declined');
+  assert.equal(w.state().state, 'declined');
+  w.setState({ state: 'waiting', docId: 'd2' });
+  w.ctx.agreementApply_(w.doc('d2', 'Expired', { ref: '9999' }), 'document_expired');
+  assert.equal(w.state().state, 'waiting', 'ref cross-check failed: not this booking');
+});
+
+test('cancelling a booking deletes an open document, queues an unsaved signed copy, never deletes a signed one', () => {
+  const w = world();
+  const queued = [];
+  w.ctx.agreementListAdd_ = (k, e) => queued.push([k, e]);
+  w.ctx.agreementOnBookingCancelled_({ ref: '1042', agreement: JSON.stringify({ state: 'waiting', docId: 'd1', since: Date.now() }) });
+  assert.deepEqual(w.store.deleted, ['d1']);
+  w.ctx.agreementOnBookingCancelled_({ ref: '1042', agreement: JSON.stringify({ state: 'signed_pdf_pending', docId: 'd2', since: Date.now() }) });
+  assert.equal(queued[0][0], 'agreement:pdfToSave');
+  w.ctx.agreementOnBookingCancelled_({ ref: '1042', agreement: JSON.stringify({ state: 'completed', docId: 'd3', since: Date.now() }) });
+  assert.ok(!w.store.deleted.includes('d3'));
+});
+
+test('cancel from the console: only waiting, viewed or sending', () => {
+  const w = world();
+  w.setState({ state: 'completed', docId: 'd1' });
+  assert.equal(w.ctx.agreementCancel_('uid1@google.com').ok, false);
+  w.setState({ state: 'waiting', docId: 'd1' });
+  w.doc('d1', 'Sent');
+  assert.equal(w.ctx.agreementCancel_('uid1@google.com').ok, true);
+  assert.equal(w.state().state, 'cancelled');
+  assert.deepEqual(w.store.deleted, ['d1']);
+});

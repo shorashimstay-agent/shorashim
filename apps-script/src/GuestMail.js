@@ -8,6 +8,7 @@
  *   lang     'he' | 'en'
  *   lines    paragraphs, in order; '' leaves a gap
  *   opts.rows  optional [[label, value], ...], shown as a two-column table after the lines
+ *   opts.attachments  optional blobs; opts.redact  a link the staging capture replaces with [link]
  * Returns { ok: true } or { ok: false, error: 'invalid' | 'quota' | 'send' }.
  */
 function guestEmail_(to, lang, subject, lines, opts) {
@@ -21,6 +22,9 @@ function guestEmail_(to, lang, subject, lines, opts) {
   }
   var options = { to: String(to), subject: String(subject), body: text, htmlBody: guestEmailHtml_(lang, lines, rows), name: 'שורשים' };
   if (CONFIG.ownerEmail) options.replyTo = CONFIG.ownerEmail;
+  // opts.attachments: blobs (the signed agreement). opts.redact: a secret link the staging capture must not keep.
+  if (opts && Array.isArray(opts.attachments) && opts.attachments.length) options.attachments = opts.attachments;
+  if (opts && opts.redact) options.captureRedact = String(opts.redact);
   try {
     // Recorded instead of sent on staging (Mail.js); the answer is the same either way.
     sendMail_(options);

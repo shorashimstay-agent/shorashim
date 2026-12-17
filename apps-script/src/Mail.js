@@ -43,6 +43,8 @@ function mailCaptured_() {
  * @returns {{ captured: boolean }}
  */
 function sendMail_(options) {
+  var redact = options.captureRedact ? String(options.captureRedact) : '';
+  delete options.captureRedact;
   if (!mailCaptured_()) {
     MailApp.sendEmail(options);
     return { captured: false };
@@ -50,6 +52,10 @@ function sendMail_(options) {
   checkMail_(options);
   var html = String(options.htmlBody || '');
   var text = String(options.body || '');
+  if (redact) {
+    html = html.split(redact).join('[link]');
+    text = text.split(redact).join('[link]');
+  }
   captureRecord_(MAILBOX_PREFIX, {
     to: String(options.to || ''),
     subject: String(options.subject || ''),
@@ -58,6 +64,9 @@ function sendMail_(options) {
     truncated: text.length > MAILBOX_TEXT_CHARS || html.length > MAILBOX_HTML_CHARS,
     from: String(options.name || ''),
     replyTo: String(options.replyTo || ''),
+    attachments: (options.attachments || []).map(function (b) {
+      return { name: String(b.getName ? b.getName() : ''), size: b.getBytes ? b.getBytes().length : 0 };
+    }),
   });
   return { captured: true };
 }
