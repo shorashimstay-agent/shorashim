@@ -60,7 +60,7 @@ function storeBotStatus_(t, status, parsed) {
   var props = PropertiesService.getScriptProperties();
   var previous = botStatusMeta_(props);
   if (previous && previous.t >= t) return { ok: false, error: 'stale' };
-  var mode = ['OFF', 'SHADOW', 'REMIND', 'LIVE'].indexOf(parsed.mode) >= 0 ? parsed.mode : '';
+  var mode = ['OFF', 'SHADOW', 'REMIND', 'ASSIST', 'LIVE'].indexOf(parsed.mode) >= 0 ? parsed.mode : '';
   var meta = { t: t, receivedAt: new Date(Date.now()).toISOString(), mode: mode, by: String(parsed.modeSetBy || '').slice(0, 40) };
   var values = {};
   values[BOT_STATUS_KEY] = status;

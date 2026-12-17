@@ -132,3 +132,9 @@ test('the watch emails the owner once when the bot goes quiet or WhatsApp stays 
   assert.equal(mails.length, 3);
   assert.match(mails[2].subject, /וואטסאפ לא מחובר/);
 });
+
+test('ASSIST is a known bot mode, so the silence watch keeps working in it', () => {
+  const { ctx, props } = load();
+  assert.equal(ctx.receiveBotStatus_(report(1700000000000, { mode: 'ASSIST' })).ok, true);
+  assert.equal(JSON.parse(props.get('botStatusMeta')).mode, 'ASSIST');
+});

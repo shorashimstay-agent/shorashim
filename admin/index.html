@@ -644,12 +644,13 @@
 
   // ---- The WhatsApp bot. It posts its status here (apps-script/src/BotStatus.js); nothing here
   // calls it. The buttons open WhatsApp with an owner command typed in, sent from an owner number.
-  var BOT_MODES = { OFF: 'כבוי', SHADOW: 'טיוטות בלבד', REMIND: 'טיוטות + תזכורות', LIVE: 'פעיל' };
+  var BOT_MODES = { OFF: 'כבוי', SHADOW: 'טיוטות בלבד', REMIND: 'טיוטות + תזכורות', ASSIST: 'הצעות לאישור', LIVE: 'פעיל' };
   var BOT_STATES = {
+    suggested: 'ממתינה לאישורך',
     needsHuman: 'ממתינה לך', deferred: 'ממתינה לניסיון חוזר', answered: 'נענתה', observed: 'התקבלה', sending: 'נשלחת',
     sent: 'נשלחה', unconfirmed: 'לא אושרה שליחה', failed: 'השליחה נכשלה', not_sent: 'לא נשלחה', blocked: 'נחסמה'
   };
-  var BOT_COMMANDS = [['כבה', '#כבה'], ['טיוטות בלבד', '#טיוטות'], ['טיוטות + תזכורות', '#תזכורות'], ['פעיל', '#פעיל'], ['מצב', '#מצב']];
+  var BOT_COMMANDS = [['כבה', '#כבה'], ['טיוטות בלבד', '#טיוטות'], ['טיוטות + תזכורות', '#תזכורות'], ['הצעות לאישור', '#הצעות'], ['פעיל', '#פעיל'], ['מצב', '#מצב']];
   function botAge(ms) {
     var min = Math.round((Date.now() - ms) / 60000);
     return min < 1 ? 'עכשיו' : min < 60 ? 'לפני ' + min + ' דק׳' : 'לפני ' + Math.round(min / 60) + ' שע׳';
@@ -722,6 +723,8 @@
       '<div class="row"><span>ממתינות לך · לניסיון חוזר · לא אושרו · נענו היום</span><span>' + [c.needsHuman, c.deferred, c.unconfirmed, c.answeredToday].map(function (n) { return esc(n || 0); }).join(' · ') + '</span></div>' +
       (s.lastInboundAt ? '<div class="row"><span>הודעה אחרונה מאורח</span><span>' + esc(botAge(s.lastInboundAt)) + '</span></div>' : '') +
       (typeof s.leftUnread === 'number' ? '<div class="row"><span>שיחות שנשארו לא נקראות עבורך</span><span>' + esc(s.leftUnread) + '</span></div>' : '') +
+      // ASSIST (bot decision R15): suggestions waiting for the owner's #שלח / #ערוך / #דלג.
+      (s.assist && typeof s.assist.pending === 'number' && (s.assist.pending || s.mode === 'ASSIST') ? '<div class="row"><span>הצעות ממתינות לאישורך</span><span>' + esc(s.assist.pending) + '</span></div>' : '') +
       (typeof s.visitsLastHour === 'number' ? '<div class="row"><span>פתיחות שיחה בשעה האחרונה</span><span>' + esc(s.visitsLastHour) + '</span></div>' : '') +
       botList('בתור', s.queue) + botLog(s) + buttons;
   }
