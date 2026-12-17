@@ -95,8 +95,8 @@ function weekdayOf_(date) {
 
 /**
  * Each line's hours and day offsets, { key: { in, out, inDay, outDay } }, from the hour rules the site
- * and the calendar use (shared/rules.js), as the guest is told them: a prep day ends at PREP_GUEST_END
- * (15:30), the time on the site and the terms, while the calendar holds the house to PREP_END.
+ * and the calendar use (shared/rules.js). A prep day ends at 16:00, the official vacate time (owner,
+ * 16.12; coordinator decision D6 of 18.12), which is the calendar's PREP_END; P2 aligns the site.
  * The one place that knows where hours come from: P2 (z8r3feb5cv) replaces the body with its own
  * helper, which gives the Friday lines too and may depend on the date. Until then the Friday lines
  * have none and are never ticked.
@@ -108,10 +108,9 @@ function agreementRulesHours_(wedding) {
     var type = line.stayTypes[0];
     if (!type) return;
     var span = staySpan(type, day, addDays(day, 1));
-    var endsOnPrepDay = type === 'bride_day' || type === 'bride_night_day';
     out[line.key] = {
       in: String(span.start).slice(11, 16),
-      out: endsOnPrepDay ? PREP_GUEST_END : String(span.end).slice(11, 16),
+      out: String(span.end).slice(11, 16),
       inDay: daysBetween(day, String(span.start).slice(0, 10)),
       outDay: daysBetween(day, String(span.end).slice(0, 10)),
     };
@@ -295,6 +294,13 @@ function agreementData_(id, opts) {
     lang: req.lang === 'en' ? 'en' : 'he',
   };
   return { ok: true, item: item, props: props, req: req, d: d };
+}
+
+/** A booking's agreement state for the lists (overview, sheet): '' when none was ever sent. */
+function agreementListState_(props) {
+  if (!props || !props[AGREEMENT_PROP]) return '';
+  var a = agreementOf_(props, Date.now());
+  return a.state === 'none' ? '' : a.state;
 }
 
 /** The console's preview: what the agreement would print, and the warnings, without sending. */
