@@ -877,7 +877,8 @@ var OBSOLETE_ADMIN_TABS = ['Sheet1', 'גיליון1'];
 // pending request shows the full label (source / campaign / ad); once decided, only the source,
 // which is all the size-limited decisions list keeps.
 var REQUEST_COLUMNS = ['מספר בקשה', 'סטטוס', 'סוג אירוח', 'הגעה', 'עזיבה', 'לילות', 'אורחים', 'שם', 'טלפון', 'אימייל', 'הערות', 'הערכת מחיר', 'התקבלה', 'פעולה', 'ביצוע', 'WhatsApp', 'מזהה', 'מקור'];
-var BOOKING_COLUMNS = ['כותרת', 'הגעה', 'עזיבה', 'לילות', 'מקור', 'סוג אירוח', 'אורחים', 'טלפון', 'אימייל', 'הערות', 'מספר', 'WhatsApp'];
+// The bride agreement's state is the 13th column (appended: readers by column are unchanged).
+var BOOKING_COLUMNS = ['כותרת', 'הגעה', 'עזיבה', 'לילות', 'מקור', 'סוג אירוח', 'אורחים', 'טלפון', 'אימייל', 'הערות', 'מספר', 'WhatsApp', 'הסכם'];
 var CHANNEL_COLUMNS = ['כותרת', 'הגעה', 'עזיבה', 'לילות'];
 // P6 appends the price, the fee and the paid total at cancellation as numbers (columns Q–S); the
 // first 16 stay where they were, so older lines and readers by column are unchanged.
@@ -1235,6 +1236,8 @@ function adminData_(opts) {
       // The summary email was started and never finished (an execution that died mid-send).
       summaryPending: !!(pendingSummary[String(props.ref || req.ref || '')] || (props.refAlias && pendingSummary[props.refAlias])),
       whatsapp: req.phone ? waLink_(req.phone, 'שלום ' + req.name + ', ') : '',
+      // The bride agreement's state (Agreement.js): '' when none was ever sent.
+      agreement: agreementListState_(props),
     };
   });
   var channels = lists.channels.map(function (item) {
@@ -1345,6 +1348,7 @@ function syncAdminSheet_() {
         text_([b.reason, b.holder, b.notes || b.blockNote, b.internalNote ? 'פנימי: ' + b.internalNote : '', b.expiresAt ? 'נפתח לבד ' + fmt_(new Date(b.expiresAt), 'dd.MM.yyyy HH:mm') : ''].filter(Boolean).join(' · ')),
         text_(b.ref),
         sheetLink_(b.whatsapp, 'WhatsApp'),
+        text_(b.agreement ? AGREEMENT_LABELS[b.agreement] || '' : ''),
       ];
     })
   );

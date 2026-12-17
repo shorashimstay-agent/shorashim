@@ -41,9 +41,10 @@ test('the hours come from the rules the site and the calendar use, one line each
   const ctx = load();
   const h = ctx.agreementRulesHours_('2027-04-13');
   const hours = (k) => ({ in: h[k].in, out: h[k].out, inDay: h[k].inDay, outDay: h[k].outDay });
-  // The prep day ends at the time guests are told (PREP_GUEST_END), not the calendar hold (PREP_END).
-  assert.deepEqual(hours('bride_day'), { in: ctx.PREP_START, out: ctx.PREP_GUEST_END, inDay: 0, outDay: 0 });
-  assert.deepEqual(hours('bride_night_day'), { in: ctx.NIGHT_BEFORE_CHECK_IN, out: ctx.PREP_GUEST_END, inDay: -1, outDay: 0 });
+  // The prep day ends at the official vacate time, 16:00 (D6), which is the calendar's PREP_END.
+  assert.equal(ctx.PREP_END, '16:00');
+  assert.deepEqual(hours('bride_day'), { in: ctx.PREP_START, out: ctx.PREP_END, inDay: 0, outDay: 0 });
+  assert.deepEqual(hours('bride_night_day'), { in: ctx.NIGHT_BEFORE_CHECK_IN, out: ctx.PREP_END, inDay: -1, outDay: 0 });
   assert.deepEqual(hours('bride_day_wedding_night'), { in: ctx.PREP_START, out: ctx.WEDDING_NIGHT_CHECK_OUT, inDay: 0, outDay: 1 });
   assert.deepEqual(hours('bride_combined'), { in: ctx.COMBINED_CHECK_IN, out: ctx.WEDDING_NIGHT_CHECK_OUT, inDay: -1, outDay: 1 });
   assert.deepEqual(hours('wedding_night'), { in: ctx.hhmm(ctx.CHECK_IN_MINUTES), out: ctx.WEDDING_NIGHT_CHECK_OUT, inDay: 0, outDay: 1 });
@@ -340,12 +341,12 @@ test('agreementData_: a corrected time is printed, and the same corrections give
   const plain = ctx.agreementData_('uid1@google.com', {});
   assert.equal(plain.ok, true, plain.error);
   assert.equal(plain.d.line, 'bride_night_day');
-  assert.equal(plain.d.stay.exit.time, ctx.PREP_GUEST_END);
+  assert.equal(plain.d.stay.exit.time, ctx.PREP_END);
   assert.equal(plain.d.extras, 'קישוט');
   const fixed = ctx.agreementData_('uid1@google.com', { entryTime: '15:00' });
   assert.equal(fixed.d.stay.entry.time, '15:00');
   assert.equal(fixed.d.times.in, '15:00', 'the ticked line prints the corrected time too');
-  assert.equal(fixed.d.times.out, ctx.PREP_GUEST_END, 'the other end is untouched');
+  assert.equal(fixed.d.times.out, ctx.PREP_END, 'the other end is untouched');
   assert.notEqual(ctx.agreementHash_(fixed.d), ctx.agreementHash_(plain.d));
   assert.equal(ctx.agreementHash_(ctx.agreementData_('uid1@google.com', fixed.d.fix).d), ctx.agreementHash_(fixed.d), 'the status check recomputes with the issued corrections');
   // no agreed price: refused

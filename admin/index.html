@@ -363,6 +363,7 @@
       <div id="booking-card"></div>
       <div id="cancel-panel"></div>
       <p class="warnline" id="payments-warn" role="status" hidden>⚠ התשלומים לא נטענו, ולכן אין ברשימות תוויות תשלום. נסו לרענן.</p>
+      <div id="agreements-waiting"></div>
       <h3 class="tag">קרובות</h3>
       <ul class="list" id="bookings-upcoming"></ul>
       <h3 class="tag">תאריכים סגורים</h3>
@@ -2082,6 +2083,16 @@
     network: 'אין חיבור. נסו שוב.',
   };
   var AGR_INVITE = { emailed: 'הקישור נשלח במייל', email_failed: 'שליחת המייל נכשלה', whatsapp_pending: 'הקישור עוד לא נשלח (אין מייל)', whatsapp_sent: 'הקישור נשלח בוואטסאפ' };
+  // The bookings whose agreement needs attention: waiting for the bride, or stuck. Hidden when none.
+  var AGR_ATTENTION = { sending: 'בשליחה', waiting: 'ממתין לחתימה', viewed: 'נצפה, טרם נחתם', signed_pdf_pending: 'נחתם, העותק בדרך', failed: 'השליחה נכשלה' };
+  function renderAgreementsWaiting(bookings) {
+    var box = $('agreements-waiting');
+    if (!box) return;
+    var list = bookings.filter(function (b) { return AGR_ATTENTION[b.agreement]; });
+    box.innerHTML = list.length ? '<h3 class="tag">הסכמי כלה שממתינים (' + list.length + ')</h3><ul class="list">' + list.map(function (b) {
+      return bookingItem(b).replace('</li>', '<p class="what">הסכם: ' + esc(AGR_ATTENTION[b.agreement]) + '</p></li>');
+    }).join('') + '</ul>' : '';
+  }
   function agrError(code) {
     code = String(code || '');
     if (/^hours_missing:/.test(code)) return 'אין עדיין שעות למסלול הזה (מסלולי שישי מגיעים עם כללי השעות החדשים).';
@@ -3352,6 +3363,7 @@
     $('payments-warn').hidden = !d.paymentsError;
     $('bookings-upcoming').innerHTML = upcoming.length ? upcoming.map(bookingItem).join('') : '<li class="empty">אין הזמנות קרובות.</li>';
     $('bookings-past').innerHTML = past.length ? past.map(bookingItem).join('') : '<li class="empty">אין שהיות מ-30 הימים האחרונים.</li>';
+    renderAgreementsWaiting(sorted);
     // A refresh must not wipe a cancellation being filled in or its result; the reason box keeps its text.
     if (state.cancel && state.cancel.step === 'form' && $('cf-reason')) state.cancel.reason = $('cf-reason').value;
     renderCancel();
