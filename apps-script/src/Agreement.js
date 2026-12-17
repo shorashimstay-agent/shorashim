@@ -1,7 +1,7 @@
 // The bride agreement (docs/private/bride-agreement-plan.md, ClickUp epic z8r3fedg39).
 //
 // The owner sends it from the booking card (no automatic send). We fill a Google Doc template from the
-// booking and the "מסלולים ושעות" tab, sign it for Shorashim ("שרי מרון" in a handwriting font),
+// booking and the hour rules in shared/rules.js (agreementRulesHours_), sign it for Shorashim ("שרי מרון" in a handwriting font),
 // export a PDF and hand it to SignWell (SignWell.js), which collects the bride's signature only. We
 // send her the link ourselves (email, or the console's WhatsApp button). SignWell tells us what
 // happened through a passive webhook (doPost ?action=signwell); the morning cleanup (z8r3fedcyd)
@@ -12,7 +12,7 @@
 // Every change is a check-and-set under a short script lock that never covers UrlFetch, Docs or Drive.
 //
 // CONFIG.agreement (booking-config): { templateId, folderId, signatureName, signatureFont,
-// fallbackEmail, expiresDays, hoursTabName }.
+// fallbackEmail, expiresDays }.
 
 var AGREEMENT_PROP = 'agreement';
 var AGREEMENT_STALE_MS = 15 * 60 * 1000;
@@ -22,7 +22,7 @@ var AGREEMENT_LIST_MAX = 100;
 
 // The package lines of the template, in order. Offsets are days from the wedding date (entry, exit);
 // `stayTypes` are the booking types that tick the line on a day that is not a Friday wedding (the
-// Friday lines are chosen by the wedding's weekday, once the tab has their rows).
+// Friday lines are chosen by the wedding's weekday, once the rules have them (P2)).
 var AGREEMENT_LINES = [
   { key: 'wedding_night', label: 'ליל כלולות', inDay: 0, outDay: 1, stayTypes: ['wedding_night'] },
   { key: 'bride_day', label: 'התארגנות כלה', inDay: 0, outDay: 0, stayTypes: ['bride_day'] },
@@ -60,7 +60,6 @@ function agreementConfig_() {
     signatureFont: String(c.signatureFont || 'Amatic SC'),
     fallbackEmail: String(c.fallbackEmail || ''),
     expiresDays: Number(c.expiresDays) || 30,
-    hoursTabName: String(c.hoursTabName || 'מסלולים ושעות'),
   };
 }
 
@@ -78,8 +77,8 @@ function agreementLine_(key) {
 }
 
 /**
- * The line a booking ticks: its stay type's own, or on a Friday wedding the Friday line when the tab
- * has it (the 16.12 rules, P2). A couple stay, or an unknown type, has none.
+ * The line a booking ticks: its stay type's own, or on a Friday wedding the Friday line when the rules
+ * have it (P2). A couple stay, or an unknown type, has none.
  */
 function agreementLineFor_(stayType, wedding, hours) {
   var friday = AGREEMENT_FRIDAY[stayType];
@@ -95,45 +94,78 @@ function weekdayOf_(date) {
 }
 
 /**
- * The tab's hours: { key: { in: 'HH:MM', out: 'HH:MM' } } from rows keyed on column B, taking the
- * leading HH:MM of columns C and D (free text, e.g. "08:00 ביום ההתארגנות (…)"). Rows without a key
- * or a readable time are left out; the caller reports a missing line.
+ * Each line's hours and day offsets, { key: { in, out, inDay, outDay } }, from the hour rules the site
+ * and the calendar use (shared/rules.js), as the guest is told them: a prep day ends at PREP_GUEST_END
+ * (15:30), the time on the site and the terms, while the calendar holds the house to PREP_END.
+ * The one place that knows where hours come from: P2 (z8r3feb5cv) replaces the body with its own
+ * helper, which gives the Friday lines too and may depend on the date. Until then the Friday lines
+ * have none and are never ticked.
  */
-function parseHoursTab_(rows) {
+function agreementRulesHours_(wedding) {
+  var day = /^\d{4}-\d{2}-\d{2}$/.test(String(wedding || '')) ? wedding : '2030-01-15';
   var out = {};
-  (rows || []).forEach(function (row) {
-    var key = String((row && row[1]) || '').trim();
-    if (!/^[a-z_]+$/.test(key)) return;
-    var a = /^\s*(\d{1,2}):(\d{2})/.exec(String(row[2] || ''));
-    var b = /^\s*(\d{1,2}):(\d{2})/.exec(String(row[3] || ''));
-    if (!a || !b) return;
-    var pad = function (m) {
-      return (m[1].length === 1 ? '0' : '') + m[1] + ':' + m[2];
+  AGREEMENT_LINES.forEach(function (line) {
+    var type = line.stayTypes[0];
+    if (!type) return;
+    var span = staySpan(type, day, addDays(day, 1));
+    var endsOnPrepDay = type === 'bride_day' || type === 'bride_night_day';
+    out[line.key] = {
+      in: String(span.start).slice(11, 16),
+      out: endsOnPrepDay ? PREP_GUEST_END : String(span.end).slice(11, 16),
+      inDay: daysBetween(day, String(span.start).slice(0, 10)),
+      outDay: daysBetween(day, String(span.end).slice(0, 10)),
     };
-    out[key] = { in: pad(a), out: pad(b) };
   });
   return out;
 }
 
 /**
- * The stay the agreement prints. `range` is the event's dates now ({start, end}, end exclusive),
- * `span` the stored span (storedSpan: what the calendar holds), `times` the ticked line's {in, out}
- * (the tab's, or the owner's correction). Returns { entry: {date, time}, exit: {date, time}, ext,
- * fit } where fit is 'equal', 'extended' or 'mismatch' (dates compared with the package's own span).
+ * The stay the agreement prints. `span` is the stored span (storedSpan: what the calendar holds now),
+ * `times` the ticked line's { in, out, inDay, outDay }, `fix` the owner's corrections of the top
+ * entry and exit times ({ entryTime, exitTime }, each optional). Returns { entry: {date, time},
+ * exit: {date, time}, ext, fit, line: {in, out} } where fit is 'equal', 'extended' or 'mismatch'
+ * (dates compared with the package's own span) and `line` the hours the ticked line prints.
+ * A correction of an end that is the package's own end changes the line too, so the two never differ.
  */
-function agreementStay_(lineKey, wedding, span, times) {
+function agreementStay_(lineKey, wedding, span, times, fix) {
   var line = agreementLine_(lineKey);
-  var ownIn = addDays(wedding, line.inDay);
-  var ownOut = addDays(wedding, line.outDay);
+  var inDay = typeof times.inDay === 'number' ? times.inDay : line.inDay;
+  var outDay = typeof times.outDay === 'number' ? times.outDay : line.outDay;
+  var ownIn = addDays(wedding, inDay);
+  var ownOut = addDays(wedding, outDay);
   var stayIn = String(span.start).slice(0, 10);
   var stayOut = String(span.end).slice(0, 10);
   var fit;
   if (stayIn === ownIn && stayOut === ownOut) fit = 'equal';
   else if (stayIn <= ownIn && stayOut >= ownOut) fit = 'extended';
   else fit = 'mismatch';
+  var hhmmRe = /^\d{2}:\d{2}$/;
+  var fixIn = fix && hhmmRe.test(String(fix.entryTime || '')) ? fix.entryTime : '';
+  var fixOut = fix && hhmmRe.test(String(fix.exitTime || '')) ? fix.exitTime : '';
+  var lineHours = { in: times.in, out: times.out };
   var entry = { date: stayIn, time: stayIn === ownIn ? times.in : String(span.start).slice(11, 16) };
   var exit = { date: stayOut, time: stayOut === ownOut ? times.out : String(span.end).slice(11, 16) };
-  return { entry: entry, exit: exit, ext: fit === 'extended' ? { in: stayIn, out: stayOut } : null, fit: fit };
+  if (fixIn) {
+    entry.time = fixIn;
+    if (stayIn === ownIn) lineHours.in = fixIn;
+  }
+  if (fixOut) {
+    exit.time = fixOut;
+    if (stayOut === ownOut) lineHours.out = fixOut;
+  }
+  return { entry: entry, exit: exit, ext: fit === 'extended' ? { in: stayIn, out: stayOut } : null, fit: fit, line: lineHours };
+}
+
+/** The booking's added services (P5 pricing extras), by name: what "תוספות והסכמות" lists. */
+function agreementExtras_(props) {
+  var p = pricingOf_(props);
+  var list = p && Array.isArray(p.extras) ? p.extras : [];
+  return list
+    .map(function (x) {
+      return String((x && x.label) || '').trim();
+    })
+    .filter(Boolean)
+    .join(', ');
 }
 
 /** dd/MM/yyyy for a yyyy-MM-dd date. */
@@ -144,7 +176,7 @@ function agreementDate_(date) {
 
 /**
  * Every placeholder's value: `[[name]]` in the template. `d` is { name, phone, email, approved,
- * wedding, price, line, stay, hours (the tab's, for the lines not ticked), signedOn }.
+ * wedding, price, line, stay, hours (the rules', for the lines not ticked), signedOn }.
  */
 function agreementFields_(d) {
   var f = {
@@ -154,6 +186,7 @@ function agreementFields_(d) {
     approved: agreementDate_(d.approved),
     wedding: agreementDate_(d.wedding),
     price: String(d.price),
+    extras: d.extras || '—',
     'entry.date': agreementDate_(d.stay.entry.date),
     'entry.time': d.stay.entry.time,
     'exit.date': agreementDate_(d.stay.exit.date),
@@ -188,7 +221,7 @@ function agreementFillProblem_(text) {
 
 /** A short digest of what the agreement says about the booking: a change means it is out of date. */
 function agreementHash_(v) {
-  var parts = [v.name, v.phone, v.email || '', v.approved, v.wedding, v.line, v.stay.entry.date, v.stay.entry.time, v.stay.exit.date, v.stay.exit.time, v.stay.ext ? v.stay.ext.in + '>' + v.stay.ext.out : '', v.price];
+  var parts = [v.name, v.phone, v.email || '', v.approved, v.wedding, v.line, v.stay.entry.date, v.stay.entry.time, v.stay.exit.date, v.stay.exit.time, v.stay.ext ? v.stay.ext.in + '>' + v.stay.ext.out : '', v.price, v.extras || ''];
   var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, parts.join('|'), Utilities.Charset.UTF_8);
   return Utilities.base64EncodeWebSafe(bytes).slice(0, 22);
 }
@@ -215,14 +248,6 @@ function agreementOf_(props, now) {
 // ---------------------------------------------------------------------------
 // Reading what the agreement needs
 
-/** The tab's hours, or throws 'hours_tab' (missing tab). */
-function agreementHours_() {
-  var c = agreementConfig_();
-  var sheet = SpreadsheetApp.openById(CONFIG.pricesSheetId).getSheetByName(c.hoursTabName);
-  if (!sheet) throw new Error('hours_tab');
-  return parseHoursTab_(sheet.getDataRange().getDisplayValues());
-}
-
 /**
  * Everything the agreement prints for a booking, before the owner's corrections. Returns
  * { ok: false, error } when the booking can't have one, else { ok: true, item, props, req, d }.
@@ -240,20 +265,17 @@ function agreementData_(id, opts) {
   if (req.stayType === 'wedding_night' && range.nights > 1 && !(opts && opts.wedding)) return { ok: false, error: 'wedding_date_needed' };
   var price = priceOf_(req, props);
   if (!price.agreed || price.amount === null) return { ok: false, error: 'price_not_agreed' };
-  var hours;
-  try {
-    hours = agreementHours_();
-  } catch (e) {
-    return { ok: false, error: 'hours_tab' };
-  }
+  var hours = agreementRulesHours_(wedding);
   var line = agreementLineFor_(req.stayType, wedding, hours);
   if (!line) return { ok: false, error: 'no_agreement_for_type' };
-  var times = hours[line] ? { in: hours[line].in, out: hours[line].out } : null;
-  if (opts && /^\d{2}:\d{2}$/.test(String(opts.entryTime || ''))) times = Object.assign({}, times || {}, { in: opts.entryTime });
-  if (opts && /^\d{2}:\d{2}$/.test(String(opts.exitTime || ''))) times = Object.assign({}, times || {}, { out: opts.exitTime });
+  var times = hours[line] || null;
   if (!times || !times.in || !times.out) return { ok: false, error: 'hours_missing:' + line };
+  var fix = {};
+  if (opts && /^\d{2}:\d{2}$/.test(String(opts.entryTime || ''))) fix.entryTime = String(opts.entryTime);
+  if (opts && /^\d{2}:\d{2}$/.test(String(opts.exitTime || ''))) fix.exitTime = String(opts.exitTime);
+  if (opts && opts.wedding) fix.wedding = String(opts.wedding);
   var span = storedSpan(req, range.start, range.end);
-  var stay = agreementStay_(line, wedding, span, times);
+  var stay = agreementStay_(line, wedding, span, times, fix);
   if (stay.fit === 'mismatch') return { ok: false, error: 'stay_does_not_match_package' };
   var email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(req.email || '')) ? String(req.email) : '';
   var d = {
@@ -263,8 +285,10 @@ function agreementData_(id, opts) {
     approved: bookingConfirmed_(item, props),
     wedding: wedding,
     price: price.amount,
+    extras: agreementExtras_(props),
     line: line,
-    times: times,
+    times: stay.line,
+    fix: fix,
     hours: hours,
     stay: stay,
     ref: String(props.ref || req.ref || ''),
@@ -279,8 +303,8 @@ function agreementPreview_(id, args) {
   if (!r.ok) return r;
   var d = r.d;
   var warnings = [];
-  var tabTimes = r.d.hours[d.line];
-  if (tabTimes && (tabTimes.in !== d.times.in || tabTimes.out !== d.times.out)) warnings.push('times_corrected');
+  var rulesTimes = r.d.hours[d.line];
+  if (rulesTimes && (rulesTimes.in !== d.times.in || rulesTimes.out !== d.times.out || d.fix.entryTime || d.fix.exitTime)) warnings.push('times_corrected');
   return {
     ok: true,
     line: d.line,
@@ -423,7 +447,7 @@ function agreementSend_(id, args) {
   if (created.code !== 201 && created.code !== 200) return agreementFail_(id, nonce, created.error || 'create ' + created.code);
   var docId = String((created.json && created.json.id) || '');
   var hash = agreementHash_(d);
-  var issued = { line: d.line, entry: d.stay.entry, exit: d.stay.exit, ext: d.stay.ext, price: d.price, wedding: d.wedding };
+  var issued = { line: d.line, entry: d.stay.entry, exit: d.stay.exit, ext: d.stay.ext, lineHours: d.times, price: d.price, wedding: d.wedding, fix: d.fix };
   var stored = agreementCas_(id, function (a) {
     if (a.state !== 'sending' || a.nonce !== nonce) return null;
     a.docId = docId;
@@ -705,7 +729,7 @@ function agreementApply_(doc, type) {
   if (next === null || next === undefined) return;
   if (next === 'waiting') {
     if (a.state === 'sending' && signwellSigningUrl_(doc)) {
-      var data = agreementData_(id, a.issued ? { wedding: a.issued.wedding } : {});
+      var data = agreementData_(id, (a.issued && a.issued.fix) || {});
       agreementReady_(id, docId, doc, data.ok ? data.d : null, item);
     }
     return;
@@ -808,8 +832,12 @@ function agreementConsoleCall_(body) {
     var item = findBooking_(id);
     if (!item) return { ok: false, error: 'not_found' };
     var props = eventProps_(item);
-    var data = agreementData_(id, {});
-    return { ok: true, agreement: agreementPublic_(agreementOf_(props, Date.now()), props, data.ok ? data.d : null), eligible: data.ok, why: data.ok ? '' : data.error };
+    var stored = agreementOf_(props, Date.now());
+    // The current values, with the corrections the agreement was issued with: only a change in the
+    // booking itself makes it out of date.
+    var data = agreementData_(id, (stored.issued && stored.issued.fix) || {});
+    var needWedding = !data.ok && data.error === 'wedding_date_needed';
+    return { ok: true, agreement: agreementPublic_(stored, props, data.ok ? data.d : null), eligible: data.ok || needWedding, needWedding: needWedding, why: data.ok || needWedding ? '' : data.error };
   }
   return null;
 }
