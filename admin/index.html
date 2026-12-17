@@ -1768,7 +1768,7 @@
         (b.priceNow !== undefined ? (b.priceNow !== null ? ' · ' + money0(b.priceNow) + (b.priceAgreed ? '' : ' (הערכה)') : '') : b.estimate ? ' · ' + money(b.estimate) + (b.kind === 'website' ? ' (הערכה)' : '') : '') + (b.ref ? ' · ' + esc(b.ref) : '') + '</p>' +
       '<span class="label" id="cf-by-l">מי ביקש לבטל</span><div class="choices" role="group" aria-labelledby="cf-by-l">' +
       choice('by', 'guest', c.by, 'האורח') + choice('by', 'us', c.by, 'אנחנו') + '</div>';
-    if (c.by && b.cancelFees) html += '<p class="where" id="cf-fee"><b>דמי ביטול לפי התנאים:</b> ' + esc(feeLine(feeFor(b, b.cancelFees[c.by]), priceEstimated(b))) + ' לידיעה בלבד: המערכת לא גובה תשלום. מחושב ליום הביטול במערכת. אם הודעת הביטול התקבלה ביום מוקדם יותר, דמי הביטול לפי יום ההודעה.</p>';
+    if (c.by && b.cancelFees) html += '<p class="where" id="cf-fee"><b>דמי ביטול לפי התנאים:</b> ' + esc(feeLine(feeFor(b, b.cancelFees[c.by]), priceEstimated(b))) + ' לידיעה בלבד: המערכת לא גובה תשלום. מחושב ליום הביטול במערכת, והסכום הסופי מחושב שוב בעת הביצוע. אם הודעת הביטול התקבלה ביום מוקדם יותר, דמי הביטול לפי יום ההודעה.</p>';
     if (b.payable) html += '<p class="where" id="cf-paid">' + esc(cancelPaidLine(b, c.by && b.cancelFees ? feeFor(b, b.cancelFees[c.by]) : null)) + '</p>';
     if (b.email) {
       html += '<span class="label" id="cf-notify-l">לשלוח לאורח מייל ביטול מיומן Google אל <span dir="ltr">' + esc(b.email) + '</span>?</span><div class="choices" role="group" aria-labelledby="cf-notify-l">' +

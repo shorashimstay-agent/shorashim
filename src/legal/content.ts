@@ -147,8 +147,8 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
             'You can cancel by phone, WhatsApp or email. The cancellation time is when we receive your message. Fees are a share of the total booking price:',
             [
               'Cancel 30 days or more before the day the stay begins – free of charge.',
-              'Cancel with 15 to 29 days to go – 25% of the booking price.',
-              'Cancel with 8 to 14 days to go – 50% of the booking price.',
+              'Cancel with 15 to 29 days to go before the day the stay begins – 25% of the booking price.',
+              'Cancel with 8 to 14 days to go before the day the stay begins – 50% of the booking price.',
               'Cancel 7 days or fewer before the day the stay begins, or not arriving – 100% of the booking price.',
             ],
             'Days are counted as calendar days, from the day we receive your message to the day the stay begins, Israel time; for the packages with the night before, to the day of that night.',

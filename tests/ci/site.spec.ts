@@ -185,11 +185,26 @@ test('the terms state the cancellation bands of 17.12.2026 and the parking, in b
   }
   await expect(page.getByText('ביטול לפחות 14 ימים לפני תחילת האירוח'), 'the old free band is gone').toHaveCount(0);
   await page.goto('/en/terms/');
-  for (const text of ['Cancel 30 days or more before the day the stay begins – free of charge.', 'Cancel with 15 to 29 days to go – 25% of the booking price.',
-    'Cancel with 8 to 14 days to go – 50% of the booking price.', 'Cancel 7 days or fewer before the day the stay begins, or not arriving – 100% of the booking price.',
+  for (const text of ['Cancel 30 days or more before the day the stay begins – free of charge.', 'Cancel with 15 to 29 days to go before the day the stay begins – 25% of the booking price.',
+    'Cancel with 8 to 14 days to go before the day the stay begins – 50% of the booking price.', 'Cancel 7 days or fewer before the day the stay begins, or not arriving – 100% of the booking price.',
     'Days are counted as calendar days', 'One parking space per booking on the farm']) {
     await expect(page.getByText(text, { exact: false }).first(), text).toBeVisible();
   }
+});
+
+test('the FAQ states the cancellation bands of 17.12.2026 and the one parking space', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('shorashim:show-faq')));
+  const faq = page.locator('#faq');
+  await faq.getByRole('button', { name: 'מהי מדיניות הביטולים?' }).click();
+  for (const text of ['ביטול 30 ימים או יותר לפני יום תחילת האירוח: ללא חיוב.', 'ביטול כשנותרו בין 15 ל־29 ימים: 25% ממחיר ההזמנה.',
+    'ביטול כשנותרו בין 8 ל־14 ימים: 50% ממחיר ההזמנה.', 'ביטול 7 ימים או פחות לפני יום תחילת האירוח, או אי־הגעה: 100% ממחיר ההזמנה.', 'הימים נספרים כימים קלנדריים']) {
+    await expect(faq, text).toContainText(text);
+  }
+  await faq.getByRole('button', { name: 'האם יש חניה מסודרת?' }).click();
+  await expect(faq).toContainText('יש מקום חניה פרטי אחד להזמנה');
+  await expect(faq).toContainText('יעבץ');
+  await expect(faq).not.toContainText('חניה פרטית צמודה בתוך מתחם המשק, כך ש');
 });
 
 // The test site's price list (playwright.ci.config.ts builds it in).
