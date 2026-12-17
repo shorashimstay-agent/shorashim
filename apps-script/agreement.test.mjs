@@ -37,33 +37,25 @@ function load(globals = {}) {
   return ctx;
 }
 
-// The tab's rows as Sheets displays them (column B is the key; C and D are free text).
-const TAB = [
-  ['מסלולים, שעות וחסימות: המקור המוסכם', '', '', ''],
-  ['מסלול', 'מפתח (לא לשנות)', 'תופס את הבית מ־', 'עד'],
-  ['חופשה זוגית', 'couple', '15:00 ביום ההגעה', '11:00 ביום העזיבה'],
-  ['ליל כלולות', 'wedding_night', '15:00 ביום החתונה (ההגעה בפועל אחרי האירוע, בתיאום)', '12:00 למחרת'],
-  ['יום התארגנות בלבד', 'bride_day', '08:00 ביום ההתארגנות (בשישי אפשר גם 06:00, בתיאום)', '16:00 באותו יום'],
-  ['לילה לפני + יום התארגנות', 'bride_night_day', '15:00 ביום שלפני', '16:00 ביום ההתארגנות'],
-  ['יום התארגנות + ליל כלולות', 'bride_day_wedding_night', '08:00 ביום החתונה', '12:00 למחרת'],
-  ['המסלול המשולב', 'bride_combined', '15:00 ביום שלפני החתונה', '12:00 למחרת החתונה'],
-  ['סגירות', '—', '15:00 בלילה הראשון', '11:00 אחרי הלילה האחרון'],
-];
-
-test('the hours tab: keyed on column B, the leading HH:MM of C and D', () => {
+test('the hours come from the rules the site and the calendar use, one line each; no Friday lines before P2', () => {
   const ctx = load();
-  const h = ctx.parseHoursTab_(TAB);
-  assert.deepEqual({ ...h.bride_day }, { in: '08:00', out: '16:00' });
-  assert.deepEqual({ ...h.bride_combined }, { in: '15:00', out: '12:00' });
-  assert.equal(h['—'], undefined);
-  assert.equal(h.bride_friday, undefined, 'no Friday rows until P2 adds them');
-  assert.deepEqual({ ...ctx.parseHoursTab_([['x', 'bride_day', '8:05 בבוקר', '16:00']]).bride_day }, { in: '08:05', out: '16:00' });
-  assert.equal(ctx.parseHoursTab_([['x', 'bride_day', 'בתיאום', '16:00']]).bride_day, undefined);
+  const h = ctx.agreementRulesHours_('2027-04-13');
+  const hours = (k) => ({ in: h[k].in, out: h[k].out, inDay: h[k].inDay, outDay: h[k].outDay });
+  // The prep day ends at the time guests are told (PREP_GUEST_END), not the calendar hold (PREP_END).
+  assert.deepEqual(hours('bride_day'), { in: ctx.PREP_START, out: ctx.PREP_GUEST_END, inDay: 0, outDay: 0 });
+  assert.deepEqual(hours('bride_night_day'), { in: ctx.NIGHT_BEFORE_CHECK_IN, out: ctx.PREP_GUEST_END, inDay: -1, outDay: 0 });
+  assert.deepEqual(hours('bride_day_wedding_night'), { in: ctx.PREP_START, out: ctx.WEDDING_NIGHT_CHECK_OUT, inDay: 0, outDay: 1 });
+  assert.deepEqual(hours('bride_combined'), { in: ctx.COMBINED_CHECK_IN, out: ctx.WEDDING_NIGHT_CHECK_OUT, inDay: -1, outDay: 1 });
+  assert.deepEqual(hours('wedding_night'), { in: ctx.hhmm(ctx.CHECK_IN_MINUTES), out: ctx.WEDDING_NIGHT_CHECK_OUT, inDay: 0, outDay: 1 });
+  for (const line of ctx.AGREEMENT_LINES) if (h[line.key]) assert.deepEqual([h[line.key].inDay, h[line.key].outDay], [line.inDay, line.outDay], line.key);
+  assert.equal(h.bride_friday, undefined);
+  assert.equal(h.bride_friday_wedding_night, undefined);
+  for (const v of Object.values(h)) assert.match(v.in + ' ' + v.out, /^\d{2}:\d{2} \d{2}:\d{2}$/);
 });
 
 test('the ticked line: the stay type, and the Friday lines only on a Friday wedding with their rows', () => {
   const ctx = load();
-  const noFriday = ctx.parseHoursTab_(TAB);
+  const noFriday = ctx.agreementRulesHours_();
   const withFriday = { ...noFriday, bride_friday: { in: '15:00', out: '11:00' }, bride_friday_wedding_night: { in: '15:00', out: '12:00' } };
   const friday = '2027-04-16';
   const tuesday = '2027-04-13';
@@ -74,7 +66,7 @@ test('the ticked line: the stay type, and the Friday lines only on a Friday wedd
   assert.equal(ctx.agreementLineFor_('bride_day_wedding_night', friday, withFriday), 'bride_friday_wedding_night');
   assert.equal(ctx.agreementLineFor_('bride_combined', friday, withFriday), 'bride_friday_wedding_night');
   assert.equal(ctx.agreementLineFor_('wedding_night', friday, withFriday), 'wedding_night');
-  assert.equal(ctx.agreementLineFor_('bride_day', friday, noFriday), 'bride_day', 'before P2 the tab has no Friday rows');
+  assert.equal(ctx.agreementLineFor_('bride_day', friday, noFriday), 'bride_day', 'before P2 the rules have no Friday lines');
   assert.equal(ctx.agreementLineFor_('couple', tuesday, withFriday), null);
 });
 
@@ -92,10 +84,20 @@ test('the stay printed, and whether it fits the package', () => {
   assert.equal(s.fit, 'extended');
   assert.deepEqual({ ...s.exit }, { date: '2027-04-15', time: '13:00' });
   assert.deepEqual({ ...s.ext }, { in: '2027-04-12', out: '2027-04-15' });
+  assert.deepEqual({ ...s.line }, times, 'the ticked line keeps the package hours');
   // extended before
   s = ctx.agreementStay_('bride_day', '2027-04-13', { start: '2027-04-11T15:00', end: '2027-04-13T16:00' }, { in: '08:00', out: '16:00' });
   assert.equal(s.fit, 'extended');
   assert.deepEqual({ ...s.entry }, { date: '2027-04-11', time: '15:00' });
+  // a correction of the top entry on an extended stay: the top time changes; the line keeps its hours
+  // because its own end is not the printed entry
+  s = ctx.agreementStay_('bride_combined', '2027-04-13', { start: '2027-04-11T15:00', end: '2027-04-14T13:00' }, times, { entryTime: '16:00' });
+  assert.equal(s.entry.time, '16:00');
+  assert.deepEqual({ ...s.line }, times);
+  // a correction of an own end changes the line too, and only the corrected one
+  s = ctx.agreementStay_('bride_combined', '2027-04-13', { start: '2027-04-12T15:30', end: '2027-04-15T13:00' }, times, { entryTime: '17:30' });
+  assert.equal(s.entry.time, '17:30');
+  assert.deepEqual({ ...s.line }, { in: '17:30', out: '12:00' });
   // shortened: a combined package held for one night only
   s = ctx.agreementStay_('bride_combined', '2027-04-13', { start: '2027-04-12T15:30', end: '2027-04-13T16:00' }, times);
   assert.equal(s.fit, 'mismatch');
@@ -120,7 +122,7 @@ test('the one-night cases follow storedSpan', () => {
 });
 
 function sampleData(ctx, over = {}) {
-  const hours = ctx.parseHoursTab_(TAB);
+  const hours = ctx.agreementRulesHours_();
   const times = hours.bride_night_day;
   return {
     name: 'כלה לדוגמה',
@@ -132,7 +134,7 @@ function sampleData(ctx, over = {}) {
     line: 'bride_night_day',
     times,
     hours,
-    stay: ctx.agreementStay_('bride_night_day', '2027-04-13', { start: '2027-04-12T17:30', end: '2027-04-13T16:00' }, times),
+    stay: ctx.agreementStay_('bride_night_day', '2027-04-13', { start: '2027-04-12T17:30', end: '2027-04-13T16:00' }, hours.bride_night_day),
     signatureName: 'שרי מרון',
     signedOn: '2026-12-18',
     ...over,
@@ -145,9 +147,9 @@ test('every placeholder is filled, exactly one box is ticked, and only the bride
   assert.equal(f['box.bride_night_day'], '☒');
   assert.equal(Object.keys(f).filter((k) => k.startsWith('box.') && f[k] === '☒').length, 1);
   assert.equal(f['entry.date'], '12/04/2027');
-  assert.equal(f['entry.time'], '15:00');
-  assert.equal(f['bride_day.in'], '08:00', 'unticked lines carry the tab hours');
-  assert.equal(f['bride_friday.in'], '—', 'a line the tab lacks prints a dash');
+  assert.equal(f['entry.time'], ctx.NIGHT_BEFORE_CHECK_IN);
+  assert.equal(f['bride_day.in'], ctx.PREP_START, 'unticked lines carry the rules hours');
+  assert.equal(f['bride_friday.in'], '—', 'a line without hours prints a dash');
   assert.equal(f.email, 'bride@example.com');
   assert.equal(ctx.agreementFields_(sampleData(ctx, { email: '' })).email, '—', 'the fallback signer address is never printed');
   assert.equal(f['ext.line'], '');
@@ -327,4 +329,26 @@ test('cancel from the console: only waiting, viewed or sending', () => {
   assert.equal(w.ctx.agreementCancel_('uid1@google.com').ok, true);
   assert.equal(w.state().state, 'cancelled');
   assert.deepEqual(w.store.deleted, ['d1']);
+});
+
+test('agreementData_: a corrected time is printed, and the same corrections give the same hash (no false "out of date")', () => {
+  const ctx = load();
+  const booking = { id: 'ev1', iCalUID: 'uid1@google.com', status: 'confirmed', created: '2026-12-11T10:00:00Z', start: { dateTime: '2027-04-12T17:30:00+03:00' }, end: { dateTime: '2027-04-13T16:00:00+03:00' },
+    extendedProperties: { shared: { source: 'website', ref: '1042' }, private: { pricing: JSON.stringify({ base: 2650, addedNights: 0, extras: [{ label: 'קישוט', price: 100 }], discountPct: 0, manualPrice: null, final: 2650, agreed: true }), request: JSON.stringify({ stayType: 'bride_night_day', checkIn: '2027-04-13', start: '2027-04-12', end: '2027-04-13', name: 'כלה', phone: '0501234567', email: 'b@example.com' }) } } };
+  ctx.findBooking_ = () => JSON.parse(JSON.stringify(booking));
+  ctx.fmt_ = (d, p) => new Date(d).toISOString().slice(0, 10);
+  const plain = ctx.agreementData_('uid1@google.com', {});
+  assert.equal(plain.ok, true, plain.error);
+  assert.equal(plain.d.line, 'bride_night_day');
+  assert.equal(plain.d.stay.exit.time, ctx.PREP_GUEST_END);
+  assert.equal(plain.d.extras, 'קישוט');
+  const fixed = ctx.agreementData_('uid1@google.com', { entryTime: '15:00' });
+  assert.equal(fixed.d.stay.entry.time, '15:00');
+  assert.equal(fixed.d.times.in, '15:00', 'the ticked line prints the corrected time too');
+  assert.equal(fixed.d.times.out, ctx.PREP_GUEST_END, 'the other end is untouched');
+  assert.notEqual(ctx.agreementHash_(fixed.d), ctx.agreementHash_(plain.d));
+  assert.equal(ctx.agreementHash_(ctx.agreementData_('uid1@google.com', fixed.d.fix).d), ctx.agreementHash_(fixed.d), 'the status check recomputes with the issued corrections');
+  // no agreed price: refused
+  booking.extendedProperties.private.pricing = JSON.stringify({ base: 2650, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: 2650, agreed: false });
+  assert.equal(ctx.agreementData_('uid1@google.com', {}).error, 'price_not_agreed');
 });

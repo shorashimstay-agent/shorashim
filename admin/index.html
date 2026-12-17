@@ -485,7 +485,7 @@
     attempt = attempt || 1;
     var controller = new AbortController();
     // A decision, closing or cancellation can take a while (the lock, the calendar, the sheets); other calls answer faster.
-    var timer = setTimeout(function () { controller.abort(); }, body.op === 'decide' || body.op === 'block' || body.op === 'cancelBooking' || body.op === 'sendSummary' || body.op === 'updateBooking' || body.op === 'updateRequest' || body.op === 'addPayment' || body.op === 'voidPayment' ? 60000 : 30000);
+    var timer = setTimeout(function () { controller.abort(); }, body.op === 'decide' || body.op === 'block' || body.op === 'cancelBooking' || body.op === 'sendSummary' || body.op === 'updateBooking' || body.op === 'updateRequest' || body.op === 'addPayment' || body.op === 'voidPayment' || /^agreement(Send|Resend|Cancel|Preview|Pdf)$/.test(body.op) ? 60000 : 30000);
     return fetch(API, { method: 'POST', body: JSON.stringify(body), signal: controller.signal })
       .then(function (res) { return res.json(); })
       .then(function (data) {
@@ -1982,6 +1982,7 @@
       state.cardHistory = null;
       renderCard();
       loadHistory(res.booking);
+      loadAgreement(res.booking);
       var h = document.querySelector('#booking-card h3');
       if (h) { h.setAttribute('tabindex', '-1'); h.focus(); }
       if (!showRefused(res.booking) && !showSaved(res.booking)) checkPayPending(res.booking, true);
@@ -2009,6 +2010,7 @@
       (b.invitePending ? '<p class="warnline">⚠ הזימון ליומן לכתובת המעודכנת עוד לא נשלח.</p><button type="button" class="btn" data-edit="invite">לשלוח את הזימון שוב</button>' : '') +
       (state.edit && state.edit.id === b.id ? editFormBlock(b) : '') +
       (b.kind === 'cancelled' ? '' : noteBlock(b)) +
+      (b.kind === 'booking' ? '<div id="card-agreement">' + agreementBlock(b) + '</div>' : '') +
       '<div id="card-history">' + historyBlock() + '</div>' +
       (b.summaryPending ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה.</p>' : '') +
       (state.cardNote ? '<p class="what">' + esc(state.cardNote) + '</p>' : '') +
@@ -2064,6 +2066,184 @@
     var box = $('card-history');
     if (box) box.innerHTML = historyBlock();
   }
+
+  // ---- The bride agreement (backend: apps-script/src/Agreement.js). Kept in its own block: state.agr,
+  // its own box (#card-agreement) and its own click handler, so the rest of the card is untouched.
+  var AGR_ERRORS = {
+    price_not_agreed: 'קודם צריך לקבוע מחיר מוסכם בהזמנה.',
+    no_agreement_for_type: 'לסוג האירוח הזה אין הסכם כלה.',
+    wedding_date_needed: 'ליל כלולות של יותר מלילה אחד: יש לבחור את תאריך החתונה.',
+    stay_does_not_match_package: 'תאריכי ההזמנה לא תואמים את המסלול (קצרים ממנו). יש לתקן את ההזמנה לפני שליחת הסכם.',
+    not_configured: 'שליחת הסכמים עוד לא הוגדרה בשרת.',
+    not_a_booking: 'אפשר לשלוח הסכם רק להזמנה מהאתר או להזמנה טלפונית.',
+    already: 'כבר יש הסכם פעיל להזמנה הזו.',
+    send_failed: 'השליחה נכשלה.',
+    no_link: 'לא התקבל קישור חתימה מ-SignWell. נסו שוב בעוד דקה.',
+    network: 'אין חיבור. נסו שוב.',
+  };
+  var AGR_INVITE = { emailed: 'הקישור נשלח במייל', email_failed: 'שליחת המייל נכשלה', whatsapp_pending: 'הקישור עוד לא נשלח (אין מייל)', whatsapp_sent: 'הקישור נשלח בוואטסאפ' };
+  function agrError(code) {
+    code = String(code || '');
+    if (/^hours_missing:/.test(code)) return 'אין עדיין שעות למסלול הזה (מסלולי שישי מגיעים עם כללי השעות החדשים).';
+    if (/^state:/.test(code)) return 'מצב ההסכם השתנה. רעננו את הכרטיס.';
+    return AGR_ERRORS[code] || 'הפעולה לא הושלמה (' + code + ').';
+  }
+  function loadAgreement(b) {
+    state.agr = { id: b.id, loading: true };
+    var seq = state.agrSeq = (state.agrSeq || 0) + 1;
+    call('agreementStatus', { id: b.id }).then(function (res) {
+      if (seq !== state.agrSeq || !state.card || state.card.id !== b.id) return;
+      state.agr = res.ok ? { id: b.id, status: res.agreement, eligible: res.eligible, why: res.why, needWedding: !!res.needWedding } : { id: b.id, error: res.error };
+      showAgreement();
+    }, function () { if (seq === state.agrSeq) { state.agr = { id: b.id, error: 'network' }; showAgreement(); } });
+  }
+  function showAgreement() {
+    var box = $('card-agreement');
+    if (box && state.card) box.innerHTML = agreementBlock(state.card);
+  }
+  function agrStamp(iso) {
+    var d = new Date(iso);
+    return isNaN(d) ? '' : d.toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+  function agrDate(ymd) {
+    var p = String(ymd || '').split('-');
+    return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : '';
+  }
+  function agreementBlock(b) {
+    var g = state.agr;
+    var head = '<h4 class="tag">הסכם כלה</h4>';
+    if (!g || g.id !== b.id || g.loading) return '';
+    if (g.error && !g.status) return head + '<p class="warnline">' + esc(agrError(g.error)) + '</p>';
+    var st = g.status || { state: 'none', label: 'לא נשלח' };
+    var busy = g.busy ? ' aria-disabled="true"' : '';
+    var html = head + '<p>מצב: <strong>' + esc(st.label) + '</strong>' + (st.sentAt ? ' · נשלח ' + esc(agrStamp(st.sentAt)) : '') + (st.signedAt ? ' · נחתם ' + esc(agrStamp(st.signedAt)) : '') + '</p>';
+    if (st.invite && (st.state === 'waiting' || st.state === 'viewed')) html += '<p class="' + (st.invite === 'emailed' || st.invite === 'whatsapp_sent' ? 'what' : 'warnline') + '">' + esc(AGR_INVITE[st.invite] || '') + (st.invite === 'emailed' || st.invite === 'whatsapp_sent' ? '' : ': יש לשלוח בוואטסאפ.') + '</p>';
+    if (st.reason && (st.state === 'failed' || st.state === 'declined')) html += '<p class="warnline">' + esc(st.reason) + '</p>';
+    if (st.outOfDate) html += '<p class="warnline">⚠ ' + (st.state === 'completed' ? 'ההסכם נחתם על פרטים קודמים של ההזמנה.' : 'ההסכם לא מעודכן לפרטי ההזמנה: יש לבטל ולשלוח מחדש.') + '</p>';
+    if (g.msg) html += '<p class="' + (g.msgBad ? 'warnline' : 'what') + '" role="status">' + esc(g.msg) + '</p>';
+    if (g.wa) html += '<div class="actions"><a class="btn wa" href="' + esc(g.wa) + '" target="_blank" rel="noopener" data-agr="wa">שליחת הקישור בוואטסאפ</a></div>';
+    if (g.preview) return html + agreementPreviewBlock(g) ;
+    var acts = [];
+    var canSend = ['none', 'failed', 'cancelled', 'declined', 'expired'].indexOf(st.state) >= 0;
+    if (canSend && g.eligible && g.needWedding) {
+      // A wedding night of more than one night: the owner names the wedding date first.
+      html += '<label for="agr-wedding0">תאריך החתונה</label><input id="agr-wedding0" type="date" value="' + esc(g.wedding || '') + '">';
+      acts.push('<button type="button" class="btn" data-agr="wedding-go"' + busy + '>המשך לשליחת הסכם</button>');
+    } else if (canSend) acts.push(g.eligible ? '<button type="button" class="btn" data-agr="preview"' + busy + '>שליחת הסכם לחתימה</button>' : '');
+    if (st.state === 'completed' && st.outOfDate) acts.push('<button type="button" class="btn" data-agr="preview-new"' + busy + '>שליחת הסכם חדש</button>');
+    if (st.state === 'waiting' || st.state === 'viewed') {
+      acts.push('<button type="button" class="btn quiet" data-agr="resend"' + busy + '>קישור חתימה מחדש</button>');
+      acts.push('<button type="button" class="btn quiet" data-agr="cancel"' + busy + '>ביטול ההסכם</button>');
+    }
+    if (st.hasPdf) acts.push('<button type="button" class="btn quiet" data-agr="pdf"' + busy + '>הורדת ההסכם החתום</button>');
+    if (canSend && !g.eligible && g.why) html += '<p class="what">לא ניתן לשלוח: ' + esc(agrError(g.why)) + '</p>';
+    acts = acts.filter(Boolean);
+    return html + (acts.length ? '<div class="actions wrap">' + acts.join('') + '</div>' : '');
+  }
+  function agreementPreviewBlock(g) {
+    var p = g.preview;
+    var fix = g.fix || {};
+    var row = function (label, value) { return '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>'; };
+    return '<div class="panel"><p>כך ייראה ההסכם. אפשר לתקן את שעות הכניסה והיציאה של המסלול לפני השליחה.</p><dl class="meta">' +
+      row('מסלול', esc(p.lineLabel)) +
+      row('תאריך החתונה', esc(agrDate(p.wedding))) +
+      row('כניסה', esc(agrDate(p.entry.date)) + ' <input id="agr-in" type="time" value="' + esc(fix.entryTime || p.entry.time) + '" aria-label="שעת כניסה">') +
+      row('יציאה', esc(agrDate(p.exit.date)) + ' <input id="agr-out" type="time" value="' + esc(fix.exitTime || p.exit.time) + '" aria-label="שעת יציאה">') +
+      (p.ext ? row('לילות נוספים', esc(agrDate(p.ext.in)) + ' עד ' + esc(agrDate(p.ext.out))) : '') +
+      row('מחיר כולל מע״מ', '₪' + esc(Number(p.price).toLocaleString('en-US'))) +
+      row('הקישור יישלח', p.email === 'yes' ? 'במייל, ואפשר גם בוואטסאפ' : 'בוואטסאפ (אין מייל בהזמנה)') +
+      '</dl>' + ((p.warnings || []).indexOf('times_corrected') >= 0 ? '<p class="warnline">השעות שונות מהשעות הרגילות של המסלול. ההסכם יישלח עם השעות שתוקנו.</p>' : '') + (g.needWedding ? '<label for="agr-wedding">תאריך החתונה</label><input id="agr-wedding" type="date" value="' + esc(g.wedding || '') + '">' : '') +
+      '<div class="actions two"><button type="button" class="btn primary" data-agr="send"' + (g.busy ? ' aria-disabled="true"' : '') + '>' + (g.busy ? 'שולחים…' : 'שליחה לחתימה') + '</button>' +
+      '<button type="button" class="btn quiet" data-agr="back"' + (g.busy ? ' aria-disabled="true"' : '') + '>ביטול</button></div></div>';
+  }
+  function agrRun(op, args, done) {
+    var g = state.agr;
+    if (!g || g.busy) return;
+    g.busy = true; g.msg = ''; g.msgBad = false;
+    showAgreement();
+    var id = g.id;
+    call(op, { id: id, args: args || {} }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+      if (!state.agr || state.agr.id !== id) return;
+      state.agr.busy = false;
+      done(res, state.agr);
+      showAgreement();
+    });
+  }
+  function agrPreview(newAgreement) {
+    var g = state.agr;
+    var fix = g.fix || {};
+    var args = { wedding: g.wedding || undefined, entryTime: fix.entryTime, exitTime: fix.exitTime };
+    agrRun('agreementPreview', args, function (res, g) {
+      if (res.ok) {
+        g.preview = res; g.newAgreement = !!newAgreement;
+        // The times before any correction: only a field the owner changed from them is sent.
+        if (!g.fix) g.base = { in: res.entry.time, out: res.exit.time };
+        return;
+      }
+      if (res.error === 'wedding_date_needed') { g.needWedding = true; g.preview = null; g.msg = agrError(res.error); g.msgBad = true; return; }
+      g.msg = agrError(res.error); g.msgBad = true;
+    });
+  }
+  $('booking-card').addEventListener('click', function (e) {
+    var el = e.target.closest('[data-agr]');
+    if (!el || !state.agr) return;
+    var g = state.agr;
+    var what = el.getAttribute('data-agr');
+    if (what === 'wa') { call('agreementWhatsappSent', { id: g.id }).then(function () { if (state.card) loadAgreement(state.card); }, function () {}); return; }
+    if (el.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
+    if (what === 'wedding-go') {
+      var w0 = $('agr-wedding0') && $('agr-wedding0').value;
+      if (!w0) { g.msg = agrError('wedding_date_needed'); g.msgBad = true; showAgreement(); return; }
+      g.wedding = w0; g.fix = null; g.base = null; agrPreview(false); return;
+    }
+    if (what === 'preview' || what === 'preview-new') { g.fix = null; g.base = null; agrPreview(what === 'preview-new'); return; }
+    if (what === 'back') { g.preview = null; g.fix = null; g.base = null; showAgreement(); return; }
+    if (what === 'send') {
+      var tin = $('agr-in') && $('agr-in').value, tout = $('agr-out') && $('agr-out').value;
+      var wed = $('agr-wedding') && $('agr-wedding').value;
+      if (wed) g.wedding = wed;
+      if (g.needWedding && !g.wedding) { g.msg = agrError('wedding_date_needed'); g.msgBad = true; showAgreement(); return; }
+      var base = g.base || { in: g.preview.entry.time, out: g.preview.exit.time };
+      var fix = {};
+      if (tin && tin !== base.in) fix.entryTime = tin;
+      if (tout && tout !== base.out) fix.exitTime = tout;
+      var prev = g.fix || {};
+      // A changed correction is previewed first, so the owner sees what will be printed before sending.
+      if (fix.entryTime !== prev.entryTime || fix.exitTime !== prev.exitTime) { g.fix = fix; agrPreview(g.newAgreement); return; }
+      agrRun('agreementSend', { requestId: requestId(), wedding: g.wedding || undefined, entryTime: fix.entryTime, exitTime: fix.exitTime, newAgreement: g.newAgreement || undefined }, function (res, g) {
+        g.preview = null;
+        if (res.ok) { g.msg = res.state === 'waiting' ? (res.invite === 'emailed' ? 'ההסכם נשלח והקישור נשלח במייל.' : 'ההסכם נוצר. שלחו את הקישור בוואטסאפ.') : 'ההסכם נוצר וממתין לאישור SignWell. רעננו בעוד דקה.'; g.wa = res.whatsapp || ''; if (state.card) setTimeout(function () { loadAgreement(state.card); }, 0); }
+        else { g.msg = agrError(res.error) + (res.reason ? ' ' + res.reason : ''); g.msgBad = true; }
+      });
+      return;
+    }
+    if (what === 'resend') {
+      agrRun('agreementResend', { requestId: requestId() }, function (res, g) {
+        if (res.ok) { g.msg = res.emailed ? 'הקישור נשלח שוב במייל.' : 'אפשר לשלוח את הקישור בוואטסאפ.'; g.wa = res.whatsapp || ''; }
+        else { g.msg = agrError(res.error); g.msgBad = true; }
+      });
+      return;
+    }
+    if (what === 'cancel') {
+      if (!window.confirm('לבטל את ההסכם? הקישור הקיים יפסיק לעבוד.')) return;
+      agrRun('agreementCancel', { requestId: requestId() }, function (res, g) {
+        if (res.ok) { g.msg = 'ההסכם בוטל.'; g.wa = ''; if (state.card) setTimeout(function () { loadAgreement(state.card); }, 0); }
+        else { g.msg = agrError(res.error); g.msgBad = true; }
+      });
+      return;
+    }
+    if (what === 'pdf') {
+      agrRun('agreementPdf', {}, function (res, g) {
+        if (!res.ok) { g.msg = agrError(res.error); g.msgBad = true; return; }
+        var bytes = atob(res.base64), arr = new Uint8Array(bytes.length);
+        for (var i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([arr], { type: 'application/pdf' }));
+        a.download = res.name || 'agreement.pdf';
+        document.body.appendChild(a); a.click(); a.remove();
+      });
+    }
+  });
 
   // ---- Payments (backend: addPayment_ and voidPayment_ in apps-script/src/Payments.js; the balance and
   // the payment status: money in shared/rules.js, the same function the backend runs).
