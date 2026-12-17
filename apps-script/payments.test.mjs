@@ -401,6 +401,8 @@ test('older ביטולים lines: the fee parsed from its text per band; unknown
   assert.equal(fee('ללא (ביטול שלנו)'), 0, 'our cancellation without a price: still 0');
   assert.equal(fee('ללא חיוב'), 0);
   assert.equal(fee('50% · ₪1,050'), 1050);
+  assert.equal(h.ctx.FEE_BAND_LABELS.quarter, '25%', 'the 25% band of 17.12.2026 has its label');
+  assert.equal(fee(h.ctx.FEE_BAND_LABELS.quarter + ' · ₪500'), 500, 'the 25% band');
   assert.equal(fee('100% · ₪2,100'), 2100);
   assert.equal(fee('לפי החוק: 5% או 100 ₪, הנמוך · ₪100'), 100, 'the statutory band');
   assert.equal(fee('לפי החוק: 5% או 100 ₪, הנמוך'), null, 'no price, no amount');

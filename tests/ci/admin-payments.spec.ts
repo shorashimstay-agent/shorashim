@@ -627,12 +627,12 @@ test('the bot panel shows the ground-truth sync, and warns only when it is stale
     await page.goto('/admin/');
     await page.locator('nav.tabs button[data-tab="bot"]').click();
   };
-  await open(bot({ syncedAt: iso(2 * 3600000), ok: true, files: 3, ageHours: 2, configured: true }));
+  await open(bot({ syncedAt: iso(2 * 3600000), ok: true, stale: false, files: 3, ageHours: 2, configured: true }));
   await expect(page.locator('#bot-panel')).toContainText('סנכרון מקור אמת');
   await expect(page.locator('#bot-gt-warning')).toHaveCount(0);
-  await open(bot({ syncedAt: iso(2 * 3600000), ok: false, files: 3, ageHours: 2, configured: true }));
+  await open(bot({ syncedAt: iso(2 * 3600000), ok: false, stale: false, files: 3, ageHours: 2, configured: true }));
   await expect(page.locator('#bot-gt-warning')).toHaveText('הסנכרון האחרון של מקור האמת נכשל; הבוט ממשיך עם הגרסה הקודמת');
-  await open(bot({ syncedAt: iso(49 * 3600000), ok: false, files: 3, ageHours: 49, configured: true }));
+  await open(bot({ syncedAt: iso(49 * 3600000), ok: false, stale: true, files: 3, ageHours: 49, configured: true }));
   await expect(page.locator('#bot-gt-warning')).toHaveText('הבוט לא סנכרן את מקור האמת יותר מ־48 שעות');
   for (const malformed of [undefined, 'x', { syncedAt: 'not a time', ok: true }, { syncedAt: null, ok: false }]) {
     await open(bot(malformed));
