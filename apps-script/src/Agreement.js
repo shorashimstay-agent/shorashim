@@ -1,0 +1,815 @@
+// The bride agreement (docs/private/bride-agreement-plan.md, ClickUp epic z8r3fedg39).
+//
+// The owner sends it from the booking card (no automatic send). We fill a Google Doc template from the
+// booking and the "מסלולים ושעות" tab, sign it for Shorashim ("שרי מרון" in a handwriting font),
+// export a PDF and hand it to SignWell (SignWell.js), which collects the bride's signature only. We
+// send her the link ourselves (email, or the console's WhatsApp button). SignWell tells us what
+// happened through a passive webhook (doPost ?action=signwell); the morning cleanup (z8r3fedcyd)
+// reconciles anything missed.
+//
+// The agreement's state is one private property, `agreement` (JSON), on the booking's event:
+//   { state, since, nonce, docId, reason, invite, sentAt, hash, issued, signedFileId, signedAt }
+// Every change is a check-and-set under a short script lock that never covers UrlFetch, Docs or Drive.
+//
+// CONFIG.agreement (booking-config): { templateId, folderId, signatureName, signatureFont,
+// fallbackEmail, expiresDays, hoursTabName }.
+
+var AGREEMENT_PROP = 'agreement';
+var AGREEMENT_STALE_MS = 15 * 60 * 1000;
+var AGREEMENT_PENDING_DELETES = 'agreement:pendingDeletes';
+var AGREEMENT_PDF_TO_SAVE = 'agreement:pdfToSave';
+var AGREEMENT_LIST_MAX = 100;
+
+// The package lines of the template, in order. Offsets are days from the wedding date (entry, exit);
+// `stayTypes` are the booking types that tick the line on a day that is not a Friday wedding (the
+// Friday lines are chosen by the wedding's weekday, once the tab has their rows).
+var AGREEMENT_LINES = [
+  { key: 'wedding_night', label: 'ליל כלולות', inDay: 0, outDay: 1, stayTypes: ['wedding_night'] },
+  { key: 'bride_day', label: 'התארגנות כלה', inDay: 0, outDay: 0, stayTypes: ['bride_day'] },
+  { key: 'bride_night_day', label: 'לילה לפני ויום התארגנות', inDay: -1, outDay: 0, stayTypes: ['bride_night_day'] },
+  { key: 'bride_day_wedding_night', label: 'התארגנות וליל כלולות', inDay: 0, outDay: 1, stayTypes: ['bride_day_wedding_night'] },
+  { key: 'bride_combined', label: 'המסלול המשולב', inDay: -1, outDay: 1, stayTypes: ['bride_combined'] },
+  { key: 'bride_friday', label: 'התארגנות ביום שישי', inDay: -1, outDay: 0, stayTypes: [] },
+  { key: 'bride_friday_wedding_night', label: 'התארגנות ביום שישי וליל כלולות', inDay: -1, outDay: 1, stayTypes: [] },
+];
+var AGREEMENT_FRIDAY = { bride_day: 'bride_friday', bride_night_day: 'bride_friday', bride_day_wedding_night: 'bride_friday_wedding_night', bride_combined: 'bride_friday_wedding_night' };
+
+// States: from which a new document may be created, which are "open" at SignWell, and which end.
+var AGREEMENT_CAN_SEND = ['none', 'failed', 'cancelled', 'declined', 'expired'];
+var AGREEMENT_OPEN = ['sending', 'waiting', 'viewed'];
+var AGREEMENT_LABELS = {
+  none: 'לא נשלח',
+  sending: 'בשליחה',
+  waiting: 'ממתין לחתימה',
+  viewed: 'נצפה',
+  completing: 'נחתם',
+  signed_pdf_pending: 'נחתם, העותק בדרך',
+  completed: 'נחתם',
+  failed: 'נכשל',
+  cancelled: 'בוטל',
+  declined: 'הכלה סירבה',
+  expired: 'פג תוקף',
+};
+
+function agreementConfig_() {
+  var c = (typeof CONFIG !== 'undefined' && CONFIG.agreement) || {};
+  return {
+    templateId: String(c.templateId || ''),
+    folderId: String(c.folderId || ''),
+    signatureName: String(c.signatureName || 'שרי מרון'),
+    signatureFont: String(c.signatureFont || 'Amatic SC'),
+    fallbackEmail: String(c.fallbackEmail || ''),
+    expiresDays: Number(c.expiresDays) || 30,
+    hoursTabName: String(c.hoursTabName || 'מסלולים ושעות'),
+  };
+}
+
+/** Which environment this script is, as written into each document's metadata. */
+function agreementEnv_() {
+  return CONFIG.testHooks === true ? 'staging' : 'production';
+}
+
+// ---------------------------------------------------------------------------
+// Pure parts (tested in Node: apps-script/agreement.test.mjs)
+
+function agreementLine_(key) {
+  for (var i = 0; i < AGREEMENT_LINES.length; i++) if (AGREEMENT_LINES[i].key === key) return AGREEMENT_LINES[i];
+  return null;
+}
+
+/**
+ * The line a booking ticks: its stay type's own, or on a Friday wedding the Friday line when the tab
+ * has it (the 16.12 rules, P2). A couple stay, or an unknown type, has none.
+ */
+function agreementLineFor_(stayType, wedding, hours) {
+  var friday = AGREEMENT_FRIDAY[stayType];
+  if (friday && /^\d{4}-\d{2}-\d{2}$/.test(String(wedding || '')) && weekdayOf_(wedding) === 5 && hours && hours[friday]) return friday;
+  for (var i = 0; i < AGREEMENT_LINES.length; i++) if (AGREEMENT_LINES[i].stayTypes.indexOf(stayType) >= 0) return AGREEMENT_LINES[i].key;
+  return null;
+}
+
+/** 0 = Sunday … 6 = Saturday, for a yyyy-MM-dd date (calendar arithmetic, no time zone). */
+function weekdayOf_(date) {
+  var p = date.split('-').map(Number);
+  return new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();
+}
+
+/**
+ * The tab's hours: { key: { in: 'HH:MM', out: 'HH:MM' } } from rows keyed on column B, taking the
+ * leading HH:MM of columns C and D (free text, e.g. "08:00 ביום ההתארגנות (…)"). Rows without a key
+ * or a readable time are left out; the caller reports a missing line.
+ */
+function parseHoursTab_(rows) {
+  var out = {};
+  (rows || []).forEach(function (row) {
+    var key = String((row && row[1]) || '').trim();
+    if (!/^[a-z_]+$/.test(key)) return;
+    var a = /^\s*(\d{1,2}):(\d{2})/.exec(String(row[2] || ''));
+    var b = /^\s*(\d{1,2}):(\d{2})/.exec(String(row[3] || ''));
+    if (!a || !b) return;
+    var pad = function (m) {
+      return (m[1].length === 1 ? '0' : '') + m[1] + ':' + m[2];
+    };
+    out[key] = { in: pad(a), out: pad(b) };
+  });
+  return out;
+}
+
+/**
+ * The stay the agreement prints. `range` is the event's dates now ({start, end}, end exclusive),
+ * `span` the stored span (storedSpan: what the calendar holds), `times` the ticked line's {in, out}
+ * (the tab's, or the owner's correction). Returns { entry: {date, time}, exit: {date, time}, ext,
+ * fit } where fit is 'equal', 'extended' or 'mismatch' (dates compared with the package's own span).
+ */
+function agreementStay_(lineKey, wedding, span, times) {
+  var line = agreementLine_(lineKey);
+  var ownIn = addDays(wedding, line.inDay);
+  var ownOut = addDays(wedding, line.outDay);
+  var stayIn = String(span.start).slice(0, 10);
+  var stayOut = String(span.end).slice(0, 10);
+  var fit;
+  if (stayIn === ownIn && stayOut === ownOut) fit = 'equal';
+  else if (stayIn <= ownIn && stayOut >= ownOut) fit = 'extended';
+  else fit = 'mismatch';
+  var entry = { date: stayIn, time: stayIn === ownIn ? times.in : String(span.start).slice(11, 16) };
+  var exit = { date: stayOut, time: stayOut === ownOut ? times.out : String(span.end).slice(11, 16) };
+  return { entry: entry, exit: exit, ext: fit === 'extended' ? { in: stayIn, out: stayOut } : null, fit: fit };
+}
+
+/** dd/MM/yyyy for a yyyy-MM-dd date. */
+function agreementDate_(date) {
+  var p = String(date || '').split('-');
+  return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : '';
+}
+
+/**
+ * Every placeholder's value: `[[name]]` in the template. `d` is { name, phone, email, approved,
+ * wedding, price, line, stay, hours (the tab's, for the lines not ticked), signedOn }.
+ */
+function agreementFields_(d) {
+  var f = {
+    name: d.name,
+    phone: d.phone,
+    email: d.email || '—',
+    approved: agreementDate_(d.approved),
+    wedding: agreementDate_(d.wedding),
+    price: String(d.price),
+    'entry.date': agreementDate_(d.stay.entry.date),
+    'entry.time': d.stay.entry.time,
+    'exit.date': agreementDate_(d.stay.exit.date),
+    'exit.time': d.stay.exit.time,
+    'ext.in_date': d.stay.ext ? agreementDate_(d.stay.ext.in) : '',
+    'ext.out_date': d.stay.ext ? agreementDate_(d.stay.ext.out) : '',
+    'ext.line': d.stay.ext ? 'האירוח כולל לילות נוספים: מ־' + agreementDate_(d.stay.ext.in) + ' ועד ' + agreementDate_(d.stay.ext.out) + ', כמפורט במועדי הכניסה והיציאה לעיל.' : '',
+    signature: d.signatureName,
+    'signature.date': agreementDate_(d.signedOn),
+  };
+  AGREEMENT_LINES.forEach(function (line) {
+    var ticked = line.key === d.line;
+    var h = ticked ? d.times : d.hours[line.key];
+    f['box.' + line.key] = ticked ? '☒' : '☐';
+    f[line.key + '.in'] = h ? h.in : '—';
+    f[line.key + '.out'] = h ? h.out : '—';
+  });
+  return f;
+}
+
+/** What is wrong with the filled text before upload, or ''. */
+function agreementFillProblem_(text) {
+  var left = /\[\[[^\]]*\]\]/.exec(text);
+  if (left) return 'placeholder_left:' + left[0];
+  var tags = String(text).match(/\{\{[^}]*\}\}/g) || [];
+  var ok = ['{{signature:1:y}}', '{{date:1:y::::::y:dd/mm/yyyy}}'];
+  if (tags.length !== 2 || tags.some(function (t) { return ok.indexOf(t) < 0; }) || tags[0] === tags[1]) return 'tags';
+  var ticked = (String(text).match(/☒/g) || []).length;
+  if (ticked !== 1) return 'boxes:' + ticked;
+  return '';
+}
+
+/** A short digest of what the agreement says about the booking: a change means it is out of date. */
+function agreementHash_(v) {
+  var parts = [v.name, v.phone, v.email || '', v.approved, v.wedding, v.line, v.stay.entry.date, v.stay.entry.time, v.stay.exit.date, v.stay.exit.time, v.stay.ext ? v.stay.ext.in + '>' + v.stay.ext.out : '', v.price];
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, parts.join('|'), Utilities.Charset.UTF_8);
+  return Utilities.base64EncodeWebSafe(bytes).slice(0, 22);
+}
+
+/** The stored agreement of a booking's props, with the lazy timeouts applied. */
+function agreementOf_(props, now) {
+  var a;
+  try {
+    a = JSON.parse((props && props[AGREEMENT_PROP]) || 'null');
+  } catch (e) {
+    a = null;
+  }
+  if (!a || typeof a !== 'object' || !AGREEMENT_LABELS[a.state]) a = { state: 'none' };
+  var age = now - (Number(a.since) || 0);
+  if (a.state === 'sending' && age > AGREEMENT_STALE_MS) {
+    a.state = 'failed';
+    a.reason = a.reason || 'timeout';
+  } else if (a.state === 'completing' && age > AGREEMENT_STALE_MS) {
+    a.state = 'signed_pdf_pending';
+  }
+  return a;
+}
+
+// ---------------------------------------------------------------------------
+// Reading what the agreement needs
+
+/** The tab's hours, or throws 'hours_tab' (missing tab). */
+function agreementHours_() {
+  var c = agreementConfig_();
+  var sheet = SpreadsheetApp.openById(CONFIG.pricesSheetId).getSheetByName(c.hoursTabName);
+  if (!sheet) throw new Error('hours_tab');
+  return parseHoursTab_(sheet.getDataRange().getDisplayValues());
+}
+
+/**
+ * Everything the agreement prints for a booking, before the owner's corrections. Returns
+ * { ok: false, error } when the booking can't have one, else { ok: true, item, props, req, d }.
+ */
+function agreementData_(id, opts) {
+  var item = findBooking_(String(id || ''));
+  if (!item) return { ok: false, error: 'not_found' };
+  var props = eventProps_(item);
+  if (!isCancellable_(item, props)) return { ok: false, error: 'not_a_booking' };
+  var req = requestOf_(props);
+  if (!req || !STAY_TYPES[req.stayType] || req.stayType === 'couple') return { ok: false, error: 'no_agreement_for_type' };
+  var range = itemRange_(item);
+  var atEvent = requestAtEvent(req, range);
+  var wedding = (opts && opts.wedding) || atEvent.checkIn;
+  if (req.stayType === 'wedding_night' && range.nights > 1 && !(opts && opts.wedding)) return { ok: false, error: 'wedding_date_needed' };
+  var price = priceOf_(req, props);
+  if (!price.agreed || price.amount === null) return { ok: false, error: 'price_not_agreed' };
+  var hours;
+  try {
+    hours = agreementHours_();
+  } catch (e) {
+    return { ok: false, error: 'hours_tab' };
+  }
+  var line = agreementLineFor_(req.stayType, wedding, hours);
+  if (!line) return { ok: false, error: 'no_agreement_for_type' };
+  var times = hours[line] ? { in: hours[line].in, out: hours[line].out } : null;
+  if (opts && /^\d{2}:\d{2}$/.test(String(opts.entryTime || ''))) times = Object.assign({}, times || {}, { in: opts.entryTime });
+  if (opts && /^\d{2}:\d{2}$/.test(String(opts.exitTime || ''))) times = Object.assign({}, times || {}, { out: opts.exitTime });
+  if (!times || !times.in || !times.out) return { ok: false, error: 'hours_missing:' + line };
+  var span = storedSpan(req, range.start, range.end);
+  var stay = agreementStay_(line, wedding, span, times);
+  if (stay.fit === 'mismatch') return { ok: false, error: 'stay_does_not_match_package' };
+  var email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(req.email || '')) ? String(req.email) : '';
+  var d = {
+    name: String(req.name || ''),
+    phone: String(req.phone || ''),
+    email: email,
+    approved: bookingConfirmed_(item, props),
+    wedding: wedding,
+    price: price.amount,
+    line: line,
+    times: times,
+    hours: hours,
+    stay: stay,
+    ref: String(props.ref || req.ref || ''),
+    lang: req.lang === 'en' ? 'en' : 'he',
+  };
+  return { ok: true, item: item, props: props, req: req, d: d };
+}
+
+/** The console's preview: what the agreement would print, and the warnings, without sending. */
+function agreementPreview_(id, args) {
+  var r = agreementData_(id, args || {});
+  if (!r.ok) return r;
+  var d = r.d;
+  var warnings = [];
+  var tabTimes = r.d.hours[d.line];
+  if (tabTimes && (tabTimes.in !== d.times.in || tabTimes.out !== d.times.out)) warnings.push('times_corrected');
+  return {
+    ok: true,
+    line: d.line,
+    lineLabel: agreementLine_(d.line).label,
+    entry: d.stay.entry,
+    exit: d.stay.exit,
+    ext: d.stay.ext,
+    wedding: d.wedding,
+    price: d.price,
+    email: d.email ? 'yes' : 'no',
+    warnings: warnings,
+    agreement: agreementPublic_(agreementOf_(r.props, Date.now()), r.props, d),
+  };
+}
+
+/** What the console may see of a stored agreement: no links, no IDs. */
+function agreementPublic_(a, props, d) {
+  var out = { state: a.state, label: AGREEMENT_LABELS[a.state], invite: a.invite || '', sentAt: a.sentAt || '', reason: a.reason || '', signedAt: a.signedAt || '', hasPdf: !!a.signedFileId };
+  if (d && a.hash && ['waiting', 'viewed', 'completed', 'signed_pdf_pending', 'completing'].indexOf(a.state) >= 0) {
+    try {
+      out.outOfDate = agreementHash_(d) !== a.hash;
+    } catch (e) {
+      out.outOfDate = false;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Storage: check-and-set on the booking's private property
+
+/**
+ * Under a short script lock: reads the booking, applies the lazy timeouts, and when `fn(a)` returns a
+ * new agreement object writes it. `fn` returns null to refuse (nothing written). Returns
+ * { ok, agreement, item } or { ok: false, error }.
+ */
+function agreementCas_(id, fn) {
+  var lock = scriptLock_('agreement');
+  lock.waitLock(20000);
+  try {
+    var item = findBooking_(String(id || ''));
+    if (!item) return { ok: false, error: 'not_found' };
+    var cur = agreementOf_(eventProps_(item), Date.now());
+    var next = fn(JSON.parse(JSON.stringify(cur)));
+    if (!next) return { ok: false, error: 'state:' + cur.state, agreement: cur, item: item };
+    calendarCall_(calendarRequest_('bookings', 'patch', '/' + encodeURIComponent(item.id), { sendUpdates: 'none', fields: 'id' }, { extendedProperties: { private: (function () {
+      var p = {};
+      p[AGREEMENT_PROP] = JSON.stringify(next);
+      return p;
+    })() } }));
+    return { ok: true, agreement: next, previous: cur, item: item };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function agreementSet_(a, state, extra) {
+  a.state = state;
+  a.since = Date.now();
+  Object.keys(extra || {}).forEach(function (k) {
+    a[k] = extra[k];
+  });
+  return a;
+}
+
+/** A Script Property list (pending deletes, PDFs to save): add once, capped. */
+function agreementListAdd_(key, entry) {
+  var lock = scriptLock_('agreementList');
+  lock.waitLock(10000);
+  try {
+    var p = PropertiesService.getScriptProperties();
+    var list = [];
+    try {
+      list = JSON.parse(p.getProperty(key) || '[]');
+    } catch (e) {
+      list = [];
+    }
+    if (!list.some(function (x) { return JSON.stringify(x) === JSON.stringify(entry); })) list.push(entry);
+    p.setProperty(key, JSON.stringify(list.slice(-AGREEMENT_LIST_MAX)));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Deletes a SignWell document, or queues the delete for the morning cleanup. */
+function agreementDeleteDoc_(docId, ref) {
+  var r;
+  try {
+    r = signwellDelete_(docId);
+  } catch (e) {
+    r = { done: false };
+  }
+  if (!r.done) {
+    agreementListAdd_(AGREEMENT_PENDING_DELETES, docId);
+    agreementAlert_('הסכם ' + (ref || '') + ': מחיקת המסמך ב-SignWell נכשלה ותנוסה שוב בבוקר.');
+  }
+  return r.done;
+}
+
+// ---------------------------------------------------------------------------
+// Sending (console button)
+
+/**
+ * Creates the agreement and sends the bride her link. `args`: { wedding?, entryTime?, exitTime?,
+ * newAgreement? (true to replace a signed one that is out of date) }.
+ */
+function agreementSend_(id, args) {
+  args = args || {};
+  if (!signwellConfigured_() || !agreementConfig_().templateId) return { ok: false, error: 'not_configured' };
+  var data = agreementData_(id, args);
+  if (!data.ok) return data;
+  var d = data.d;
+  var nonce = Utilities.getUuid();
+  var leftover = '';
+  var claim = agreementCas_(id, function (a) {
+    var replacing = args.newAgreement === true && a.state === 'completed';
+    if (AGREEMENT_CAN_SEND.indexOf(a.state) < 0 && !replacing) return null;
+    if (a.state === 'failed' && a.docId) leftover = a.docId;
+    var next = { state: 'sending', since: Date.now(), nonce: nonce, previous: replacing ? { docId: a.docId, signedFileId: a.signedFileId, signedAt: a.signedAt } : a.previous || null };
+    return next;
+  });
+  if (!claim.ok) return claim.error === 'not_found' ? claim : { ok: false, error: 'already', agreement: agreementPublic_(claim.agreement || { state: 'none' }) };
+  if (leftover) agreementDeleteDoc_(leftover, d.ref);
+
+  var pdf;
+  try {
+    pdf = agreementPdf_(d);
+  } catch (err) {
+    return agreementFail_(id, nonce, 'pdf: ' + logMessage_(err));
+  }
+  var signer = { name: d.name, email: d.email || agreementConfig_().fallbackEmail };
+  if (!signer.email) return agreementFail_(id, nonce, 'no_signer_email');
+  var body = signwellCreateBody_(Utilities.base64Encode(pdf.getBytes()), 'הסכם שורשים ' + d.ref + '.pdf', signer, { ref: d.ref, eventId: data.item.iCalUID, nonce: nonce, env: agreementEnv_() }, { expiresDays: agreementConfig_().expiresDays });
+  var created;
+  try {
+    created = signwellCreate_(body);
+  } catch (err) {
+    return agreementFail_(id, nonce, 'create: ' + logMessage_(err));
+  }
+  if (created.code !== 201 && created.code !== 200) return agreementFail_(id, nonce, created.error || 'create ' + created.code);
+  var docId = String((created.json && created.json.id) || '');
+  var hash = agreementHash_(d);
+  var issued = { line: d.line, entry: d.stay.entry, exit: d.stay.exit, ext: d.stay.ext, price: d.price, wedding: d.wedding };
+  var stored = agreementCas_(id, function (a) {
+    if (a.state !== 'sending' || a.nonce !== nonce) return null;
+    a.docId = docId;
+    a.hash = hash;
+    a.issued = issued;
+    return a;
+  });
+  if (!stored.ok) {
+    // Cancelled or deleted while sending: the new document goes.
+    if (!stored.agreement || stored.agreement.docId !== docId) agreementDeleteDoc_(docId, d.ref);
+    return { ok: false, error: 'changed_while_sending' };
+  }
+  logEvent_('agreement.created', { ref: d.ref, line: d.line }, 'console');
+  historyAdd_(d.ref, data.item.iCalUID, 'הסכם', 'הסכם', AGREEMENT_LABELS.none, AGREEMENT_LABELS.sending);
+
+  // The document is ready once SignWell says Sent (or Pending) and carries the link.
+  for (var i = 0; i < 3; i++) {
+    if (i) Utilities.sleep(2000);
+    var got;
+    try {
+      got = signwellGet_(docId);
+    } catch (e) {
+      got = { code: 0 };
+    }
+    if (got.code === 200 && got.json && signwellStateOf_(got.json.status) === 'waiting' && signwellSigningUrl_(got.json)) {
+      return agreementReady_(id, docId, got.json, d, data.item);
+    }
+  }
+  return { ok: true, state: 'sending', note: 'waiting_for_signwell' };
+}
+
+function agreementFail_(id, nonce, reason) {
+  agreementCas_(id, function (a) {
+    if (a.state !== 'sending' || a.nonce !== nonce) return null;
+    return agreementSet_(a, 'failed', { reason: String(reason).slice(0, 200) });
+  });
+  logEvent_('agreement.failed', { id: id, reason: String(reason).slice(0, 200) }, 'console');
+  return { ok: false, error: 'send_failed', reason: String(reason).slice(0, 200) };
+}
+
+/**
+ * sending → waiting, by whoever sees the document ready first (the sender or the webhook). The winner
+ * sends the invitation. Returns what the console shows.
+ */
+function agreementReady_(id, docId, doc, d, item) {
+  var won = agreementCas_(id, function (a) {
+    if (a.state !== 'sending' || (a.docId && a.docId !== docId)) return null;
+    a.docId = docId;
+    return agreementSet_(a, 'waiting', { sentAt: new Date().toISOString() });
+  });
+  if (!won.ok) return { ok: true, state: won.agreement ? won.agreement.state : 'unknown' };
+  var url = signwellSigningUrl_(doc);
+  var invite = 'whatsapp_pending';
+  if (d && d.email) invite = agreementInviteEmail_(d, url) ? 'emailed' : 'email_failed';
+  agreementCas_(id, function (a) {
+    if (a.docId !== docId) return null;
+    a.invite = invite;
+    return a;
+  });
+  var ref = d ? d.ref : '';
+  logEvent_('agreement.sent', { ref: ref, invite: invite }, 'console');
+  historyAdd_(ref, (item && item.iCalUID) || id, 'הסכם', 'הסכם', AGREEMENT_LABELS.sending, AGREEMENT_LABELS.waiting);
+  var out = { ok: true, state: 'waiting', invite: invite };
+  if (invite !== 'emailed' && d) out.whatsapp = waLink_(d.phone, agreementWhatsappText_(d, url));
+  return out;
+}
+
+function agreementWhatsappText_(d, url) {
+  return 'שלום ' + d.name + ', זה הקישור לחתימה על הסכם ההזמנה שלך בשורשים: ' + url;
+}
+
+/** The invitation email: the link and a friendly line, no price and no terms. */
+function agreementInviteEmail_(d, url) {
+  var r = guestEmail_(d.email, 'he', 'הסכם ההזמנה שלך בשורשים לחתימה', [
+    'שלום ' + d.name + ',',
+    'זה הקישור לחתימה על הסכם ההזמנה שלך בשורשים, לתאריך ' + agreementDate_(d.wedding) + '.',
+    'אפשר לחתום בטלפון או במחשב, בלי להתקין דבר.',
+    '',
+    'נתראה בקרוב,',
+    'שורשים',
+  ], { rows: [['קישור לחתימה', url]], redact: url });
+  return r.ok;
+}
+
+/** The owner's alert (the address notifyOwner_ uses). Never throws. */
+function agreementAlert_(text) {
+  try {
+    sendMail_({ to: CONFIG.notifyEmail || CONFIG.ownerEmail, subject: 'הסכם כלה: ' + String(text).slice(0, 80), body: text, name: 'שורשים' });
+  } catch (e) {
+    console.error('agreement alert failed', e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The PDF: the template filled, signed for Shorashim, exported, and the filled copy deleted.
+
+function agreementPdf_(d) {
+  var c = agreementConfig_();
+  var signedOn = fmt_(new Date(), 'yyyy-MM-dd');
+  var fields = agreementFields_(Object.assign({}, d, { signatureName: c.signatureName, signedOn: signedOn }));
+  var folder = DriveApp.getFolderById(c.folderId);
+  var copy = DriveApp.getFileById(c.templateId).makeCopy('הסכם ' + d.ref + ' (טיוטה)', folder);
+  var docId = copy.getId();
+  try {
+    var doc = DocumentApp.openById(docId);
+    var body = doc.getBody();
+    Object.keys(fields).forEach(function (name) {
+      body.replaceText('\\[\\[' + name.replace(/[.]/g, '\\.') + '\\]\\]', String(fields[name]).replace(/\$/g, '\\$'));
+    });
+    agreementSignatureFont_(body, c.signatureName, c.signatureFont);
+    var problem = agreementFillProblem_(body.getText());
+    if (problem) throw new Error(problem);
+    doc.saveAndClose();
+    return DriveApp.getFileById(docId).getAs('application/pdf');
+  } finally {
+    agreementDeleteForever_(docId);
+  }
+}
+
+/** The signature name in the handwriting font, wherever the template prints it. */
+function agreementSignatureFont_(body, name, font) {
+  var pattern = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  var found = body.findText(pattern);
+  while (found) {
+    found.getElement().asText().setFontFamily(found.getStartOffset(), found.getEndOffsetInclusive(), font);
+    found = body.findText(pattern, found);
+  }
+}
+
+/** Deletes a Drive file for good (not to the trash: it holds guest details). Never throws. */
+function agreementDeleteForever_(fileId) {
+  try {
+    var res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId), { method: 'delete', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    if (res.getResponseCode() >= 300 && res.getResponseCode() !== 404) throw new Error('drive ' + res.getResponseCode());
+  } catch (e) {
+    console.error('filled agreement not deleted', e);
+    logEvent_('agreement.draft_left', { fileId: fileId }, 'system');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Console operations besides sending
+
+/** A fresh signing link (never stored): emailed again when there is an email, and for WhatsApp. */
+function agreementResend_(id) {
+  var item = findBooking_(String(id || ''));
+  if (!item) return { ok: false, error: 'not_found' };
+  var props = eventProps_(item);
+  var a = agreementOf_(props, Date.now());
+  if (['waiting', 'viewed'].indexOf(a.state) < 0 || !a.docId) return { ok: false, error: 'state:' + a.state };
+  var got = signwellGet_(a.docId);
+  var url = got.code === 200 ? signwellSigningUrl_(got.json) : '';
+  if (!url) return { ok: false, error: 'no_link' };
+  var req = requestOf_(props);
+  var d = { name: String(req.name || ''), phone: String(req.phone || ''), email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(req.email || '')) ? String(req.email) : '', wedding: (a.issued && a.issued.wedding) || req.checkIn };
+  var emailed = d.email ? agreementInviteEmail_(d, url) : false;
+  if (emailed) agreementCas_(id, function (x) {
+    if (x.docId !== a.docId) return null;
+    x.invite = 'emailed';
+    return x;
+  });
+  logEvent_('agreement.resent', { ref: props.ref || '', emailed: emailed }, 'console');
+  return { ok: true, emailed: emailed, whatsapp: waLink_(d.phone, agreementWhatsappText_(d, url)) };
+}
+
+/** The owner tapped the WhatsApp button: the link is delivered. */
+function agreementWhatsappSent_(id) {
+  var r = agreementCas_(id, function (a) {
+    if (['waiting', 'viewed'].indexOf(a.state) < 0) return null;
+    a.invite = 'whatsapp_sent';
+    if (!a.sentAt) a.sentAt = new Date().toISOString();
+    return a;
+  });
+  if (r.ok) historyAdd_(eventProps_(r.item).ref || '', r.item.iCalUID, 'הסכם', 'קישור לחתימה', '', 'נשלח בוואטסאפ');
+  return r.ok ? { ok: true } : { ok: false, error: r.error };
+}
+
+/** Cancels an open agreement: waiting or viewed → cancelled, and the document is deleted. */
+function agreementCancel_(id) {
+  var docId = '';
+  var r = agreementCas_(id, function (a) {
+    if (['waiting', 'viewed', 'sending'].indexOf(a.state) < 0) return null;
+    docId = a.docId || '';
+    return agreementSet_(a, 'cancelled', { reason: 'owner' });
+  });
+  if (!r.ok) return { ok: false, error: r.error };
+  var ref = eventProps_(r.item).ref || '';
+  if (docId) agreementDeleteDoc_(docId, ref);
+  logEvent_('agreement.cancelled', { ref: ref }, 'console');
+  historyAdd_(ref, r.item.iCalUID, 'הסכם', 'הסכם', AGREEMENT_LABELS[r.previous.state], AGREEMENT_LABELS.cancelled);
+  return { ok: true, state: 'cancelled' };
+}
+
+/** The signed PDF for the console's download, as base64. */
+function agreementSignedPdfFile_(id) {
+  var item = findBooking_(String(id || ''));
+  if (!item) return { ok: false, error: 'not_found' };
+  var a = agreementOf_(eventProps_(item), Date.now());
+  if (!a.signedFileId) return { ok: false, error: 'no_pdf' };
+  var file = DriveApp.getFileById(a.signedFileId);
+  return { ok: true, name: file.getName(), base64: Utilities.base64Encode(file.getBlob().getBytes()) };
+}
+
+/**
+ * Called by cancelBooking_ with the booking's props, after its lock: deletes an open document, and
+ * queues a signed copy that isn't saved yet. A completed agreement is never deleted.
+ */
+function agreementOnBookingCancelled_(props) {
+  var a = agreementOf_(props, Date.now());
+  if (!a.docId) return;
+  if (AGREEMENT_OPEN.indexOf(a.state) >= 0) agreementDeleteDoc_(a.docId, props.ref || '');
+  else if (a.state === 'completing' || a.state === 'signed_pdf_pending') {
+    agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: a.docId, ref: props.ref || '' });
+    agreementAlert_('הזמנה ' + (props.ref || '') + ' בוטלה אחרי שההסכם נחתם; העותק החתום יישמר בבוקר.');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The passive webhook (doPost ?action=signwell)
+
+function signwellWebhook_(e) {
+  var body;
+  try {
+    body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  } catch (err) {
+    return { ok: false };
+  }
+  var cfg = signwellConfig_();
+  var why = signwellEventCheck_(body && body.event, cfg.hookId, Date.now());
+  if (why) {
+    countLogNoise_('signwell.' + why);
+    return { ok: false };
+  }
+  var type = String(body.event.type);
+  var docId = String((body.data && body.data.object && body.data.object.id) || '');
+  if (!docId) return { ok: true };
+  var got = signwellGet_(docId);
+  if (got.code === 404) return { ok: true };
+  if (got.code !== 200 || !got.json) return { ok: true };
+  var doc = got.json;
+  var meta = doc.metadata || {};
+  if (String(meta.env || '') !== agreementEnv_() || !!doc.test_mode !== cfg.testMode) return { ok: true };
+  agreementApply_(doc, type);
+  return { ok: true };
+}
+
+/** Acts on a document as SignWell reports it now (from a GET, never from a webhook body). */
+function agreementApply_(doc, type) {
+  var meta = doc.metadata || {};
+  var docId = String(doc.id);
+  var next = signwellStateOf_(doc.status);
+  var item = meta.eventId ? findBooking_(String(meta.eventId)) : null;
+  var props = item ? eventProps_(item) : null;
+  if (item && meta.ref && String(meta.ref) !== String(props.ref || '') && String(meta.ref) !== String(props.refAlias || '')) item = null;
+  var a = item ? agreementOf_(props, Date.now()) : null;
+
+  // Not (or no longer) this booking's document.
+  if (!a || (a.docId && a.docId !== docId) || (!a.docId && !(a.state === 'sending' && a.nonce === meta.nonce))) {
+    if (next === 'completing') {
+      var savedBefore = a && a.previous && a.previous.docId === docId && a.previous.signedFileId;
+      if (!savedBefore) {
+        var fileId = agreementSaveSigned_(docId, String(meta.ref || ''));
+        agreementAlert_('הסכם חתום התקבל להזמנה ' + (meta.ref || '') + ' שכבר אינה פעילה' + (fileId ? '; העותק נשמר.' : '; שמירת העותק נכשלה.'));
+      }
+    } else if (['Draft', 'Created', 'Sent', 'Pending'].indexOf(doc.status) >= 0) {
+      agreementDeleteDoc_(docId, String(meta.ref || ''));
+    }
+    return;
+  }
+  var id = item.iCalUID;
+  // Adoption: a create whose answer was lost.
+  if (!a.docId) {
+    agreementCas_(id, function (x) {
+      if (x.state !== 'sending' || x.nonce !== meta.nonce || x.docId) return null;
+      x.docId = docId;
+      return x;
+    });
+  }
+  if (next === null || next === undefined) return;
+  if (next === 'waiting') {
+    if (a.state === 'sending' && signwellSigningUrl_(doc)) {
+      var data = agreementData_(id, a.issued ? { wedding: a.issued.wedding } : {});
+      agreementReady_(id, docId, doc, data.ok ? data.d : null, item);
+    }
+    return;
+  }
+  if (next === 'viewed') {
+    agreementCas_(id, function (x) {
+      if (x.docId !== docId || ['waiting', 'sending'].indexOf(x.state) < 0) return null;
+      return agreementSet_(x, 'viewed');
+    });
+    return;
+  }
+  if (next === 'completing') {
+    agreementComplete_(id, docId, String(props.ref || ''), props);
+    return;
+  }
+  // declined, expired, cancelled, failed
+  var ended = agreementCas_(id, function (x) {
+    if (x.docId !== docId || AGREEMENT_OPEN.indexOf(x.state) < 0) return null;
+    return agreementSet_(x, next, { reason: next === 'failed' ? 'signwell: ' + doc.status : '' });
+  });
+  if (ended.ok) {
+    logEvent_('agreement.' + next, { ref: props.ref || '' }, 'system');
+    historyAdd_(props.ref || '', id, 'הסכם', 'הסכם', AGREEMENT_LABELS[ended.previous.state], AGREEMENT_LABELS[next]);
+    if (next === 'declined' || next === 'failed') agreementAlert_('הסכם להזמנה ' + (props.ref || '') + ': ' + AGREEMENT_LABELS[next] + '.');
+  }
+}
+
+/**
+ * Completed: the run that wins → completing saves the signed PDF, sets completed, emails the bride her
+ * copy and alerts the owner. Everyone else does nothing.
+ */
+function agreementComplete_(id, docId, ref, props) {
+  var won = agreementCas_(id, function (x) {
+    if (x.docId !== docId || ['waiting', 'viewed', 'sending', 'signed_pdf_pending'].indexOf(x.state) < 0) return null;
+    return agreementSet_(x, 'completing');
+  });
+  if (!won.ok) return;
+  var fileId = agreementSaveSigned_(docId, ref);
+  if (!fileId) {
+    agreementCas_(id, function (x) {
+      if (x.docId !== docId || x.state !== 'completing') return null;
+      return agreementSet_(x, 'signed_pdf_pending');
+    });
+    agreementAlert_('הסכם ' + ref + ' נחתם; שמירת העותק החתום נכשלה ותנוסה שוב בבוקר.');
+    return;
+  }
+  agreementCas_(id, function (x) {
+    if (x.docId !== docId) return null;
+    return agreementSet_(x, 'completed', { signedFileId: fileId, signedAt: new Date().toISOString() });
+  });
+  logEvent_('agreement.completed', { ref: ref }, 'system');
+  historyAdd_(ref, id, 'הסכם', 'הסכם', AGREEMENT_LABELS[won.previous.state], AGREEMENT_LABELS.completed);
+  var req = requestOf_(props);
+  var email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(req.email || '')) ? String(req.email) : '';
+  if (email) {
+    var file = DriveApp.getFileById(fileId);
+    guestEmail_(email, 'he', 'ההסכם החתום שלך מול שורשים', ['שלום ' + (req.name || '') + ',', 'תודה! מצורף העתק ההסכם החתום.', '', 'נתראה בקרוב,', 'שורשים'], { attachments: [file.getBlob()] });
+  }
+  agreementAlert_('הסכם להזמנה ' + ref + ' נחתם' + (email ? ' והעותק נשלח לכלה במייל.' : '; לכלה אין מייל: אפשר להוריד את העותק מכרטיס ההזמנה ולשלוח בוואטסאפ.'));
+}
+
+/** Saves SignWell's signed PDF (with its audit page) in the private folder; its file ID, or ''. */
+function agreementSaveSigned_(docId, ref) {
+  for (var i = 0; i < 3; i++) {
+    if (i) Utilities.sleep(3000);
+    var r;
+    try {
+      r = signwellCompletedPdf_(docId);
+    } catch (e) {
+      r = { code: 0 };
+    }
+    if (r.code === 200 && r.bytes) {
+      var blob = r.bytes.setName('הסכם חתום ' + ref + '.pdf');
+      var file = DriveApp.getFolderById(agreementConfig_().folderId).createFile(blob);
+      return file.getId();
+    }
+  }
+  return '';
+}
+
+// ---------------------------------------------------------------------------
+// The console's agreement ops (consoleCall_). null for any other op.
+
+function agreementConsoleCall_(body) {
+  var id = String(body.id || '');
+  var args = body.args || {};
+  if (body.op === 'agreementPreview') return agreementPreview_(id, args);
+  if (body.op === 'agreementSend') return consoleOnce_('agreementSend', args.requestId, function () {
+    return agreementSend_(id, args);
+  });
+  if (body.op === 'agreementResend') return consoleOnce_('agreementResend', args.requestId, function () {
+    return agreementResend_(id);
+  });
+  if (body.op === 'agreementWhatsappSent') return agreementWhatsappSent_(id);
+  if (body.op === 'agreementCancel') return consoleOnce_('agreementCancel', args.requestId, function () {
+    return agreementCancel_(id);
+  });
+  if (body.op === 'agreementPdf') return agreementSignedPdfFile_(id);
+  if (body.op === 'agreementStatus') {
+    var item = findBooking_(id);
+    if (!item) return { ok: false, error: 'not_found' };
+    var props = eventProps_(item);
+    var data = agreementData_(id, {});
+    return { ok: true, agreement: agreementPublic_(agreementOf_(props, Date.now()), props, data.ok ? data.d : null), eligible: data.ok, why: data.ok ? '' : data.error };
+  }
+  return null;
+}

@@ -44,6 +44,16 @@ function doGet(e) {
 
 function doPost(e) {
   timingStart_();
+  // SignWell's webhook (Agreement.js): its body has no `action`, so it is routed by the URL.
+  if (e && e.parameter && e.parameter.action === 'signwell') {
+    try {
+      return json_(signwellWebhook_(e));
+    } catch (err) {
+      console.error(err && err.stack ? err.stack : err);
+      logEvent_('error', { where: 'signwellWebhook', message: logMessage_(err) });
+      return json_({ ok: false });
+    }
+  }
   var body;
   try {
     body = JSON.parse(e.postData.contents);
@@ -1444,6 +1454,10 @@ function consoleCall_(body) {
       return logConsole_(payOp, body.id, payOp === 'addPayment' ? addPayment_(String(body.id || ''), payArgs) : voidPayment_(String(body.id || ''), payArgs));
     });
   }
+  // The bride agreement (Agreement.js). Kept apart from the other ops; results carry no signing link
+  // except the WhatsApp link the owner opens, so they are logged by the functions, not logConsole_.
+  var agreed = agreementConsoleCall_(body);
+  if (agreed) return agreed;
   // The prices screen (Prices.js).
   var priced = pricesConsoleCall_(body);
   if (priced) return priced;
@@ -2064,6 +2078,13 @@ function cancelBooking_(id, args) {
     if (emailed) historyAdd_(String(props.ref || req.ref || ''), item.iCalUID, 'הודעת ביטול נשלחה ביומן Google');
   } finally {
     lock.releaseLock();
+  }
+  // The bride agreement, read with the booking inside the lock, is dealt with after it (Agreement.js).
+  try {
+    agreementOnBookingCancelled_(props);
+  } catch (agreementErr) {
+    console.error('agreement after cancel', agreementErr);
+    logEvent_('error', { where: 'agreementOnBookingCancelled', message: logMessage_(agreementErr) });
   }
   var snapshot = refreshSnapshotQuietly_();
   scheduleMirrorRefresh_();
