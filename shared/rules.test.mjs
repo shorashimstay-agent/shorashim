@@ -321,11 +321,11 @@ test('the combined package fits and clashes by the owner\'s rules, in both booki
 
 test('the combined package is two nights, booked by the wedding date, at its flat price', () => {
   const prices = { ...PRICES, bride_combined: 3800 };
-  const res = validateRequest({ ...valid, stayType: 'bride_combined', checkIn: '2026-10-10', checkOut: '', adults: 3, participants: 6 }, '2026-09-15', prices);
+  const res = validateRequest({ ...valid, stayType: 'bride_combined', checkIn: '2026-10-10', checkOut: '', adults: 3, participants: 5 }, '2026-09-15', prices);
   assert.equal(res.ok, true);
   assert.deepEqual([res.value.start, res.value.end, res.value.checkOut, res.value.nights], ['2026-10-09', '2026-10-11', '2026-10-11', 2]);
   assert.equal(res.value.estimate, 3800, 'the package row, not two couple nights');
-  assert.equal(res.value.participants, 6);
+  assert.equal(res.value.participants, 5);
   assert.equal(validateRequest({ ...valid, stayType: 'bride_combined', checkIn: '2026-10-10', checkOut: '' }, '2026-09-15', PRICES).value.estimate, null, 'no row: no estimate');
   assert.equal(estimatePrice('bride_combined', 2, 3, { ...prices, thirdGuestPercent: 35 }), 3800, 'no third-guest charge');
   assert.equal(validateRequest({ ...valid, stayType: 'bride_combined', checkIn: '2026-10-10', adults: 4 }, '2026-09-15').errors.adults, 'invalid');
@@ -460,17 +460,17 @@ test('alternatives keep the number of nights, closest first, inside the covered 
   assert.deepEqual(findAlternatives(busyOf(blocked), 'nope', 2, '2026-11-01', '2026-12-01', '2026-11-01'), []);
 });
 
-test('bride-day packages carry an optional count of day participants, 1 to 6', () => {
+test('bride-day packages carry an optional count of day participants, 1 to 5', () => {
   const bride = { ...valid, stayType: 'bride_day', checkIn: '2026-10-10', checkOut: '' };
-  assert.equal(MAX_DAY_PARTICIPANTS, 6, 'up to 6 including the bride (29.11.2026)');
+  assert.equal(MAX_DAY_PARTICIPANTS, 5, 'up to 5 including the bride (17.12.2026, the bride agreement)');
   assert.deepEqual(DAY_PARTICIPANT_TYPES, ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined']);
   assert.equal(validateRequest({ ...bride, participants: 4 }, '2026-09-15').value.participants, 4);
   for (const type of DAY_PARTICIPANT_TYPES) {
-    assert.equal(validateRequest({ ...bride, stayType: type, participants: 6 }, '2026-09-15').value.participants, 6, type);
+    assert.equal(validateRequest({ ...bride, stayType: type, participants: 5 }, '2026-09-15').value.participants, 5, type);
   }
   // Requests from before the field existed carry none.
   assert.equal(validateRequest(bride, '2026-09-15').value.participants, 0);
-  for (const bad of [0, 7, 2.5, 'x']) {
+  for (const bad of [0, 6, 7, 2.5, 'x']) {
     assert.equal(validateRequest({ ...bride, participants: bad }, '2026-09-15').errors.participants, 'invalid', String(bad));
   }
   // Other stays ignore it.
@@ -543,16 +543,21 @@ test('a stay starts at check-in on its first night; a bride day at 08:00 on the 
   assert.equal(stayStartsAt('wedding_night', '2026-11-20'), '2026-11-20T15:00');
 });
 
-test('the cancellation fee follows the bands in the terms, counted to the hour of check-in', () => {
+test('the cancellation fee follows the bride agreement\'s bands, by calendar days to the day the stay starts', () => {
   // Confirmed long ago, so the statutory right does not apply. The stay starts 2026-11-20 at 15:00.
   const fee = (now, by = 'guest', price = 2000) => cancellationFee({ startsAt: '2026-11-20T15:00', confirmed: '2026-09-01', now, price, by });
-  assert.deepEqual(fee('2026-11-06T15:00'), { band: 'free', percent: 0, fee: 0, daysBefore: 14, statutory: false }, 'exactly 14 days is free');
-  assert.deepEqual(fee('2026-11-06T16:00'), { band: 'half', percent: 50, fee: 1000, daysBefore: 13, statutory: false }, 'an hour later is not');
-  assert.equal(fee('2026-11-13T15:00').band, 'half', 'exactly 7 days is half');
-  assert.deepEqual(fee('2026-11-13T15:01'), { band: 'full', percent: 100, fee: 2000, daysBefore: 6, statutory: false });
-  assert.equal(fee('2026-11-20T14:00').band, 'full');
+  assert.deepEqual(fee('2026-10-21T23:59'), { band: 'free', percent: 0, fee: 0, daysBefore: 30, statutory: false }, '30 calendar days is free, whatever the hour');
+  assert.deepEqual(fee('2026-10-22T00:01'), { band: 'quarter', percent: 25, fee: 500, daysBefore: 29, statutory: false }, '29 days is 25%');
+  assert.equal(fee('2026-11-05T09:00').band, 'quarter', '15 days is still 25%');
+  assert.deepEqual(fee('2026-11-06T09:00'), { band: 'half', percent: 50, fee: 1000, daysBefore: 14, statutory: false }, '14 days is 50% (it was free before 17.12.2026)');
+  assert.equal(fee('2026-11-12T23:00').band, 'half', '8 days is still 50%');
+  assert.deepEqual(fee('2026-11-13T00:00'), { band: 'full', percent: 100, fee: 2000, daysBefore: 7, statutory: false }, '7 days is 100% (it was 50% before 17.12.2026)');
+  assert.equal(fee('2026-11-20T14:00').band, 'full', 'the day of arrival');
   assert.equal(fee('2026-11-14T09:00', 'guest', 0).fee, null, 'no price, no amount');
   assert.deepEqual(fee('2026-11-19T10:00', 'us'), { band: 'ours', percent: 0, fee: 0, daysBefore: 1, statutory: false }, 'no fee when we cancel');
+  // A prep day starts at 08:00 on the wedding day; a cancellation 30 calendar days before, later in the day, is free.
+  const prep = cancellationFee({ startsAt: stayStartsAt('bride_day', '2026-11-20'), confirmed: '2026-09-01', now: '2026-10-22T12:00', price: 2000, by: 'guest' });
+  assert.deepEqual([prep.band, prep.daysBefore], ['free', 30]);
 });
 
 test('the statutory right caps the fee at 5% or ₪100 within 14 days of the confirmation', () => {
@@ -563,8 +568,10 @@ test('the statutory right caps the fee at 5% or ₪100 within 14 days of the con
   assert.equal(fee('2026-11-10T09:00', '2026-10-27', 0).fee, null);
   assert.equal(fee('2026-11-10T09:00', '2026-10-26').band, 'half', 'day 15 after the confirmation is outside the window');
   assert.equal(fee('2026-11-10T09:00', '').band, 'half', 'an unknown confirmation date does not assume the right');
+  // Inside the 25% band the right applies too (19 days ahead, confirmed 2 days before).
+  assert.deepEqual(fee('2026-11-01T09:00', '2026-10-30'), { band: 'statutory', percent: null, fee: 100, daysBefore: 19, statutory: true });
   // Free stays free even inside the window.
-  assert.deepEqual(fee('2026-11-01T09:00', '2026-10-30'), { band: 'free', percent: 0, fee: 0, daysBefore: 19, statutory: true });
+  assert.deepEqual(fee('2026-10-19T09:00', '2026-10-17'), { band: 'free', percent: 0, fee: 0, daysBefore: 32, statutory: true });
   // 2026-11-12 (the 50% band) leaves 13–19 before the arrival day: 7 days, one a Saturday (14th), so 6.
   assert.equal(fee('2026-11-12T09:00', '2026-11-10').band, 'half', 'fewer than 7 non-rest days left');
   // 2026-11-11 leaves 12–19: 8 days, 7 of them not Saturdays.

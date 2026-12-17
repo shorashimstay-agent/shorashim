@@ -244,6 +244,11 @@ test('validateEdit: bride packages switch by the night before and after, and kee
   assert.deepEqual({ ...movedDate.range }, r('2027-03-15', '2027-03-18'), 'a wedding-date change keeps the extra nights');
   assert.equal(validateEdit(cur(dwn, r('2027-03-08', '2027-03-10')), { checkIn: '2027-01-01' }, OPTS).errors.checkIn, 'past', 'a wedding is tomorrow at the earliest');
   assert.equal(validateEdit(cur(dwn, r('2027-03-08', '2027-03-10')), { participants: 7 }, OPTS).errors.participants, 'invalid');
+  assert.equal(validateEdit(cur(dwn, r('2027-03-08', '2027-03-10')), { participants: 6 }, OPTS).errors.participants, 'invalid', 'up to 5 since 17.12.2026');
+  // A booking saved with 6 (the limit before 17.12.2026) keeps them while other fields change.
+  const six = cur(bride('bride_day_wedding_night', { participants: 6 }), r('2027-03-08', '2027-03-10'));
+  assert.equal(validateEdit(six, { adults: 3 }, OPTS).ok, true, 'an unchanged 6 stays valid');
+  assert.equal(validateEdit(six, { participants: 5 }, OPTS).ok, true);
 });
 
 test('validateEdit: an event moved +1 day in Google Calendar, a name edit, then a night after: it stays where it was moved', () => {
@@ -286,6 +291,8 @@ test('validateBlock: the manual booking\'s origin, participants, wedding date, d
   assert.deepEqual([old.value.origin, old.value.participants, old.value.discountPct, old.value.useListPrice], ['phone', 0, 0, false], 'an older page: a phone booking, as today');
   assert.equal(validateBlock({ ...base, origin: 'fax' }, '2027-01-01').errors.origin, 'invalid');
   assert.equal(validateBlock({ ...base, participants: 9 }, '2027-01-01').errors.participants, 'invalid');
+  assert.equal(validateBlock({ ...base, participants: 6 }, '2027-01-01').errors.participants, 'invalid', 'up to 5 since 17.12.2026');
+  assert.equal(validateBlock({ ...base, participants: 5 }, '2027-01-01').ok, true);
   assert.equal(validateBlock({ ...base, weddingDate: '2027-03-10' }, '2027-01-01').errors.weddingDate, 'invalid');
   assert.equal(validateBlock({ ...base, discountPct: 5.5 }, '2027-01-01').errors.discountPct, 'invalid');
 });

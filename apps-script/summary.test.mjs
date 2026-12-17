@@ -33,7 +33,7 @@ const longNotes = (kind) => (kind === 'quotes' ? '"'.repeat(450) : kind === 'bac
 test('a request with the longest notes still fits: the notes are their own property', () => {
   const ctx = load();
   for (const kind of ['quotes', 'backslashes', 'lines']) {
-    const req = { stayType: 'bride_combined', checkIn: '2027-06-09', checkOut: '2027-06-10', start: '2027-06-08', end: '2027-06-10', nights: 2, adults: 3, participants: 6,
+    const req = { stayType: 'bride_combined', checkIn: '2027-06-09', checkOut: '2027-06-10', start: '2027-06-08', end: '2027-06-10', nights: 2, adults: 3, participants: 5,
       name: 'א'.repeat(80), phone: '+972 (52) 123-4567-890', email: 'a'.repeat(100) + '@example.com', notes: longNotes(kind), lang: 'he', estimate: 3800, ref: '1001' };
     assert.ok(JSON.stringify(req).length > 1024, 'the old single property would have been cut by Google');
     const props = ctx.requestProps_(req, null, '2026-12-16T10:00:00Z');

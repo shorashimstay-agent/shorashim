@@ -469,7 +469,7 @@ test('O13: cancelling bookings logs them, frees the nights, and emails the guest
   const o = await api.console('overview');
   const b = o.bookings.find((x: any) => x.id === booked.iCalUID);
   expect(b).toMatchObject({ kind: 'website', cancellable: true, confirmedAt: israelToday() });
-  // More than 14 days ahead: free when the guest cancels, and nothing when we do.
+  // 30 calendar days or more ahead: free when the guest cancels, and nothing when we do.
   expect(b.cancelFees.guest).toMatchObject({ band: 'free', fee: 0 });
   expect(b.cancelFees.us).toMatchObject({ band: 'ours', fee: 0 });
   // Whether Google emails the guest is the owner's choice every time: leaving it out is refused.

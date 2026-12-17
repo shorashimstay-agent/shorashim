@@ -176,6 +176,22 @@ test('the legal pages are built in both languages', async ({ request }) => {
   }
 });
 
+test('the terms state the cancellation bands of 17.12.2026 and the parking, in both languages', async ({ page }) => {
+  await page.goto('/terms/');
+  for (const text of ['ביטול 30 ימים או יותר לפני יום תחילת האירוח – ללא חיוב.', 'ביטול כשנותרו בין 15 ל-29 ימים עד יום תחילת האירוח – 25% ממחיר ההזמנה.',
+    'ביטול כשנותרו בין 8 ל-14 ימים עד יום תחילת האירוח – 50% ממחיר ההזמנה.', 'ביטול 7 ימים או פחות לפני יום תחילת האירוח, או אי-הגעה – 100% ממחיר ההזמנה.',
+    'הימים נספרים כימים קלנדריים', 'מקום חניה אחד להזמנה בתוך המשק.']) {
+    await expect(page.getByText(text, { exact: false }).first(), text).toBeVisible();
+  }
+  await expect(page.getByText('ביטול לפחות 14 ימים לפני תחילת האירוח'), 'the old free band is gone').toHaveCount(0);
+  await page.goto('/en/terms/');
+  for (const text of ['Cancel 30 days or more before the day the stay begins – free of charge.', 'Cancel with 15 to 29 days to go – 25% of the booking price.',
+    'Cancel with 8 to 14 days to go – 50% of the booking price.', 'Cancel 7 days or fewer before the day the stay begins, or not arriving – 100% of the booking price.',
+    'Days are counted as calendar days', 'One parking space per booking on the farm']) {
+    await expect(page.getByText(text, { exact: false }).first(), text).toBeVisible();
+  }
+});
+
 // The test site's price list (playwright.ci.config.ts builds it in).
 const testPrices = JSON.parse(fs.readFileSync('tests/e2e/fixtures/prices.json', 'utf8'));
 
@@ -532,9 +548,9 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       // The home page's form lists every package, the combined one included.
       await openBooking(page);
       const booking = page.locator('#booking');
-      const ref = await submitBooking(page, { stayType: 'bride_combined', checkIn: wedding, adults: 3, participants: 6, name: 'בדיקה אוטומטית', phone: '0501234567' });
+      const ref = await submitBooking(page, { stayType: 'bride_combined', checkIn: wedding, adults: 3, participants: 5, name: 'בדיקה אוטומטית', phone: '0501234567' });
       expect(ref).toBe('SH-CI000');
-      expect(sent.body).toMatchObject({ action: 'request', stayType: 'bride_combined', checkIn: wedding, checkOut: '', adults: 3, participants: 6 });
+      expect(sent.body).toMatchObject({ action: 'request', stayType: 'bride_combined', checkIn: wedding, checkOut: '', adults: 3, participants: 5 });
       expect(sent.checks.at(-1), 'availability is checked over both nights').toBe(`${addDays(wedding, -1)}..${addDays(wedding, 1)}`);
       const facts = booking.locator('.request-facts');
       await expect(facts).toContainText(heDate(addDays(wedding, -1)));
@@ -576,7 +592,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       await expect(booking.locator('.request-facts .quote-total')).toContainText('מחיר בתיאום אישי');
     });
 
-    test('every prep-day package takes up to 6 day participants, and says so', async ({ page }) => {
+    test('every prep-day package takes up to 5 day participants, and says so', async ({ page }) => {
       await fakeBackend(page);
       await page.goto('/#bride-page');
       const booking = page.locator('#booking');
@@ -589,7 +605,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
         expect(options.at(-1), `${type}: the day participants go up to ${MAX_DAY_PARTICIPANTS}`).toBe(String(MAX_DAY_PARTICIPANTS));
       }
       await expect(page.getByText(`עד ${MAX_DAY_PARTICIPANTS} משתתפים`).first()).toBeVisible();
-      await expect(page.getByText('עד 5 משתתפים'), 'no text still says 5 participants').toHaveCount(0);
+      await expect(page.getByText('עד 6 משתתפים'), 'no text still says 6 participants').toHaveCount(0);
     });
   });
 }

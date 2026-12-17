@@ -1961,7 +1961,7 @@ function zeroPriceFee_(fee, price) {
 
 var CANCEL_BY = { guest: 'האורח', us: 'אנחנו' };
 var CANCEL_LOG_PROTECTION = 'יומן ביטולים: נכתב רק מהמסוף, ואינו נכתב מחדש מהיומנים.';
-var FEE_BAND_LABELS = { ours: 'ללא (ביטול שלנו)', free: 'ללא חיוב', half: '50%', full: '100%', statutory: 'לפי החוק: 5% או 100 ₪, הנמוך' };
+var FEE_BAND_LABELS = { ours: 'ללא (ביטול שלנו)', free: 'ללא חיוב', quarter: '25%', half: '50%', full: '100%', statutory: 'לפי החוק: 5% או 100 ₪, הנמוך' };
 
 /** The fee as the log and the owner read it: the band, and the amount when the price is known. */
 function feeText_(fee) {

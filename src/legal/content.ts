@@ -20,7 +20,7 @@ export interface LegalDoc {
   sections: { id?: string; heading: string; body: (string | string[] | Slot)[] }[];
 }
 
-const UPDATED = { he: 'עודכן לאחרונה: 16.12.2026', en: 'Last updated: 16 December 2026' };
+const UPDATED = { he: 'עודכן לאחרונה: 18.12.2026', en: 'Last updated: 18 December 2026' };
 const UPDATED_PRIVACY_A11Y = { he: 'עודכן לאחרונה: 12.11.2026', en: 'Last updated: 12 November 2026' };
 const UPDATED_PRIVACY = { he: 'עודכן לאחרונה: 16.12.2026', en: 'Last updated: 16 December 2026' };
 /** The site tools' names, for the sentence Meta's Business Tools Terms require (src/consent/tools.ts). */
@@ -61,11 +61,12 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             'אפשר לבטל הזמנה בטלפון, ב-WhatsApp או בדוא"ל. מועד הביטול הוא המועד שבו קיבלנו את ההודעה. דמי הביטול מחושבים ממחיר ההזמנה הכולל:',
             [
-              'ביטול לפחות 14 ימים לפני תחילת האירוח – ללא חיוב.',
-              'ביטול כשנותרו לפחות 7 ימים ופחות מ-14 ימים – 50% ממחיר ההזמנה.',
-              'ביטול פחות מ-7 ימים מראש, או אי-הגעה – 100% ממחיר ההזמנה.',
+              'ביטול 30 ימים או יותר לפני יום תחילת האירוח – ללא חיוב.',
+              'ביטול כשנותרו בין 15 ל-29 ימים עד יום תחילת האירוח – 25% ממחיר ההזמנה.',
+              'ביטול כשנותרו בין 8 ל-14 ימים עד יום תחילת האירוח – 50% ממחיר ההזמנה.',
+              'ביטול 7 ימים או פחות לפני יום תחילת האירוח, או אי-הגעה – 100% ממחיר ההזמנה.',
             ],
-            'המועדים נספרים לפי שעת תחילת האירוח שסוכמה, בשעון ישראל; בחבילות עם לילה לפני – מתחילת הלינה.',
+            'הימים נספרים כימים קלנדריים, מהיום שבו קיבלנו את הודעת הביטול ועד יום תחילת האירוח, לפי שעון ישראל; בחבילות עם לילה לפני – עד יום הלילה הראשון.',
             'אם התאריך הוזמן מחדש באותו מחיר, יוחזרו דמי הביטול שנגבו.',
             'זכות הביטול לפי חוק הגנת הצרכן: אם תבטלו תוך 14 ימים מיום אישור ההזמנה, ובתנאי שנותרו לפחות 7 ימים שאינם ימי מנוחה עד יום ההגעה, דמי הביטול יהיו 5% ממחיר ההזמנה או 100 ₪, הנמוך מביניהם. במקרה של סתירה, הזכות לפי החוק גוברת על האמור בסעיף זה.',
             'שינוי מועד: פעם אחת וללא דמי שינוי, בהודעה של לפחות 14 ימים לפני תחילת האירוח, בכפוף לזמינות ולהפרש מחיר.',
@@ -84,6 +85,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
               `יום כלה: ${PREP_START}–${PREP_GUEST_END} ביום ההתארגנות, ללא לינה. לילה לפני + יום כלה: הגעה ב-${NIGHT_BEFORE_CHECK_IN} ביום שלפני ויציאה ב-${PREP_GUEST_END} ביום האירוע, עד ${MAX_ADULTS} אורחי לינה. ליל כלולות: הגעה לאחר האירוע בתיאום, יציאה ב-13:00, לזוג. יום התארגנות + ליל כלולות: הגעה ב-${PREP_START} ביום החתונה, התארגנות וחזרה ללינה אחרי האירוע, יציאה ב-13:00 למחרת החתונה (לילה אחד), עד ${MAX_ADULTS} אורחי לינה. המסלול המשולב: הגעה ב-${COMBINED_CHECK_IN} ביום שלפני החתונה, לינה, יום התארגנות ביום החתונה וחזרה ללינה אחרי האירוע, יציאה ב-${WEDDING_NIGHT_CHECK_OUT} למחרת החתונה (שני לילות), עד ${MAX_ADULTS} אורחי לינה. ביום שישי אפשר להתחיל את ההתארגנות גם ב-${PREP_FRIDAY_START}, בתיאום. במסלולים שאינם כוללים לינה בלילה שלפני יום ההתארגנות, הבית נשאר ריק מאורחים באותו לילה; הלילה הזה אינו חלק מהאירוח ואינו מחויב.`,
               `בכל מסלול שכולל יום התארגנות (יום כלה, לילה לפני + יום כלה, יום התארגנות + ליל כלולות והמסלול המשולב) משתתפים ביום עד ${MAX_DAY_PARTICIPANTS} אנשים, כולל הכלה, המלוות ואנשי המקצוע.`,
               'האירוח הוא ללא בעלי חיים.',
+              'מקום חניה אחד להזמנה בתוך המשק. רכבים נוספים חונים ברחוב או בחניון הציבורי ברחוב יעבץ.',
               'העישון מותר בחצר ובמרפסת הגג בלבד, ואסור בתוך החלל הסגור.',
               'צילומים מקצועיים בחללי המקום ובחצר מתקיימים במסגרת מסלולי הכלה ובתיאום מראש.',
             ],
@@ -144,11 +146,12 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
           body: [
             'You can cancel by phone, WhatsApp or email. The cancellation time is when we receive your message. Fees are a share of the total booking price:',
             [
-              'Cancel at least 14 days before the stay begins – free of charge.',
-              'Cancel with at least 7 but fewer than 14 days to go – 50% of the booking price.',
-              'Cancel fewer than 7 days ahead, or not arriving – 100% of the booking price.',
+              'Cancel 30 days or more before the day the stay begins – free of charge.',
+              'Cancel with 15 to 29 days to go – 25% of the booking price.',
+              'Cancel with 8 to 14 days to go – 50% of the booking price.',
+              'Cancel 7 days or fewer before the day the stay begins, or not arriving – 100% of the booking price.',
             ],
-            'Days are counted from the agreed start time of the stay, Israel time; for the packages with the night before, from the start of the night.',
+            'Days are counted as calendar days, from the day we receive your message to the day the stay begins, Israel time; for the packages with the night before, to the day of that night.',
             'If your date is rebooked at the same price, any cancellation fee you paid is refunded.',
             'Your statutory right under the Israeli Consumer Protection Law: if you cancel within 14 days of the booking confirmation, and at least 7 days that are not rest days remain before arrival, the fee is 5% of the booking price or ILS 100, whichever is lower. Where they differ, this statutory right prevails over the terms above.',
             'Changing dates: once, without a change fee, with at least 14 days notice before the stay begins, subject to availability and any price difference.',
@@ -167,6 +170,7 @@ export const DOCS: Record<PageId, Record<Lang, LegalDoc>> = {
               `Bride day: ${PREP_START}–${PREP_GUEST_END} on the day, no overnight stay. Night before + bride day: arrive ${NIGHT_BEFORE_CHECK_IN} the day before, leave ${PREP_GUEST_END} on the wedding day, up to ${MAX_ADULTS} overnight guests. Wedding night: arrive after the event by arrangement, leave 13:00, for the couple. Preparation day + wedding night: arrive ${PREP_START} on the wedding day, get ready and come back for the night after the event, leave 13:00 the day after the wedding (one night), up to ${MAX_ADULTS} overnight guests. Combined package: arrive ${COMBINED_CHECK_IN} the day before the wedding, stay the night, get ready on the wedding day and come back for the night after the event, leave ${WEDDING_NIGHT_CHECK_OUT} the day after the wedding (two nights), up to ${MAX_ADULTS} overnight guests. On a Friday, preparation can also start at ${PREP_FRIDAY_START}, by arrangement. In packages without a stay on the night before the preparation day, the house stays empty of guests that night; that night is not part of the stay and is not charged.`,
               `Every package with a preparation day (bride day, night before + bride day, preparation day + wedding night and the combined package) hosts up to ${MAX_DAY_PARTICIPANTS} people during the day, including the bride, her companions and the professionals.`,
               'No pets.',
+              "One parking space per booking on the farm; other cars park on the street or in the public car park on Ya'abetz Street.",
               'Smoking is allowed only in the courtyard and on the roof terrace, never indoors.',
               'Professional photo shoots on the premises take place as part of the bride packages and by prior arrangement.',
             ],
