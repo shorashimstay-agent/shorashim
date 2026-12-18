@@ -138,7 +138,7 @@ test('no module-level randomness, counters or mutable state in the specs', () =>
 
 test('the date table: every pair of windows a night apart for every base, inside the booking window', () => {
   const list = checkWindows();
-  assert.deepEqual(list.map((w) => w.file), ['eventlog.spec.ts', 'console.spec.ts', 'booking.spec.ts']);
+  assert.deepEqual(list.map((w) => w.file), ['agreement.spec.ts', 'eventlog.spec.ts', 'console.spec.ts', 'booking.spec.ts']);
   // The check itself refuses windows that meet, or that run past the booking window.
   assert.throws(() => checkWindows({ ...WINDOWS, 'console.spec.ts': { offset: [150, 191], span: [-40, 54] } }), /console\.spec\.ts.*booking\.spec\.ts.*not 1 night/);
   assert.throws(() => checkWindows({ ...WINDOWS, 'eventlog.spec.ts': { offset: [60, 99], span: [0, 11] } }), /not 1 night/);

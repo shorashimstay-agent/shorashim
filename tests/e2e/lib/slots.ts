@@ -9,7 +9,7 @@ import { baseOffset, checkWindows, stableHash } from './windows.js';
 checkWindows();
 
 /** The first night of `file`'s window for this run (windows.js). */
-export function fileBase(file: 'eventlog.spec.ts' | 'console.spec.ts' | 'booking.spec.ts'): string {
+export function fileBase(file: 'agreement.spec.ts' | 'eventlog.spec.ts' | 'console.spec.ts' | 'booking.spec.ts'): string {
   return addDays(runDate, baseOffset(file, runId));
 }
 
