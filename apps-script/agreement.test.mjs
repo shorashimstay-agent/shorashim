@@ -56,30 +56,18 @@ test('the hours come from the one hours table (stayHours), one line each, the Fr
   for (const v of Object.values(h)) assert.match(v.in + ' ' + v.out, /^\d{2}:\d{2} \d{2}:\d{2}$/);
 });
 
-test('the ticked line: the stay type, and the Friday lines on a Friday or holiday-eve wedding', () => {
+test('the ticked line: the stay type\'s own; the Friday lines only for the Friday packages', () => {
   const ctx = load();
-  const withFriday = ctx.agreementRulesHours_();
-  const { bride_friday: _a, bride_friday_wedding_night: _b, ...noFriday } = withFriday;
-  const friday = '2027-04-16';
-  const tuesday = '2027-04-13';
-  assert.equal(ctx.weekdayOf_(friday), 5);
-  for (const t of ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined', 'wedding_night']) assert.equal(ctx.agreementLineFor_(t, tuesday, withFriday), t);
-  assert.equal(ctx.agreementLineFor_('bride_day', friday, withFriday), 'bride_friday');
-  assert.equal(ctx.agreementLineFor_('bride_night_day', friday, withFriday), 'bride_friday');
-  assert.equal(ctx.agreementLineFor_('bride_day_wedding_night', friday, withFriday), 'bride_friday_wedding_night');
-  assert.equal(ctx.agreementLineFor_('bride_combined', friday, withFriday), 'bride_friday_wedding_night');
-  assert.equal(ctx.agreementLineFor_('wedding_night', friday, withFriday), 'wedding_night');
-  assert.equal(ctx.agreementLineFor_('bride_day', friday, noFriday), 'bride_day', 'without the Friday rows, the stay type\'s own line');
-  // The Friday packages tick their own lines.
-  assert.equal(ctx.agreementLineFor_('bride_friday', friday, withFriday), 'bride_friday');
-  assert.equal(ctx.agreementLineFor_('bride_friday_wedding_night', friday, withFriday), 'bride_friday_wedding_night');
-  // A holiday eve (the eve of Pesach, a Wednesday) follows the Friday rules; an ordinary Wednesday does not.
-  const eve = '2027-04-21';
-  assert.equal(ctx.weekdayOf_(eve), 3);
-  assert.equal(ctx.agreementLineFor_('bride_night_day', eve, withFriday), 'bride_friday');
-  assert.equal(ctx.agreementLineFor_('bride_combined', eve, withFriday), 'bride_friday_wedding_night');
-  assert.equal(ctx.agreementLineFor_('bride_night_day', '2027-04-14', withFriday), 'bride_night_day');
-  assert.equal(ctx.agreementLineFor_('couple', tuesday, withFriday), null);
+  const hours = ctx.agreementRulesHours_();
+  // An ordinary Tuesday, a Friday, and the eve of Pesach (a Wednesday): an older regular package keeps its own line everywhere.
+  for (const day of ['2027-04-13', '2027-04-16', '2027-04-21']) {
+    for (const t of ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined', 'wedding_night', 'bride_friday', 'bride_friday_wedding_night']) {
+      assert.equal(ctx.agreementLineFor_(t, day, hours), t, `${t} on ${day}`);
+    }
+    assert.equal(ctx.agreementLineFor_('couple', day, hours), null);
+  }
+  assert.equal(ctx.AGREEMENT_FRIDAY, undefined, 'no remap of regular packages to the Friday lines');
+  assert.equal(ctx.weekdayOf_, undefined);
 });
 
 test('the stay printed, and whether it fits the package', () => {
@@ -575,4 +563,32 @@ test('SignWell returns metadata keys in snake_case: the booking is found by even
   w.ctx.agreementApply_(legacy, 'document_viewed');
   assert.equal(w.state().state, 'viewed');
   assert.deepEqual(w.store.deleted, []);
+});
+
+// Review round 2 (P2 plan §12.3): an older regular booking on a Friday or holiday eve keeps its own
+// package's line and hours; the Friday packages tick their own lines.
+test('agreementData_ on a Friday and a holiday eve: older regular bookings print their own line and stored hours; the Friday packages theirs', () => {
+  const ctx = load();
+  ctx.fmt_ = (d) => new Date(d).toISOString().slice(0, 10);
+  const pricing = JSON.stringify({ base: 2650, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: 2650, agreed: true });
+  const booking = (stayType, wedding) => ({
+    id: 'ev1', iCalUID: 'uid1@google.com', status: 'confirmed', created: '2026-12-11T10:00:00Z',
+    start: { date: ctx.addDays(wedding, -1) }, end: { date: ctx.addDays(wedding, 1) },
+    extendedProperties: { shared: { source: 'website', ref: '1050' }, private: { pricing, request: JSON.stringify({ stayType, checkIn: wedding, start: ctx.addDays(wedding, -1), end: ctx.addDays(wedding, 1), name: 'כלה', phone: '0501234567', email: 'b@example.com' }) } },
+  });
+  for (const wedding of ['2027-04-16', '2027-04-21']) {
+    assert.equal(ctx.fridayRules(wedding), true);
+    for (const type of ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined', 'bride_friday', 'bride_friday_wedding_night']) {
+      ctx.findBooking_ = () => booking(type, wedding);
+      const r = ctx.agreementData_('uid1@google.com', {});
+      assert.equal(r.ok, true, `${type} on ${wedding}: ${r.error}`);
+      assert.equal(r.d.line, type, `${type} on ${wedding}: its own line`);
+      const span = ctx.storedSpan({ stayType: type, checkIn: wedding }, ctx.addDays(wedding, -1), ctx.addDays(wedding, 1));
+      assert.deepEqual([r.d.stay.entry.date + 'T' + r.d.stay.entry.time, r.d.stay.exit.date + 'T' + r.d.stay.exit.time], [span.start, span.end], `${type} on ${wedding}: the stored hours`);
+      assert.deepEqual([r.d.times.in, r.d.times.out], [span.start.slice(11), span.end.slice(11)], `${type} on ${wedding}: the line's hours`);
+    }
+  }
+  // The older night before + prep day on a Friday leaves at 16:00, as booked, not at the Friday 11:00.
+  ctx.findBooking_ = () => booking('bride_night_day', '2027-04-16');
+  assert.equal(ctx.agreementData_('uid1@google.com', {}).d.stay.exit.time, '16:00');
 });
