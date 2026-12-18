@@ -640,3 +640,65 @@ test('the bot panel shows the ground-truth sync, and warns only when it is stale
     await expect(page.locator('#bot-panel')).not.toContainText('סנכרון מקור אמת');
   }
 });
+
+// D8: the bot's ground-truth `state` (bot plan M8), by the table of the P2 plan (§15.3).
+test('the bot panel shows the ground-truth state where the sync line can\'t say it, and nothing for an unknown state', async ({ page }) => {
+  const now = Date.now();
+  const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
+  const bot = (groundTruth: unknown) => ({ receivedAt: iso(60000), status: { mode: 'SHADOW', whatsapp: 'ready', counts: {}, groundTruth } });
+  const open = async (gt: unknown) => {
+    await fakeConsole(page, { bot: bot(gt) });
+    await page.goto('/admin/');
+    await page.locator('nav.tabs button[data-tab="bot"]').click();
+    await expect(page.locator('#bot-panel')).toContainText('מצב');
+  };
+  const stateRow = page.locator('#bot-gt-state');
+  const warning = page.locator('#bot-gt-warning');
+  const syncLine = page.locator('#bot-panel').getByText('סנכרון מקור אמת');
+  const recent = iso(2 * 3600000);
+  // ok, with a good sync time: the sync line only.
+  await open({ state: 'ok', syncedAt: recent, ok: true });
+  await expect(syncLine).toHaveCount(1);
+  await expect(stateRow).toHaveCount(0);
+  await expect(warning).toHaveCount(0);
+  // stale and failing, with a sync time: the existing warnings, no state row.
+  await open({ state: 'stale', syncedAt: recent, ok: true });
+  await expect(stateRow).toHaveCount(0);
+  await expect(warning).toHaveText('הבוט לא סנכרן את מקור האמת יותר מ־48 שעות');
+  await open({ state: 'failing', syncedAt: recent, ok: true });
+  await expect(stateRow).toHaveCount(0);
+  await expect(warning).toHaveText('הסנכרון האחרון של מקור האמת נכשל; הבוט ממשיך עם הגרסה הקודמת');
+  // failing or stale without a sync time: the state row alone.
+  for (const state of ['failing', 'stale']) {
+    await open({ state, syncedAt: null, ok: false });
+    await expect(stateRow).toHaveText('מקור אמתהסנכרון נכשל');
+    await expect(stateRow.locator('.pill')).toHaveClass(/\bbad\b/);
+    await expect(syncLine).toHaveCount(0);
+    await expect(warning).toHaveCount(0);
+  }
+  // invalid: the state row, and the sync line when the time is valid.
+  await open({ state: 'invalid', syncedAt: recent, ok: false });
+  await expect(stateRow).toHaveText('מקור אמתקובץ מקור האמת לא תקין');
+  await expect(stateRow.locator('.pill')).toHaveClass(/\bbad\b/);
+  await expect(syncLine).toHaveCount(1);
+  await open({ state: 'invalid', syncedAt: null });
+  await expect(stateRow).toHaveText('מקור אמתקובץ מקור האמת לא תקין');
+  await expect(syncLine).toHaveCount(0);
+  // not configured: the state row only, whatever else is there.
+  for (const syncedAt of [null, recent]) {
+    await open({ state: 'not_configured', syncedAt, ok: true, configured: false });
+    await expect(stateRow).toHaveText('מקור אמתלא מוגדר');
+    await expect(stateRow.locator('.pill')).toHaveClass(/\bplain\b/);
+    await expect(syncLine).toHaveCount(0);
+    await expect(warning).toHaveCount(0);
+  }
+  // An unknown or missing state: as before (the sync line rules only).
+  for (const state of ['weird', undefined]) {
+    await open({ state, syncedAt: recent, ok: true });
+    await expect(stateRow).toHaveCount(0);
+    await expect(syncLine).toHaveCount(1);
+    await open({ state, syncedAt: null, ok: true });
+    await expect(stateRow).toHaveCount(0);
+    await expect(syncLine).toHaveCount(0);
+  }
+});

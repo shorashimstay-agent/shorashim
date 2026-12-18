@@ -3,7 +3,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { FAKE_API } from '../../playwright.ci.config';
 import fs from 'node:fs';
-import { MAX_DAY_PARTICIPANTS, addDays, buildPriceList, busySpans, estimatePrice, spanConflicts, spanEvent, staySpan } from '../../shared/rules.js';
+import { MAX_DAY_PARTICIPANTS, addDays, buildPriceList, busySpans, estimatePrice, footprintEvent, occupiedSpans, spanConflicts, stayFootprint, stayTypeAllowed } from '../../shared/rules.js';
+import { fridayOnOrAfter, ordinaryWednesdayOnOrAfter, regularBrideDate, regularBrideDays } from '../e2e/lib/brideDates.js';
+import { availabilityFromRow } from '../../src/lib/availabilityData';
 import { openBooking, submitBooking } from '../e2e/lib/site';
 import type { StayType } from '../../src/lib/stay';
 
@@ -18,6 +20,9 @@ const withNeighboursInMonth = (date: string): string => {
 
 const israelToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
 
+/** A wedding date for a regular bride package: off Fridays and holiday eves (tests/e2e/lib/brideDates.js), with its neighbours in its month. */
+const brideDate = (date: string): string => regularBrideDate(date, (d) => withNeighboursInMonth(d) === d);
+
 interface Sent {
   body: Record<string, unknown> | null;
   /** The live checks the page ran, as "start..end". */
@@ -27,7 +32,7 @@ interface Sent {
 interface FakeOptions {
   /** Nights the live check reports as taken (the snapshot still shows them free, as when it is stale). */
   taken?: string[];
-  /** Stays already booked, which both the availability and the live check report, by their spans. */
+  /** Stays already booked, which both the availability and the live check report, by their footprints. */
   booked?: { stayType: StayType; checkIn: string; checkOut?: string }[];
   /** The live check gets no usable answer (`true`), or none for its first N calls. */
   checkFails?: boolean | number;
@@ -43,7 +48,7 @@ interface FakeOptions {
 /** Answers the booking API and reCAPTCHA the way the real ones do; records the request the form sends. */
 async function fakeBackend(page: Page, options: FakeOptions = {}): Promise<Sent> {
   const sent: Sent = { body: null, checks: [] };
-  const bookedEvents = (options.booked ?? []).map((b) => spanEvent(staySpan(b.stayType, b.checkIn, b.checkOut ?? '')));
+  const bookedEvents = (options.booked ?? []).map((b) => footprintEvent(stayFootprint(b.stayType, b.checkIn, b.checkOut ?? '')));
   await page.route('https://www.google.com/recaptcha/**', (route) =>
     route.fulfill({
       contentType: 'text/javascript',
@@ -65,15 +70,20 @@ async function fakeBackend(page: Page, options: FakeOptions = {}): Promise<Sent>
         if (failing) return route.fulfill({ status: 500, body: '<html>error</html>' });
         if (options.checkDelayMs) await new Promise((r) => setTimeout(r, options.checkDelayMs));
         const taken = options.taken ?? [];
-        // As the real check: by the stay's span when the page names the stay, by nights otherwise.
+        // As the real check: by the stay's footprint when the page names the stay (and refusing a
+        // package that does not suit its date), by nights otherwise.
         const stayType = url.searchParams.get('stayType');
+        const checkIn = url.searchParams.get('checkIn') ?? '';
         const events = [...taken.map((d) => ({ allDay: true, start: d, end: addDays(d, 1) })), ...bookedEvents];
         const conflicts = stayType
-          ? spanConflicts(events, staySpan(stayType as StayType, url.searchParams.get('checkIn')!, url.searchParams.get('checkOut') ?? ''))
+          ? spanConflicts(events, stayFootprint(stayType as StayType, checkIn, url.searchParams.get('checkOut') ?? ''))
           : taken.filter((d) => d >= start && d < end);
-        return route.fulfill({ json: { ok: true, free: !conflicts.length, conflicts, from, to: addDays(from, 366), blocked: taken, busy: busySpans(events, from, addDays(from, 366)) } });
+        const reason = stayType ? stayTypeAllowed(stayType, checkIn) : '';
+        const to = addDays(from, 366);
+        return route.fulfill({ json: { ok: true, free: !conflicts.length && !reason, conflicts, ...(reason ? { reason } : {}), from, to, blocked: taken, busy: busySpans(events, from, to), occupied: occupiedSpans(events, from, to) } });
       }
-      return route.fulfill({ json: { ok: true, from, to: addDays(from, 365), blocked: [], busy: busySpans(bookedEvents, from, addDays(from, 365)) } });
+      const to = addDays(from, 365);
+      return route.fulfill({ json: { ok: true, from, to, blocked: [], busy: busySpans(bookedEvents, from, to), occupied: occupiedSpans(bookedEvents, from, to) } });
     }
     const first = sent.body === null;
     sent.body = JSON.parse(req.postData() ?? 'null');
@@ -307,7 +317,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     });
 
     test('a taken wedding date is not moved for the bride', async ({ page }) => {
-      const wedding = addDays(israelToday(), 50);
+      const wedding = brideDate(addDays(israelToday(), 50));
       await fakeBackend(page, { taken: [wedding] });
       // The bridal page, where the bar opens on the bride packages.
       await page.goto('/#bride-page');
@@ -322,7 +332,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     });
 
     test('the prep day + wedding night needs the night before free of guests, though it books one night', async ({ page }) => {
-      const wedding = addDays(israelToday(), 50);
+      const wedding = brideDate(addDays(israelToday(), 50));
       const sent = await fakeBackend(page, { taken: [addDays(wedding, -1)] });
       await page.goto('/#bride-page');
       const booking = page.locator('#booking');
@@ -334,11 +344,11 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       expect(sent.checks).toEqual([`${addDays(wedding, -1)}..${addDays(wedding, 1)}`]);
     });
 
-    test('after a prep day, the calendar offers the next bride at 17:30 but no couple stay that evening', async ({ page }) => {
-      // A weekday prep day: Friday's and Saturday's prep days have their own hours (shared/rules.js),
-      // so a date 50 days out that lands on one made this test depend on the day it ran.
-      let prep = withNeighboursInMonth(addDays(israelToday(), 50));
-      while ([5, 6].includes(new Date(`${prep}T12:00:00Z`).getUTCDay())) prep = withNeighboursInMonth(addDays(prep, 1));
+    test('after a prep day, the calendar offers another prep day the next morning but no 15:00 arrival that day', async ({ page }) => {
+      // Ordinary days only (no Friday or holiday eve): there a prep day has no closure, and the next
+      // day's package would be a Friday one (shared/rules.js, fridayRules).
+      let prep = regularBrideDays(withNeighboursInMonth(addDays(israelToday(), 50)), 2);
+      while (withNeighboursInMonth(prep) !== prep || withNeighboursInMonth(addDays(prep, 1)) !== addDays(prep, 1)) prep = regularBrideDays(addDays(prep, 1), 2);
       const sent = await fakeBackend(page, { booked: [{ stayType: 'bride_day', checkIn: prep }] });
       // A couple cannot check in on the prep day's evening, nor stay the night before it.
       await openBar(page);
@@ -347,16 +357,22 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       for (let i = 0; i < 14 && !(await day(prep).isVisible()); i++) await page.locator('.shorashim-calendar .rdp-button_next').click();
       await expect(day(prep), 'no couple check-in on the evening of a prep day').toBeDisabled();
       await expect(day(addDays(prep, -1)), 'nor on the night before it').toBeDisabled();
-      // The night before + prep day for the next day checks in at 17:30, after the prep day ends.
+      // The night before + prep day for the next day would arrive at 15:00, during the prep day.
       await page.goto('/#bride-page');
       const booking = page.locator('#booking');
       await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
       await booking.locator('[data-stay-type="bride_night_day"]').click();
+      await page.locator('#booking .booking-bar-dates summary').click();
+      for (let i = 0; i < 14 && !(await day(addDays(prep, 1)).isVisible()); i++) await page.locator('.shorashim-calendar .rdp-button_next').click();
+      await expect(day(addDays(prep, 1)), 'no 15:00 arrival on another bride\'s prep day').toBeDisabled();
+      // Another prep day the next morning fits: its hold starts at 16:00, when the first one ends.
+      await booking.locator('[data-stay-type="bride_day"]').click();
       await pickDates(page, [addDays(prep, 1)]);
       await booking.locator('.booking-bar-continue').click();
       await expect(page.locator('.booking-request-screen').getByText('התאריכים שבחרתם פנויים')).toBeVisible();
       expect(sent.checks.at(-1)).toBe(`${prep}..${addDays(prep, 2)}`);
     });
+
   });
 }
 
@@ -460,7 +476,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   test('the prep day + wedding night package is bookable, with its one night and up to 3 overnight guests', async ({ page }) => {
   const sent = await fakeBackend(page);
   await openBooking(page);
-  const wedding = addDays(israelToday(), 45);
+  const wedding = brideDate(addDays(israelToday(), 45));
   const booking = page.locator('#booking');
   await expect(booking.getByText('אינו זמין להזמנה דרך האתר'), 'the package is no longer inquiry-only').toHaveCount(0);
   const ref = await submitBooking(page, {
@@ -479,7 +495,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   await expect(facts).toContainText(addDays(wedding, 1).split('-').reverse().join('.'));
   await expect(facts).not.toContainText(addDays(wedding, -1).split('-').reverse().join('.'));
   await expect(booking.getByText('לילה אחד: הגעה ב־').first()).toBeVisible();
-  await expect(booking.getByText('יציאה עד 13:00 למחרת החתונה').first()).toBeVisible();
+  await expect(booking.getByText('יציאה עד 12:00 למחרת החתונה').first()).toBeVisible();
 });
 
   test('the date notice and the nearby dates pass the accessibility scan', async ({ page }) => {
@@ -501,7 +517,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
 }
 
 // The combined package (ClickUp z8r3fe82ff): the night before, the prep day and the wedding night,
-// 15:30 the day before the wedding to 13:00 the day after. Kept in one block so that a site rollback
+// 15:00 the day before the wedding to 12:00 the day after (the hours of 16–17.12.2026). Kept in one block so that a site rollback
 // can revert it with the page (docs/private/bride-combined-package-plan.md, "Compatibility").
 const fixturePrices = JSON.parse(fs.readFileSync('tests/e2e/fixtures/prices.json', 'utf8'));
 const heDate = (d: string) => d.split('-').reverse().join('.');
@@ -520,7 +536,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       await button.click();
       await expect(button).toHaveAttribute('aria-pressed', 'true');
       // The calendar marks the stay itself: arrival the day before the wedding, departure the day after.
-      const wedding = withNeighboursInMonth(addDays(israelToday(), 45));
+      const wedding = brideDate(addDays(israelToday(), 45));
       await pickDates(page, [wedding]);
       const label = (d: string) => page.locator(`.shorashim-calendar [data-day="${d}"] button`).getAttribute('aria-label');
       expect(await label(addDays(wedding, -1))).toContain('תאריך ההגעה שנבחר');
@@ -534,7 +550,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       const booking = page.locator('#booking');
       await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
       await booking.locator('[data-stay-type="bride_combined"]').click();
-      await pickDates(page, [addDays(israelToday(), 45)]);
+      await pickDates(page, [brideDate(addDays(israelToday(), 45))]);
       const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(
         result.violations.map((v) => `${v.help} (${v.id}): ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`),
@@ -543,7 +559,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     });
 
     test('a taken night before the wedding, or the wedding night itself, makes the combined package unavailable', async ({ page }) => {
-      const wedding = addDays(israelToday(), 52);
+      const wedding = brideDate(addDays(israelToday(), 52));
       for (const taken of [addDays(wedding, -1), wedding]) {
         await fakeBackend(page, { taken: [taken] });
         await page.goto(`/?t=${taken}#bride-page`);
@@ -558,7 +574,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     });
 
     test('the combined package is booked by the wedding date over its two nights, at its own price', async ({ page }) => {
-      const wedding = addDays(israelToday(), 45);
+      const wedding = brideDate(addDays(israelToday(), 45));
       const sent = await fakeBackend(page);
       // The home page's form lists every package, the combined one included.
       await openBooking(page);
@@ -573,13 +589,14 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       await expect(facts.locator('.quote-total')).toContainText(fixturePrices.base.bride_combined.toLocaleString('he-IL'));
       const note = booking.getByTestId('combined-note');
       await expect(note).toContainText('שני לילות');
-      await expect(note).toContainText('15:30');
-      await expect(note).toContainText('עד 13:00');
+      await expect(note).toContainText('15:00');
+      await expect(note).toContainText('עד 12:00');
     });
 
     test('a prep day of another bride on the day before makes the combined package unavailable', async ({ page }) => {
-      let wedding = withNeighboursInMonth(addDays(israelToday(), 50));
-      while ([5, 6].includes(new Date(`${addDays(wedding, -1)}T12:00:00Z`).getUTCDay())) wedding = withNeighboursInMonth(addDays(wedding, 1));
+      // Three ordinary days (no Friday or holiday eve): the prep day, the wedding, the day after.
+      let wedding = addDays(regularBrideDays(addDays(israelToday(), 50), 3), 1);
+      while (withNeighboursInMonth(wedding) !== wedding) wedding = addDays(regularBrideDays(wedding, 3), 1);
       await fakeBackend(page, { booked: [{ stayType: 'bride_day', checkIn: addDays(wedding, -1) }] });
       await page.goto('/#bride-page');
       const booking = page.locator('#booking');
@@ -588,7 +605,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       await page.locator('#booking .booking-bar-dates summary').click();
       const day = (d: string) => page.locator(`.shorashim-calendar [data-day="${d}"] button`);
       for (let i = 0; i < 14 && !(await day(wedding).isVisible()); i++) await page.locator('.shorashim-calendar .rdp-button_next').click();
-      await expect(day(wedding), 'the house is held until 16:00 after a prep day; the package arrives at 15:30').toBeDisabled();
+      await expect(day(wedding), 'the house is held until 16:00 after a prep day; the package arrives at 15:00').toBeDisabled();
       await expect(day(addDays(wedding, 1)), 'a day later it fits: the prep day is two days before').toBeEnabled();
     });
 
@@ -603,7 +620,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       await fakeBackend(page);
       await openBooking(page);
       const booking = page.locator('#booking');
-      await submitBooking(page, { stayType: 'bride_combined', checkIn: addDays(israelToday(), 45), adults: 2, name: 'בדיקה אוטומטית', phone: '0501234567' });
+      await submitBooking(page, { stayType: 'bride_combined', checkIn: brideDate(addDays(israelToday(), 45)), adults: 2, name: 'בדיקה אוטומטית', phone: '0501234567' });
       await expect(booking.locator('.request-facts .quote-total')).toContainText('מחיר בתיאום אישי');
     });
 
@@ -624,3 +641,124 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     });
   });
 }
+
+// P2 (ClickUp z8r3feb5cv): the hours of 16–17.12.2026 and the Friday and holiday-eve packages.
+const stayTypesShown = (booking: ReturnType<Page['locator']>) =>
+  booking.locator('.booking-bride-entry [data-stay-type]').evaluateAll((els) => els.map((e) => e.getAttribute('data-stay-type')));
+
+test.describe('the new hours and the Friday packages', () => {
+  test('an ordinary Wednesday shows the four regular bride packages; a Friday switches to the Friday ones with a notice, and back', async ({ page }) => {
+    await fakeBackend(page);
+    await page.goto('/#bride-page');
+    const booking = page.locator('#booking');
+    await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+    await booking.locator('[data-stay-type="bride_day"]').click();
+    const wednesday = ordinaryWednesdayOnOrAfter(addDays(israelToday(), 40));
+    await pickDates(page, [wednesday]);
+    expect(await stayTypesShown(booking), 'a Wednesday wedding: the four regular packages').toEqual(['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined']);
+    await expect(booking.getByTestId('friday-notice')).toHaveCount(0);
+    const friday = fridayOnOrAfter(addDays(wednesday, 1));
+    await pickDates(page, [friday]);
+    expect(await stayTypesShown(booking), 'a Friday wedding: only the Friday packages').toEqual(['bride_friday', 'bride_friday_wedding_night']);
+    await expect(booking.locator('[data-stay-type="bride_friday"]'), 'a prep day alone becomes the Friday package').toHaveAttribute('aria-pressed', 'true');
+    await expect(booking.getByTestId('friday-notice')).toContainText('החתונה ביום שישי: הלינה בלילה שלפני היא חלק מהמסלול.');
+    await expect(booking.getByTestId('friday-notice')).toContainText('גם יום התארגנות בלבד כולל אז את הלילה שלפני');
+    // Choosing the Friday package with the wedding night, then an ordinary day again: the combined package.
+    await booking.locator('[data-stay-type="bride_friday_wedding_night"]').click();
+    const later = ordinaryWednesdayOnOrAfter(addDays(friday, 1));
+    await pickDates(page, [later]);
+    expect(await stayTypesShown(booking)).toEqual(['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined']);
+    await expect(booking.locator('[data-stay-type="bride_combined"]'), 'off Friday, back to the regular counterpart').toHaveAttribute('aria-pressed', 'true');
+    await expect(booking.getByTestId('friday-notice')).toHaveCount(0);
+  });
+
+  test('a Friday wedding books bride_friday, at the bride_night_day price, from the day before at 15:00 to 11:00', async ({ page }) => {
+    const sent = await fakeBackend(page);
+    await openBooking(page);
+    const friday = fridayOnOrAfter(addDays(israelToday(), 45));
+    const ref = await submitBooking(page, { stayType: 'bride_friday', checkIn: friday, adults: 2, participants: 4, name: 'בדיקה אוטומטית', phone: '0501234567' });
+    expect(ref).toBe('SH-CI000');
+    expect(sent.body).toMatchObject({ action: 'request', stayType: 'bride_friday', checkIn: friday, checkOut: '', adults: 2, participants: 4 });
+    expect(sent.checks.at(-1), 'checked over the night before and the wedding night').toBe(`${addDays(friday, -1)}..${addDays(friday, 1)}`);
+    const booking = page.locator('#booking');
+    await expect(booking.locator('.request-facts .quote-total')).toContainText(fixturePrices.base.bride_night_day.toLocaleString('he-IL'));
+    const note = booking.getByTestId('friday-note');
+    await expect(note).toContainText('15:00');
+    await expect(note).toContainText('11:00');
+  });
+
+  test('the calendar on a Friday: a prep day the day before takes it; after a Friday package a couple arrives at 15:00', async ({ page }) => {
+    const friday = fridayOnOrAfter(withNeighboursInMonth(addDays(israelToday(), 50)));
+    const day = (d: string) => page.locator(`.shorashim-calendar [data-day="${d}"] button`);
+    const show = async (d: string) => {
+      for (let i = 0; i < 14 && !(await day(d).isVisible()); i++) await page.locator('.shorashim-calendar .rdp-button_next').click();
+    };
+    await fakeBackend(page, { booked: [{ stayType: 'bride_day', checkIn: addDays(friday, -1) }] });
+    await page.goto('/#bride-page');
+    const booking = page.locator('#booking');
+    await booking.evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+    await booking.locator('[data-stay-type="bride_day"]').click();
+    await page.locator('#booking .booking-bar-dates summary').click();
+    await show(friday);
+    await expect(day(friday), 'the Friday package arrives at 15:00 on Thursday, during the prep day').toBeDisabled();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await fakeBackend(page, { booked: [{ stayType: 'bride_friday', checkIn: friday }] });
+    await openBar(page);
+    await page.locator('#booking .booking-bar-dates summary').click();
+    await show(friday);
+    await expect(day(friday), 'a couple arrives at 15:00 after the 11:00 departure and its cleaning').toBeEnabled();
+    await expect(day(addDays(friday, -1)), 'the night before is the package\'s').toBeDisabled();
+  });
+
+  test('the hours the guest reads: 08:00–16:00, 15:00, 12:00 and 11:00; never 06:00, 15:30, 17:30 or 13:00', async ({ page }) => {
+    await fakeBackend(page);
+    await page.goto('/#bride-page');
+    const faq = page.locator('.bridal-practical');
+    await faq.getByText('מתי מגיעים ומתי יוצאים?').click();
+    for (const text of ['יום התארגנות בלבד: 08:00–16:00', 'כניסה ב־15:00 ביום שלפני ויציאה ב־16:00 ביום האירוע', 'יציאה עד 12:00 למחרת החתונה', 'ויציאה ב־11:00 ביום החתונה', 'אין מסלול של יום התארגנות בלבד']) {
+      await expect(faq, text).toContainText(text);
+    }
+    const text = await page.locator('body').innerText();
+    for (const old of ['06:00', '15:30', '17:30', '13:00']) expect(text, `the bride page still says ${old}`).not.toContain(old);
+    await page.goto('/');
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('shorashim:show-faq')));
+    const home = page.locator('#faq');
+    await home.getByRole('button', { name: 'חתונה ביום שישי או בערב חג?' }).click();
+    await expect(home).toContainText('הגעה 15:00 ביום שלפני · יציאה 11:00 ביום החתונה');
+    await home.getByRole('button', { name: 'מהם זמני הכניסה והיציאה באירוח רגיל?' }).click();
+    await expect(home).toContainText('בכפוף להגעת האורחים הבאים');
+  });
+
+  test('the terms state the new hours and the Friday packages, in both languages', async ({ page }) => {
+    await page.goto('/terms/');
+    const he = await page.locator('main').innerText();
+    for (const text of ['יום כלה: 08:00–16:00', 'הגעה ב-15:00 ביום שלפני ויציאה ב-16:00 ביום האירוע', 'יציאה ב-12:00', 'לילה לפני + התארגנות בשישי: הגעה ב-15:00 ביום שלפני ויציאה ב-11:00 ביום החתונה', 'ואין מסלול של יום כלה בלבד']) {
+      expect(he, text).toContain(text);
+    }
+    for (const old of ['06:00', '15:30', '17:30', '13:00']) expect(he, `the Hebrew terms still say ${old}`).not.toContain(old);
+    await page.goto('/en/terms/');
+    const en = await page.locator('main').innerText();
+    for (const text of ['Bride day: 08:00–16:00', 'leave 12:00', 'Night before + Friday preparation: arrive 15:00 the day before, leave 11:00 on the wedding day', 'there is no bride-day-only package']) {
+      expect(en, text).toContain(text);
+    }
+    for (const old of ['06:00', '15:30', '17:30', '13:00']) expect(en, `the English terms still say ${old}`).not.toContain(old);
+  });
+
+  test('the snapshot: occupied time from column F; without it, or empty, the busy time stands in; the page reads A1:F2', () => {
+    const now = Date.now();
+    const at = new Date(now - 60_000).toISOString();
+    const busy = '2027-02-01T15:00/2027-02-02T14:00';
+    const occupied = '2027-02-01T15:00/2027-02-02T11:00';
+    const withF = availabilityFromRow(['2027-01-01', '2027-12-31', at, '2027-02-01', busy, occupied], now);
+    expect(withF.busy).toEqual([{ start: '2027-02-01T15:00', end: '2027-02-02T14:00' }]);
+    expect(withF.occupied).toEqual([{ start: '2027-02-01T15:00', end: '2027-02-02T11:00' }]);
+    expect([...withF.blocked]).toEqual(['2027-02-01']);
+    expect(availabilityFromRow(['2027-01-01', '2027-12-31', at, '2027-02-01', busy], now).occupied, 'no column F: the busy time').toEqual(withF.busy);
+    expect(availabilityFromRow(['2027-01-01', '2027-12-31', at, '2027-02-01', busy, ''], now).occupied, 'an empty column F: the busy time').toEqual(withF.busy);
+    expect(availabilityFromRow(['2027-01-01', '2027-12-31', at, '2027-02-01'], now).occupied, 'a snapshot from before the spans: its nights').toEqual([{ start: '2027-02-01T15:00', end: '2027-02-02T11:00' }]);
+    expect(() => availabilityFromRow(['2027-01-01', '2027-12-31', new Date(now - 3_600_000).toISOString(), ''], now)).toThrow('stale');
+    for (const file of ['src/data/bookingConfig.ts', 'tests/e2e/lib/env.ts']) {
+      expect(fs.readFileSync(file, 'utf8'), `${file} reads the snapshot's six columns`).toContain('range=A1:F2');
+    }
+  });
+});

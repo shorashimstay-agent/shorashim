@@ -267,10 +267,12 @@ export const webApp = (cfg: BackendConfig) => ({
   decideUrl: (id: string, sig = sign(cfg, id)) => `${cfg.webAppUrl}?action=decide&id=${encodeURIComponent(id)}&sig=${sig}`,
 });
 
-export async function snapshot(cfg: BackendConfig): Promise<{ from: string; to: string; generatedAt: string; blocked: string[] }> {
+/** The public snapshot's data row (A–F): the dates, the blocked nights, and the busy and occupied spans as `start/end` texts. */
+export async function snapshot(cfg: BackendConfig): Promise<{ from: string; to: string; generatedAt: string; blocked: string[]; busy: string[]; occupied: string[] }> {
   const csv = await timed('gviz snapshot', async () => (await fetch(snapshotCsvUrl(cfg))).text());
   const cells = csv.split('\n')[1].split('","').map((c) => c.replace(/^"|"$/g, ''));
-  return { from: cells[0], to: cells[1], generatedAt: cells[2], blocked: cells[3] ? cells[3].split(',') : [] };
+  const list = (cell: string | undefined) => (cell ? cell.split(',') : []);
+  return { from: cells[0], to: cells[1], generatedAt: cells[2], blocked: list(cells[3]), busy: list(cells[4]), occupied: list(cells[5]) };
 }
 
 // ---- Dates (Israel-local calendar dates as YYYY-MM-DD)

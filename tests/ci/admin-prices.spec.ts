@@ -3,7 +3,8 @@
 // total, the preview, conflicts before saving, a stale save, and the form with the keyboard open.
 // The staging suite (tests/e2e/console.spec.ts, O14) covers the same against the real backend.
 import { expect, test, type Page } from '@playwright/test';
-import { addDays, buildPriceList, busySpans, spanConflicts, spanEvent, staySpan } from '../../shared/rules.js';
+import { addDays, buildPriceList, busySpans, footprintEvent, occupiedSpans, spanConflicts, stayFootprint, stayTypeAllowed } from '../../shared/rules.js';
+import { regularBrideDays } from '../e2e/lib/brideDates.js';
 import fs from 'node:fs';
 import { FAKE_API } from '../../playwright.ci.config';
 import { openBooking } from '../e2e/lib/site';
@@ -22,7 +23,7 @@ type Booked = { stayType: string; checkIn: string; checkOut?: string };
 async function fakeConsole(page: Page, { stale = false, copiedId = false, badBase = false, base = BASE as Record<string, number>, today = TODAY, booked = [] as Booked[], requests = [] as unknown[], bookings = [] as unknown[], checkDelayMs = 0 } = {}) {
   const TODAY = today;
   const state = { base: { ...base } as Record<string, number>, updates: [DECEMBER] as Update[], saves: [] as unknown[], token: 1, checks: [] as string[] };
-  const bookedEvents = booked.map((b) => spanEvent(staySpan(b.stayType as any, b.checkIn, b.checkOut ?? '')));
+  const bookedEvents = booked.map((b) => footprintEvent(stayFootprint(b.stayType as any, b.checkIn, b.checkOut ?? '')));
   const prices = () => ({
     ok: true, today: TODAY, minimumsEnabled: false, token: `t${state.token}`, updates: state.updates,
     // badBase: perNight typed as "1o50" in the sheet, so the base doesn't read until it is fixed.
@@ -42,14 +43,16 @@ async function fakeConsole(page: Page, { stale = false, copiedId = false, badBas
   await page.route(`${FAKE}**`, async (route) => {
     const req = route.request();
     if (req.method() === 'GET') {
-      // As the real check: by the stay's span when the console names the stay, else every night free.
+      // As the real check: by the stay's footprint when the console names the stay (refusing a package
+      // that does not suit its date), else every night free.
       const url = new URL(req.url());
       state.checks.push(url.search);
       // checkDelayMs: the first availability answer arrives late, after the owner changed the check.
       if (checkDelayMs && state.checks.length === 1) await new Promise((r) => setTimeout(r, checkDelayMs));
       const stayType = url.searchParams.get('stayType');
-      const conflicts = stayType ? spanConflicts(bookedEvents, staySpan(stayType as any, url.searchParams.get('checkIn')!, url.searchParams.get('checkOut') ?? '')) : [];
-      return route.fulfill({ json: { ok: true, free: !conflicts.length, conflicts } });
+      const conflicts = stayType ? spanConflicts(bookedEvents, stayFootprint(stayType as any, url.searchParams.get('checkIn')!, url.searchParams.get('checkOut') ?? '')) : [];
+      const reason = stayType ? stayTypeAllowed(stayType, url.searchParams.get('checkIn')!) : '';
+      return route.fulfill({ json: { ok: true, free: !conflicts.length && !reason, conflicts, ...(reason ? { reason } : {}) } });
     }
     const body = JSON.parse(req.postData() ?? '{}');
     const args = body.args ?? {};
@@ -338,8 +341,8 @@ test('the price check offers the bride packages: the wedding date, the package p
   const out = page.locator('#pc-out');
   await expect(out).toContainText('₪3,800');
   await expect(out).toContainText('2 לילות');
-  await expect(out).toContainText('הגעה 09.12.2026 15:30 · יציאה 11.12.2026 עד 13:00');
-  await expect(out).toContainText('שמור ביומן: 09.12.2026 15:30 עד 11.12.2026 13:00');
+  await expect(out).toContainText('הגעה 09.12.2026 15:00 · יציאה 11.12.2026 עד 12:00');
+  await expect(out).toContainText('שמור ביומן: 09.12.2026 15:00 עד 11.12.2026 12:00');
   await expect(out).toContainText('התאריך פנוי');
   await expect(out).not.toContainText('כולל העדכון שבעריכה');
   expect(state.checks.at(-1)).toBe('?action=check&start=2026-12-09&end=2026-12-11&stayType=bride_combined&checkIn=2026-12-10&checkOut=');
@@ -387,10 +390,10 @@ test('the price check says "by arrangement" without the package row, and refuses
 test('bride combined: the price check matches the booking form for every package', async ({ browser }) => {
   test.setTimeout(420_000);
   const today = israelToday();
-  let D = addDays(today, 60);
-  while ([5, 6].includes(new Date(`${addDays(D, -1)}T12:00:00Z`).getUTCDay())) D = addDays(D, 1);
+  // Four ordinary days (no Friday or holiday eve) from the prep day: the regular packages apply on each.
+  const D = addDays(regularBrideDays(addDays(today, 60), 4), 1);
   const booked: Booked[] = [{ stayType: 'bride_day', checkIn: addDays(D, -1) }];
-  const events = booked.map((b) => spanEvent(staySpan(b.stayType as any, b.checkIn, b.checkOut ?? '')));
+  const events = booked.map((b) => footprintEvent(stayFootprint(b.stayType as any, b.checkIn, b.checkOut ?? '')));
   const cases: [string, string][] = [['bride_combined', D], ['bride_day_wedding_night', D], ['bride_night_day', D], ['bride_day', D], ['bride_combined', addDays(D, 2)], ['wedding_night', D]];
   for (const [type, wedding] of cases) {
     // The form, on the site with the fixture prices.
@@ -401,10 +404,10 @@ test('bride combined: the price check matches the booking form for every package
       const from = today;
       if (url.searchParams.get('action') === 'check') {
         const st = url.searchParams.get('stayType');
-        const conflicts = st ? spanConflicts(events, staySpan(st as any, url.searchParams.get('checkIn')!, url.searchParams.get('checkOut') ?? '')) : [];
-        return route.fulfill({ json: { ok: true, free: !conflicts.length, conflicts, from, to: addDays(from, 366), blocked: [], busy: busySpans(events, from, addDays(from, 366)) } });
+        const conflicts = st ? spanConflicts(events, stayFootprint(st as any, url.searchParams.get('checkIn')!, url.searchParams.get('checkOut') ?? '')) : [];
+        return route.fulfill({ json: { ok: true, free: !conflicts.length, conflicts, from, to: addDays(from, 366), blocked: [], busy: busySpans(events, from, addDays(from, 366)), occupied: occupiedSpans(events, from, addDays(from, 366)) } });
       }
-      return route.fulfill({ json: { ok: true, from, to: addDays(from, 365), blocked: [], busy: busySpans(events, from, addDays(from, 365)) } });
+      return route.fulfill({ json: { ok: true, from, to: addDays(from, 365), blocked: [], busy: busySpans(events, from, addDays(from, 365)), occupied: occupiedSpans(events, from, addDays(from, 365)) } });
     });
     // A wedding night is on the home page's form; the bride packages on the bride page's.
     if (type === 'wedding_night') await openBooking(site);
@@ -463,7 +466,7 @@ test('a stale availability answer for an earlier package choice is dropped', asy
   await expect(page.locator('#pc-avail'), 'the late answer for the 10th does not overwrite the 20th').toHaveText('התאריך פנוי');
 });
 
-test('a combined request shows its wedding date and two nights; over held nights, the phone booking does not offer it', async ({ page }) => {
+test('a combined request shows its wedding date and two nights; over held nights, the phone booking offers only the packages arriving that morning', async ({ page }) => {
   const D = '2026-12-10';
   const request = {
     id: 'req-combined', ref: 'SH-CI001', holding: true, holdUntil: new Date(Date.now() + 20 * 3600000).toISOString(), stayType: 'bride_combined',
@@ -477,7 +480,9 @@ test('a combined request shows its wedding date and two nights; over held nights
   await expect(card).toContainText('2 לילות');
   await expect(card).toContainText('5 משתתפי יום');
   await expect(card).toContainText('לילה לפני + יום התארגנות + ליל כלולות');
-  // Over the nights it holds, the console offers a phone booking of a bride package, never the combined one.
+  // Over the nights it holds, the console offers a phone booking of a bride package arriving on the
+  // wedding morning (a prep day may follow another); every package arriving at 15:00 the day before
+  // takes the held night.
   await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
   await page.locator('#block-start').click();
   const day = async (date: string) => {
@@ -488,8 +493,12 @@ test('a combined request shows its wedding date and two nights; over held nights
   await (await day('2026-12-09')).click();
   await (await day('2026-12-11')).click();
   await page.locator('[data-block="continue-phone"]').click();
-  await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_night_day"]')).toBeVisible();
-  await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_combined"]')).toHaveCount(0);
+  await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_day"]')).toBeVisible();
+  await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_day"]'), 'the first that fits is chosen').toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_day_wedding_night"]')).toBeVisible();
+  for (const type of ['bride_night_day', 'bride_combined', 'couple', 'bride_friday', 'bride_friday_wedding_night']) {
+    await expect(page.locator(`#block-panel [data-choice="stayType"][data-value="${type}"]`), `${type} can't fit over a held night`).toHaveCount(0);
+  }
   // The ordinary phone booking, over free nights, does offer it.
   await page.locator('[data-block="back"]').click();
   await page.locator('[data-block="cancel"]').click();
@@ -499,4 +508,71 @@ test('a combined request shows its wedding date and two nights; over held nights
   await page.locator('[data-block="continue"]').click();
   await page.locator('#block-panel [data-choice="kind"]', { hasText: 'הזמנה ידנית' }).click();
   await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_combined"]')).toBeVisible();
+});
+
+// P2: the Friday packages in the console (ClickUp z8r3feb5cv).
+test('the price check offers the Friday packages only for a Friday wedding, priced from their rows, with their hours', async ({ page }) => {
+  const state = await fakeConsole(page, { base: WITH_COMBINED });
+  await openPrices(page);
+  const types = () => page.locator('#prices-check [data-pc-type]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pc-type')));
+  expect(await types(), 'no Friday package without a wedding date').toEqual(['couple', 'bride_day', 'bride_night_day', 'wedding_night', 'bride_day_wedding_night', 'bride_combined']);
+  await checkPackage(page, 'bride_day', '2026-12-11');
+  expect(await types(), 'a Friday: the Friday packages replace the regular bride ones').toEqual(['couple', 'wedding_night', 'bride_friday', 'bride_friday_wedding_night']);
+  await expect(page.locator('[data-pc-type="bride_friday"]'), 'the prep day became the Friday package').toHaveAttribute('aria-pressed', 'true');
+  const out = page.locator('#pc-out');
+  await expect(out).toContainText('₪2,650', { timeout: 10_000 });
+  await expect(out).toContainText('הגעה 10.12.2026 15:00 · יציאה 11.12.2026 11:00');
+  await expect(out).not.toContainText('אין כניסה נוספת');
+  expect(state.checks.at(-1)).toBe('?action=check&start=2026-12-10&end=2026-12-12&stayType=bride_friday&checkIn=2026-12-11&checkOut=');
+  await page.locator('[data-pc-type="bride_friday_wedding_night"]').click();
+  await expect(out).toContainText('₪3,800');
+  await expect(out).toContainText('הגעה 10.12.2026 15:00 · יציאה 12.12.2026 עד 12:00');
+  // Back to a Wednesday: the regular counterpart.
+  await page.locator('#pc-wedding').fill('2026-12-16');
+  await page.locator('#pc-wedding').blur();
+  await expect(page.locator('[data-pc-type="bride_combined"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-pc-type="bride_day"]').click();
+  await expect(out).toContainText('התארגנות 16.12.2026 08:00–16:00');
+  await expect(out).toContainText('· אין כניסה נוספת באותו יום');
+});
+
+test('the base prices say which rows also price a Friday package', async ({ page }) => {
+  await fakeConsole(page, { base: WITH_COMBINED });
+  await openPrices(page);
+  await expect(page.locator('#pb-bride_night_day-friday')).toHaveText('מתמחר גם את מסלול שישי');
+  await expect(page.locator('#pb-bride_combined-friday')).toHaveText('מתמחר גם את מסלול שישי');
+  await expect(page.locator('[id$="-friday"]')).toHaveCount(2);
+});
+
+test('the manual booking offers the Friday packages only for a Friday wedding; over a held Friday it says none fits', async ({ page }) => {
+  const held = {
+    id: 'req-thu', ref: 'SH-CI002', holding: true, holdUntil: new Date(Date.now() + 20 * 3600000).toISOString(), stayType: 'couple',
+    stayLabel: 'אירוח זוגי בוטיק', checkIn: '2026-12-10', checkOut: '2026-12-11', start: '2026-12-10', end: '2026-12-11', nights: 1,
+    held: ['2026-12-10'], adults: 2, participants: 0, name: 'זוג בדיקה', phone: '0501234567', email: '', notes: '', estimate: 1200, conflicts: [],
+  };
+  await fakeConsole(page, { base: WITH_COMBINED, requests: [held] });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
+  const day = async (date: string) => {
+    const cell = page.locator(`[data-date="${date}"]`);
+    for (let i = 0; i < 14 && !(await cell.count()); i++) await page.getByRole('button', { name: 'החודש הבא' }).click();
+    return cell;
+  };
+  const choices = () => page.locator('#block-panel [data-choice="stayType"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-value')));
+  // Free nights for a Friday wedding (11.12.2026): the couple stay, the wedding night and the Friday packages.
+  await page.locator('#block-start').click();
+  await (await day('2026-12-17')).click();
+  await (await day('2026-12-19')).click();
+  await page.locator('[data-block="continue"]').click();
+  await page.locator('#block-panel [data-choice="kind"]', { hasText: 'הזמנה ידנית' }).click();
+  expect(await choices(), 'a Friday wedding (18.12.2026): the Friday packages only').toEqual(['couple', 'wedding_night', 'bride_friday', 'bride_friday_wedding_night']);
+  await page.locator('[data-block="back"]').click();
+  await page.locator('[data-block="cancel"]').click();
+  // Over the held Thursday night, for a Friday wedding: nothing arriving that morning can be booked on a Friday.
+  await page.locator('#block-start').click();
+  await (await day('2026-12-10')).click();
+  await (await day('2026-12-12')).click();
+  await page.locator('[data-block="continue-phone"]').click();
+  await expect(page.locator('#bf-stay-none')).toHaveText('אין מסלול כלה פנוי בתאריך הזה.');
+  expect(await choices()).toEqual([]);
 });

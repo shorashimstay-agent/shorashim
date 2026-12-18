@@ -10,31 +10,41 @@ A Google Apps Script web app in the `shorashimstay@gmail.com` account. It powers
 | **שורשים – בקשות** | Website requests waiting for approval (⏳) | Yes, for 24 hours after the request |
 | **שורשים – ערוצים** | Bookings imported from Booking.com / Airbnb (not connected yet) | Yes |
 
-Each booking is an all-day event from the check-in date to the check-out date. Google Calendar's own end date is exclusive, so an event on 20–23 September blocks the nights of the 20th, 21st and 22nd. A timed event (for example a cleaning from 09:00 to 17:00) blocks every night whose stay window, 15:00 to 11:00 the next day, it overlaps.
+Each booking is an all-day event from the check-in date to the check-out date. Google Calendar's own end date is exclusive, so an event on 20–23 September blocks the nights of the 20th, 21st and 22nd. A timed event (for example a repair from 09:00 to 17:00) occupies its times, with cleaning after it.
 
-### What clashes: spans, not nights
+### What clashes: footprints, not nights
 
-Availability is worked out in time. Every stay occupies a **span** (`staySpan` in `shared/rules.js`), and two stays clash exactly when their spans overlap. The bride packages' hours come from the owner (ClickUp `z8r3fdvdp6`, 18.10.2026):
+Availability is worked out in time. Every stay has a **footprint** (`stayFootprint` in `shared/rules.js`): its **guest span**, when its guests are in the house (`staySpan`, from the one hours table `STAY_HOURS`, read by `stayHours`), and the **closed zones** around it, in which no guest may be. Two stays clash when a guest span of one overlaps the other's guest span or one of its closed zones; closed zones may overlap each other. The hours are the owner's and Saray's of 16–17.12.2026 (ClickUp `z8r3feb5cv`):
 
-| Stay on date D | Occupies | Calendar event (the nights it keeps from guests) · nights stayed |
+| Stay for wedding date W (couple stays: from check-in) | Guest span | Calendar event (the nights it keeps) · nights stayed |
 |---|---|---|
 | Couple stay | 15:00 on check-in → 11:00 on check-out | check-in → check-out · all |
-| Wedding night | 15:00 → 13:00 the next day | D → D+1 · 1 |
-| Prep day only (`bride_day`) | 08:00 → 16:00 on D | D-1 → D+1 · 0 |
-| Night before + prep day (`bride_night_day`) | 17:30 on D-1 → 16:00 on D | D-1 → D+1 · 1 |
-| Prep day + wedding night (`bride_day_wedding_night`) | 08:00 on D → 13:00 on D+1 | D-1 → D+1 · 1 |
-| Combined package (`bride_combined`: night before + prep day + wedding night; ClickUp `z8r3fe82ff`, 29.11.2026) | 15:30 on D-1 → 13:00 on D+1 | D-1 → D+1 · 2 |
+| Wedding night | 15:00 → 12:00 the next day | W → W+1 · 1 |
+| Prep day only (`bride_day`) | 08:00 → 16:00 on W | W-1 → W+1 · 0 |
+| Night before + prep day (`bride_night_day`) | 15:00 on W-1 → 16:00 on W | W-1 → W+1 · 1 |
+| Prep day + wedding night (`bride_day_wedding_night`) | 08:00 on W → 12:00 on W+1 | W-1 → W+1 · 1 |
+| Combined package (`bride_combined`; ClickUp `z8r3fe82ff`) | 15:00 on W-1 → 12:00 on W+1 | W-1 → W+1 · 2 |
+| Friday package (`bride_friday`) | 15:00 on W-1 → 11:00 on W | W-1 → W+1 · 1 |
+| Friday package + wedding night (`bride_friday_wedding_night`) | 15:00 on W-1 → 12:00 on W+1 | W-1 → W+1 · 2 |
 | Closings, holds, channel and manual all-day events | their nights, as a couple stay | as entered |
 
-Preparation can also start at 06:00 on a Friday by arrangement. Nothing chooses that automatically; an earlier start changes no clash, since anything before 08:00 is a night's stay that ends at 11:00 or later.
+The closed zones:
 
-That gives the owner's rules in both booking orders. No guest can sleep the night before a prep day (their stay ends after 08:00). No couple can check in on a prep day's evening (15:00 is before 16:00). Another bride can check in at 17:30 for the next day, or prepare the next morning; the combined package, which arrives at 15:30, can't follow a prep day while the house is held until 16:00 (it can follow stays that leave that morning, at 11:00 or 13:00). Nobody can prepare the morning after a wedding night (13:00 is after 08:00). A prep day + wedding night keeps the night before free of guests without counting or charging it as a night.
+1. **Cleaning**: 3 hours (`CLEANING_MINUTES`) after every departure, raw events included.
+2. **The hold before a prep morning** (`bride_day`, `bride_day_wedding_night`): from 16:00 the day before (`PREP_HOLD_FROM`) to 08:00.
+3. **The rest of a prep day** (`bride_day`, `bride_night_day`): from the 16:00 departure to midnight, so nobody else checks in that day. Not on a Friday or holiday eve.
+
+So consecutive prep days fit (one ends at 16:00, the next one's hold starts at 16:00), a couple leaving at 11:00 fits before a prep day the next morning, a 15:00 arrival fits after a 12:00 departure, and nobody arrives on a prep day or prepares the morning after a wedding night. A raw event ending at 13:00 is cleaned until 16:00, so a 15:00 arrival that day is refused.
+
+**Fridays and holiday eves** (`fridayRules`: a Friday, or one of `HOLIDAY_EVES`, the eves of the seven yom-tov days, a list checked against the Hebrew calendar by a test that fails as a reminder before it runs out): a wedding then books one of the two Friday packages, and only them (`stayTypeAllowed`: a regular bride package is refused with `friday_package`, a Friday package on another day with `not_friday`, by the request, the console and the live check alike). They are priced from the `bride_night_day` and `bride_combined` rows (`PRICE_ROW_OF`); the prices sheet has no rows of its own for them. A booking of a regular package made on a Friday under the earlier hours keeps its own hours, without the closure.
+
+Nothing is stored per booking: every event is read under these rules. The extra protection a guest was promised under the old hours (a 13:00 departure) is the owner's internal note on the booking card, not a system change.
 
 A bride package's event covers the nights it keeps from guests, so the owner's calendar shows them taken. Its `nights` (`stayNights`) are the nights the guest actually stays, which is what the console, the admin sheet and the messages show, and the sheet's arrival and departure are the stay's own hours.
 
-Stored stays carry their `request` JSON (`stayType`, `checkIn`, `checkOut`), and the backend works out their span from it together with the event's current dates (`storedSpan`, `itemSpanEvent_`). If the owner moves an event in Google Calendar, the stay moves with it; if she stretches it, the stay also keeps every night of the event. Cancelling or declining a stay frees exactly its own time. In the console, a phone booking of a bride package is entered over the night before and the wedding night, as on the website. If those nights clash, it can still be offered, and the server checks it by its hours (not the combined package: no stay that holds one of its nights leaves before its 15:30 arrival).
+Stored stays carry their `request` JSON (`stayType`, `checkIn`, `checkOut`), and the backend works out their footprint from it together with the event's current dates (`storedFootprint`, `itemSpanEvent_`). If the owner moves an event in Google Calendar, the stay moves with it; if she stretches it, the stay also keeps every night of the event. Cancelling or declining a stay frees exactly its own time. In the console, a phone booking of a bride package is entered over the night before and the wedding night, as on the website. If those nights show as held, only a package arriving on the wedding morning is offered (`bride_day`, `bride_day_wedding_night`: a prep day may follow another one), and the server checks it.
 
-The **blocked nights** the site and the snapshot carry are the nights a couple stay cannot take. They are exactly what they were before the spans for every package, so a page from before the spans stays correct. The **busy spans** (`busy`) are what the site uses to tell which package fits which date.
+The **blocked nights** the site and the snapshot carry are the nights a couple stay cannot take, by the same footprints (`blockedNights`): pages from before the spans and channel feeds read them. The **busy spans** (`busy`: guest spans and closed zones) and the **occupied spans** (`occupied`: guest spans only) are what the site uses to tell which package fits which date (`footprintFits`). A page from before the footprints reads `busy` alone, which is more cautious, never less.
 
 ## Google Drive folder
 
@@ -44,13 +54,13 @@ Everything for the site lives in the Drive folder **shorashim-webpage** of the S
 |---|---|---|
 | **Shorashim Booking** (Apps Script) | Private | The booking backend |
 | **שורשים – ניהול הזמנות** | Private | Tabs בקשות / הזמנות / ערוצים mirroring the calendars, with approve/decline |
-| **שורשים – זמינות לאתר** | Anyone with the link (view) | A header row, then from, to, generatedAt, blocked nights and busy spans (`start/end` local times, comma-separated). Dates and times only, no guest details |
+| **שורשים – זמינות לאתר** | Anyone with the link (view) | A header row, then from, to, generatedAt, blocked nights, busy spans and occupied spans (A–F; `start/end` local times, comma-separated). Dates and times only, no guest details |
 
 The availability data is a separate file on purpose. The public file contains nothing but dates, so no sharing or publishing mistake can expose the guest details in the admin sheet. **Never share the admin sheet.**
 
 The website reads the availability sheet's CSV export first, because Google answers it in well under a second. A cold call to the web app often takes 10 seconds or more. If the sheet is unreachable or its data is older than 30 minutes, the site asks the web app directly. The server re-checks every request, so stale availability can't cause a double booking.
 
-Before the website opens or sends a request, it runs the **live check**: `GET ?action=check&start=YYYY-MM-DD&end=YYYY-MM-DD&stayType=…&checkIn=…&checkOut=…`. `[start, end)` are the stay's nights (`stayRange`, at most 14, inside the booking window), and the answer is for the stay's span. Without `stayType`, as pages from before the spans ask, it is for the nights as a couple stay. It answers `{ ok, free, conflicts, from, to, blocked, busy }`, where `blocked` and `busy` cover a window of ±44 days, which the site uses for the calendar and to offer up to 3 nearby stays. It is public and read-only: it never expires or deletes anything. All checks share one read of the calendars per 30 seconds (`CHECK_CACHE_SECONDS`), and checks that arrive while a read is running answer from the last copy, so steady traffic costs about 8,600 UrlFetch calls a day, against the account's 20,000. This is best effort, not a hard cap: the cache has no atomic claim. `?action=availability` has the same limits. Every booking change this backend makes clears that copy, so new requests show at once. An edit made directly in Google Calendar shows within 30 seconds. After a failed read, checks answer `server_error` for 10 seconds without retrying, and the site never shows a failed check as free.
+Before the website opens or sends a request, it runs the **live check**: `GET ?action=check&start=YYYY-MM-DD&end=YYYY-MM-DD&stayType=…&checkIn=…&checkOut=…`. `[start, end)` are the stay's nights (`stayRange`, at most 14, inside the booking window), and the answer is for the stay's footprint; a bride package that does not suit its wedding date is answered `free: false` with `reason` (`friday_package` or `not_friday`). Without `stayType`, as pages from before the spans ask, it is for the nights as a couple stay. It answers `{ ok, free, conflicts, from, to, blocked, busy, occupied }`, where `blocked`, `busy` and `occupied` cover a window of ±44 days, which the site uses for the calendar and to offer up to 3 nearby stays. It is public and read-only: it never expires or deletes anything. All checks share one read of the calendars per 30 seconds (`CHECK_CACHE_SECONDS`), and checks that arrive while a read is running answer from the last copy, so steady traffic costs about 8,600 UrlFetch calls a day, against the account's 20,000. This is best effort, not a hard cap: the cache has no atomic claim. `?action=availability` has the same limits. Every booking change this backend makes clears that copy, so new requests show at once. An edit made directly in Google Calendar shows within 30 seconds. After a failed read, checks answer `server_error` for 10 seconds without retrying, and the site never shows a failed check as free.
 
 Both spreadsheets are rewritten after every request or decision, whenever a booking calendar changes, and on a timer. Apps Script calendar change triggers only work on an account's primary calendar, and the booking calendars are secondary calendars. So `setup` falls back to a timer every 5 minutes, and Saray's own edits in Google Calendar reach the sheet and the website within about 5 minutes. The timer also lets expired holds drop out.
 

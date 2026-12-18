@@ -22,15 +22,16 @@ import {
   webApp,
 } from './lib/backend';
 import { e2e, pricesCsvUrl, runId, runTag, staging as cfg } from './lib/env';
-import { checkPriceList, estimatePrice } from '../../shared/rules.js';
+import { checkPriceList, estimatePrice, fridayRules } from '../../shared/rules.js';
+import { regularBrideDate } from './lib/brideDates.js';
 import { parseCsv } from '../../src/lib/csv';
 import { openBooking, recaptchaToken } from './lib/site';
 import { fileBase, stableRef } from './lib/slots';
 
 const api = webApp(cfg);
 
-// Scenario nights from this file's window (tests/e2e/lib/windows.js): a base 150–190 days after the run
-// date, fixed per run; slot 10 (O16) ends by base + 54, a night before booking.spec.ts's window. Data
+// Scenario nights from this file's window (tests/e2e/lib/windows.js): a base 150–186 days after the run
+// date, fixed per run; slot 10 (O16) ends by base + 58, a night before booking.spec.ts's window. Data
 // is removed once per run, by the global teardown.
 const base = fileBase('console.spec.ts');
 const LAST_SLOT = 10;
@@ -45,7 +46,7 @@ const early = (i: number) => {
 };
 // The last slot's nights (and O16's check two days after its wedding) end at least a night before
 // booking.spec.ts's first.
-if (addDays(slot(LAST_SLOT), 4) >= fileBase('booking.spec.ts')) throw new Error('console.spec.ts runs into booking.spec.ts\'s window');
+if (addDays(slot(LAST_SLOT), 8) >= fileBase('booking.spec.ts')) throw new Error('console.spec.ts runs into booking.spec.ts\'s window');
 const guestName = (who: string) => `${runTag} ${who}`;
 
 /** A pending website request, as createRequest_ stores it, without going through reCAPTCHA. */
@@ -650,7 +651,9 @@ test('O16: the price check prices the combined package by its wedding date, and 
   const cell = parseCsv(await (await page.request.get(pricesCsvUrl(cfg))).text())[0]?.[0];
   const list = cell ? checkPriceList(JSON.parse(cell)) : null;
   const expected = list && list.ok && typeof list.list.base.bride_combined === 'number' ? `₪${list.list.base.bride_combined.toLocaleString('en-US')}` : 'מחיר בתיאום אישי';
-  const wedding = addDays(slot(10), 1);
+  // The wedding and the date checked two days later are ordinary days (no Friday or holiday eve:
+  // the combined package is a regular one; tests/e2e/lib/brideDates.js).
+  const wedding = regularBrideDate(addDays(slot(10), 1), (d) => !fridayRules(addDays(d, 2)));
   const name = guestName('משולב טלפוני');
   const booked = await api.console('block', { args: { kind: 'phone', start: addDays(wedding, -1), end: addDays(wedding, 1), stayType: 'bride_combined', name, phone: randomPhone(), email: '', adults: 2, price: 0 } });
   expect(booked, JSON.stringify(booked)).toMatchObject({ ok: true });
@@ -666,7 +669,7 @@ test('O16: the price check prices the combined package by its wedding date, and 
   await check(wedding);
   await expect(page.locator('#pc-out')).toContainText(expected);
   await expect(page.locator('#pc-avail'), 'the date just booked by phone').toHaveText('התאריך תפוס');
-  // Two days later it fits: it arrives at 15:30 after the booked one leaves at 13:00.
+  // Two days later it fits: it arrives at 15:00 after the booked one leaves at 12:00 and is cleaned.
   await check(addDays(wedding, 2));
   await expect(page.locator('#pc-avail')).toHaveText('התאריך פנוי');
 });

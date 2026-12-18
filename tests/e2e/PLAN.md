@@ -103,7 +103,9 @@ The account addresses and token paths live in the project's git-ignored `.env` (
 **A — Availability**
 - A1 `[UI]`: the date picker marks exactly the nights the backend reports as blocked (checked
   against a fixture: a manual block the suite adds to the staging הזמנות calendar).
-- A2: the public snapshot CSV matches the web app, and its `generatedAt` is less than 15 minutes old.
+- A2: the public snapshot CSV matches the web app, and its `generatedAt` is less than 15 minutes old;
+  its columns E (busy: the block's nights and 3 hours of cleaning) and F (occupied: the nights alone)
+  are there, and the web app's `occupied` holds the block's nights.
 - A3: a manual block added to הזמנות shows up in the web app at once, and in the snapshot within
   about 90s (this checks the calendar-change trigger).
 
@@ -167,7 +169,7 @@ console (O9); emails sent before that open this page, so it stays covered.
 - G7: hold expiry: a fixture request with `createdAt` 25h ago no longer blocks, availability marks
   it ⌛ expired, and it can still be approved while its nights are free.
 - G8: wedding stay (`bride_day` on day D) holds D-1 → D+1, two nights, and the request carries the day participants chosen in the form.
-- G18: the combined package (`bride_combined`, ClickUp `z8r3fe82ff`) through the real form: its event is D-1 → D+1, its request carries two nights, 5 day participants and its own price; by its span a couple on the night before and a prep day the day before clash, a prep day two days before and a couple from the day after fit; in the reverse order a stored prep day the day before makes it taken.
+- G18: the combined package (`bride_combined`, ClickUp `z8r3fe82ff`) through the real form: its event is D-1 → D+1, its request carries two nights, 5 day participants and its own price, and its texts give 15:00 the day before and 12:00 the day after; by its footprint a couple on the night before and a prep day the day before clash, a prep day two days before and a couple from the day after (15:00) fit; in the reverse order a stored prep day the day before makes it taken. Its dates are ordinary days (`tests/e2e/lib/brideDates.js`).
 - G9: requests are priced from the prices the web app is given, not from code. The suite builds the
   test site with its test price list (`tests/e2e/fixtures/prices.json`, a published list) and pins
   the staging web app to it (signed `testSetPrices`). G9 swaps in a changed list, checks `diag`
@@ -183,12 +185,20 @@ console (O9); emails sent before that open this page, so it stays covered.
 - G11: `bride_day_wedding_night` on day D is one night from 08:00 (its event D-1 → D+1 keeps the
   night before from guests; `nights` is 1), carries 3
   overnight guests and 5 day participants, is priced at its own test price, and its owner text gives
-  the 08:00 arrival, the 13:00 departure and the night before kept free. Couples cannot take D-1 or
+  the 08:00 arrival, the 12:00 departure and the night before kept free (no 06:00). Couples cannot take D-1 or
   D; a prep day on D-1 still fits. The live check sees the hold at once. Approved, it is a booking
   over the same night (the console lists D-1 and D as held); cancelled from the console it frees them.
-- G14: a prep day on D is followed by another bride's night before + prep day for D+1 (check-in 17:30
-  on D), while a couple stay on the night of D is refused by its span. Both approve; cancelling the
-  first frees only its own time (the night before it), not the second bride's.
+- G14: consecutive prep days: a prep day on D and another on D+1 (its hold starts at 16:00 on D, when
+  the first ends) are both accepted; a night before + prep day for D+1 (arriving at 15:00 on D) and a
+  couple stay on the night of D are refused. Both approve; cancelling the first frees only its own
+  time (a couple leaving on D's morning fits again), not the second bride's hold on D's evening. D and
+  D+1 are ordinary days in slot 14 (`g14Prep`).
+- G19: a Friday wedding (the Friday on or after slot 17 + 1): an older page's `bride_night_day` is
+  refused with `errors.stayType === 'friday_package'` (and the live check says `reason:
+  'friday_package'`); `bride_friday` holds Thursday 15:00 → Friday 11:00 over the event Thursday →
+  Saturday, at the `bride_night_day` test price; a couple arriving Friday at 15:00 is free by
+  `?action=check`, a Thursday prep day is not, and only Thursday's night shows as blocked. Approved,
+  its summary email lists 15:00 and 11:00 with no price; then cancelled.
 - G17: minimum nights and changed prices on the request path: with a pinned list holding a minimum,
   a one-night request below it gets `price_changed` with the minimum from a page that sends
   `pricingV2`, and `invalid` on `checkOut` from one that doesn't; a request whose shown price differs
