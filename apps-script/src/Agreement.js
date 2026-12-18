@@ -22,8 +22,8 @@ var AGREEMENT_LIST_MAX = 100;
 var AGREEMENT_TEST_FILES = 'agreement:testFiles';
 
 // The package lines of the template, in order. Offsets are days from the wedding date (entry, exit);
-// `stayTypes` are the booking types that tick the line. A regular bride package for a wedding on a
-// Friday or holiday eve (fridayRules) ticks the Friday line it stands for (AGREEMENT_FRIDAY).
+// `stayTypes` are the booking types that tick the line: the Friday lines only the Friday packages. An
+// older regular package booked for a Friday or holiday eve keeps its own line and hours (P2 plan §12.3).
 var AGREEMENT_LINES = [
   { key: 'wedding_night', label: 'ליל כלולות', inDay: 0, outDay: 1, stayTypes: ['wedding_night'] },
   { key: 'bride_day', label: 'התארגנות כלה', inDay: 0, outDay: 0, stayTypes: ['bride_day'] },
@@ -33,7 +33,6 @@ var AGREEMENT_LINES = [
   { key: 'bride_friday', label: 'התארגנות ביום שישי', inDay: -1, outDay: 0, stayTypes: ['bride_friday'] },
   { key: 'bride_friday_wedding_night', label: 'התארגנות ביום שישי וליל כלולות', inDay: -1, outDay: 1, stayTypes: ['bride_friday_wedding_night'] },
 ];
-var AGREEMENT_FRIDAY = { bride_day: 'bride_friday', bride_night_day: 'bride_friday', bride_day_wedding_night: 'bride_friday_wedding_night', bride_combined: 'bride_friday_wedding_night' };
 
 // States: from which a new document may be created, which are "open" at SignWell, and which end.
 var AGREEMENT_CAN_SEND = ['none', 'failed', 'cancelled', 'declined', 'expired'];
@@ -79,20 +78,13 @@ function agreementLine_(key) {
 }
 
 /**
- * The line a booking ticks: its stay type's own, or for a wedding on a Friday or holiday eve
- * (fridayRules) the Friday line when the rules have it. A couple stay, or an unknown type, has none.
+ * The line a booking ticks: its stay type's own (the Friday packages their Friday lines; an older
+ * regular package on a Friday or holiday eve its own line, with its own hours). A couple stay, or an
+ * unknown type, has none. `wedding` and `hours` are kept for callers.
  */
 function agreementLineFor_(stayType, wedding, hours) {
-  var friday = AGREEMENT_FRIDAY[stayType];
-  if (friday && fridayRules(String(wedding || '')) && hours && hours[friday]) return friday;
   for (var i = 0; i < AGREEMENT_LINES.length; i++) if (AGREEMENT_LINES[i].stayTypes.indexOf(stayType) >= 0) return AGREEMENT_LINES[i].key;
   return null;
-}
-
-/** 0 = Sunday … 6 = Saturday, for a yyyy-MM-dd date (calendar arithmetic, no time zone). */
-function weekdayOf_(date) {
-  var p = date.split('-').map(Number);
-  return new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();
 }
 
 /**
