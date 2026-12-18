@@ -463,7 +463,7 @@ function agreementSend_(id, args) {
     var replacing = args.newAgreement === true && a.state === 'completed' && a.hash !== hash;
     if (AGREEMENT_CAN_SEND.indexOf(a.state) < 0 && !replacing) return null;
     if (a.state === 'failed' && a.docId) leftover = a.docId;
-    var next = { state: 'sending', since: Date.now(), nonce: nonce, hash: hash, issued: issued, previous: replacing ? { docId: a.docId, signedFileId: a.signedFileId, signedAt: a.signedAt, earlierFiles: ((a.previous && a.previous.earlierFiles) || []).concat(a.previous && a.previous.signedFileId ? [a.previous.signedFileId] : []).slice(-5) } : a.previous || null };
+    var next = { state: 'sending', since: Date.now(), nonce: nonce, hash: hash, issued: issued, previous: replacing || a.signedFileId ? { docId: a.docId, signedFileId: a.signedFileId, signedAt: a.signedAt, earlierFiles: ((a.previous && a.previous.earlierFiles) || []).concat(a.previous && a.previous.signedFileId ? [a.previous.signedFileId] : []).slice(-5) } : a.previous || null };
     return next;
   });
   if (!claim.ok) return claim.error === 'not_found' ? claim : { ok: false, error: 'already', agreement: agreementPublic_(claim.agreement || { state: 'none' }) };
@@ -545,7 +545,7 @@ function agreementReady_(id, docId, doc, d, item) {
     a.docId = docId;
     return agreementSet_(a, 'waiting', { sentAt: new Date().toISOString() });
   });
-  if (!won.ok) return won.agreement ? agreementSentAnswer_(won.agreement, docId, d) : { ok: true, state: 'unknown' };
+  if (!won.ok) return won.agreement ? agreementSentAnswer_(won.agreement, docId, d) : { ok: false, error: 'changed_while_sending' };
   var url = signwellSigningUrl_(doc);
   var invite = 'whatsapp_pending';
   if (d && d.email) invite = agreementInviteEmail_(d, url) ? 'emailed' : 'email_failed';
@@ -568,7 +568,7 @@ function agreementReady_(id, docId, doc, d, item) {
  */
 function agreementSentAnswer_(a, docId, d) {
   var out = { ok: true, state: a.state, invite: a.invite || '' };
-  if (d && a.invite !== 'emailed' && ['waiting', 'viewed'].indexOf(a.state) >= 0) {
+  if (d && (a.invite === 'whatsapp_pending' || a.invite === 'email_failed') && ['waiting', 'viewed'].indexOf(a.state) >= 0) {
     try {
       var got = signwellGet_(docId);
       var url = got.code === 200 ? signwellSigningUrl_(got.json) : '';
@@ -642,14 +642,16 @@ function agreementSignatureFont_(body, name, font) {
   }
 }
 
-/** Deletes a Drive file for good (not to the trash: it holds guest details). Never throws. */
+/** Deletes a Drive file for good (not to the trash: it holds guest details). Never throws; true when gone. */
 function agreementDeleteForever_(fileId) {
   try {
     var res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId), { method: 'delete', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
     if (res.getResponseCode() >= 300 && res.getResponseCode() !== 404) throw new Error('drive ' + res.getResponseCode());
+    return true;
   } catch (e) {
     console.error('filled agreement not deleted', e);
     logEvent_('agreement.draft_left', { fileId: fileId }, 'system');
+    return false;
   }
 }
 
@@ -724,7 +726,7 @@ function agreementSignedPdfFile_(id) {
 function agreementOnBookingCancelled_(props) {
   var a = agreementOf_(props, Date.now());
   if (!a.docId) return;
-  if (AGREEMENT_OPEN.indexOf(a.state) >= 0) agreementDeleteDoc_(a.docId, props.ref || '');
+  if (AGREEMENT_OPEN.indexOf(a.state) >= 0 || a.state === 'failed') agreementDeleteDoc_(a.docId, props.ref || '');
   else if (a.state === 'completing' || a.state === 'signed_pdf_pending') {
     agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: a.docId, ref: props.ref || '' });
     agreementAlert_('הזמנה ' + (props.ref || '') + ' בוטלה אחרי שההסכם נחתם; העותק החתום יישמר בבוקר.');
@@ -786,6 +788,7 @@ function agreementApply_(doc, type) {
       var savedBefore = a && a.previous && a.previous.docId === docId && a.previous.signedFileId;
       if (!savedBefore && agreementClaimOnce_('agreement:savedOrphan:' + docId)) {
         var fileId = agreementSaveSigned_(docId, String(meta.ref || ''));
+        if (!fileId) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: String(meta.ref || '') });
         agreementAlert_('הסכם חתום התקבל להזמנה ' + (meta.ref || '') + ' שכבר אינה פעילה' + (fileId ? '; העותק נשמר.' : '; שמירת העותק נכשלה.'));
       }
     } else if (['Draft', 'Created', 'Sent', 'Pending'].indexOf(doc.status) >= 0) {
@@ -822,6 +825,7 @@ function agreementApply_(doc, type) {
       // Signed just as the owner cancelled it: keep the signed copy on the record and tell the owner.
       if (!a.signedFileId && agreementClaimOnce_('agreement:savedOrphan:' + docId)) {
         var kept = agreementSaveSigned_(docId, String(props.ref || ''));
+        if (!kept) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: String(props.ref || '') });
         if (kept) agreementCas_(id, function (x) {
           if (x.docId !== docId || x.signedFileId) return null;
           x.signedFileId = kept;
@@ -892,9 +896,14 @@ function agreementSaveSigned_(docId, ref) {
       r = { code: 0 };
     }
     if (r.code === 200 && r.bytes) {
-      var blob = r.bytes.setName('הסכם חתום ' + ref + '.pdf');
-      var file = DriveApp.getFolderById(agreementConfig_().folderId).createFile(blob);
-      return file.getId();
+      try {
+        var blob = r.bytes.setName('הסכם חתום ' + ref + '.pdf');
+        return DriveApp.getFolderById(agreementConfig_().folderId).createFile(blob).getId();
+      } catch (driveErr) {
+        console.error('signed copy not saved', driveErr);
+        logEvent_('agreement.save_failed', { ref: ref, message: logMessage_(driveErr) }, 'system');
+        return '';
+      }
     }
   }
   return '';
@@ -983,8 +992,7 @@ function testAgreement_(body) {
       if (signwellDelete_(String(d)).done) out.docs++;
     });
     (body.fileIds || []).forEach(function (f) {
-      agreementDeleteForever_(String(f));
-      out.files++;
+      if (agreementDeleteForever_(String(f))) out.files++;
     });
     return { ok: true, purged: out };
   }
