@@ -53,7 +53,7 @@ export default defineConfig({
     { name: 'teardown', testMatch: 'global.teardown.ts' },
     {
       name: 'staging',
-      testMatch: ['a11y.spec.ts', 'booking.spec.ts', 'console.spec.ts', 'eventlog.spec.ts', 'agreement.spec.ts'],
+      testMatch: ['a11y.spec.ts', 'booking.spec.ts', 'console.spec.ts', 'eventlog.spec.ts', 'agreement.spec.ts', 'gtcheck.spec.ts'],
       dependencies: ['setup'],
       // A saved "decline" keeps the cookie banner away (tests/e2e/lib/consent.ts).
       use: { baseURL: `http://localhost:${PORT}`, storageState: consentState([`http://localhost:${PORT}`]) },
