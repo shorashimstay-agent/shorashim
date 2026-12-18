@@ -2091,7 +2091,8 @@
     if (!box) return;
     var list = bookings.filter(function (b) { return AGR_ATTENTION[b.agreement]; });
     box.innerHTML = list.length ? '<h3 class="tag">הסכמי כלה שממתינים (' + list.length + ')</h3><ul class="list">' + list.map(function (b) {
-      return bookingItem(b).replace('</li>', '<p class="what">הסכם: ' + esc(AGR_ATTENTION[b.agreement]) + '</p></li>');
+      // A slim line: the booking's own controls stay in the main list.
+      return '<li class="item" data-booking-ref="' + esc(b.ref) + '">' + dateTile(b.stay ? b.stay.start.slice(0, 10) : b.start) + '<div><p class="who">' + esc(b.name || b.title || '') + '</p><p class="what">הסכם: ' + esc(AGR_ATTENTION[b.agreement]) + '</p></div></li>';
     }).join('') + '</ul>' : '';
   }
   function agrError(code) {
@@ -2240,7 +2241,8 @@
       agrRun('agreementSend', { requestId: requestId(), wedding: g.wedding || undefined, entryTime: fix.entryTime, exitTime: fix.exitTime, newAgreement: g.newAgreement || undefined }, function (res, g) {
         g.preview = null;
         if (res.ok) {
-          g.msg = res.state === 'sending' ? 'ההסכם נוצר וממתין לאישור SignWell. רעננו בעוד דקה.'
+          g.msg = res.state === 'cancelled' ? 'ההסכם בוטל בזמן השליחה.'
+            : res.state === 'sending' ? 'ההסכם נוצר וממתין לאישור SignWell. רעננו בעוד דקה.'
             : res.invite === 'emailed' ? 'ההסכם נשלח והקישור נשלח במייל.'
             : res.whatsapp ? 'ההסכם נוצר. שלחו את הקישור בוואטסאפ.'
             : 'ההסכם נוצר. אם הקישור לא נשלח, השתמשו ב"קישור חתימה מחדש".';

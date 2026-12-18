@@ -525,6 +525,10 @@ test('D15: every Drive and Docs call in the agreement takes an ID from the confi
   // the one place that opens a stored ID is agreementOwnFile_, which checks the folder
   assert.equal([...src.matchAll(/DriveApp\.getFileById\(String\(fileId\)\)/g)].length, 1);
   assert.match(src, /function agreementOwnFile_\(fileId\)[\s\S]*?parents\.next\(\)\.getId\(\) === folderId/);
+  // the Drive v3 delete: the draft copy agreementPdf_ made, or a purge entry agreementOwnFile_ accepted
+  const deletes = [...src.matchAll(/agreementDeleteForever_\(([^)]*)\)/g)].map((m) => m[1]).filter((a) => a !== 'fileId');
+  assert.deepEqual(deletes, ['docId', 'f']);
+  assert.match(src, /if \(agreementOwnFile_\(f\) && agreementDeleteForever_\(f\)\)/);
 });
 
 test('a delete is never blind: when SignWell can’t be read, nothing is deleted and the delete waits', () => {

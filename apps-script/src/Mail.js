@@ -53,7 +53,7 @@ function sendMail_(options) {
   var html = String(options.htmlBody || '');
   var text = String(options.body || '');
   if (redact) {
-    html = html.split(redact).join('[link]');
+    html = html.split(redact).join('[link]').split(esc_(redact)).join('[link]');
     text = text.split(redact).join('[link]');
   }
   captureRecord_(MAILBOX_PREFIX, {
