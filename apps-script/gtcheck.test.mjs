@@ -72,7 +72,11 @@ function load({ config = {}, now = MONDAY } = {}) {
   const PropertiesService = {
     getScriptProperties: () => ({
       getProperty: (key) => (props.has(key) ? props.get(key) : null),
-      setProperty: (key, value) => props.set(key, String(value)),
+      // Apps Script refuses a value over 9 KB (UTF-8).
+      setProperty: (key, value) => {
+        if (Buffer.byteLength(String(value), 'utf8') > 9 * 1024) throw new Error('Argument too large: value');
+        props.set(key, String(value));
+      },
       deleteProperty: (key) => props.delete(key),
     }),
   };
@@ -256,7 +260,7 @@ test('a failed listing is never deletions: an incident after two failed runs, on
   const units = Object.keys(env.state().units).length;
   env.drive.failList = true;
   env.clock.now += DAY;
-  assert.equal(env.ctx.gtCheckRun_({}).error, 'read_failed');
+  assert.equal(env.ctx.gtCheckRun_({}).error, 'failed');
   assert.equal(env.mails.length, 1, 'one failed run: no email');
   assert.equal(Object.keys(env.state().units).length, units, 'the state is kept');
   env.clock.now += DAY;
@@ -376,6 +380,14 @@ test('the bot: behind by the 26-hour rule only with a fresh status; a stale stat
   // Not checked (stale status): the open bot item is kept, not resolved.
   failing.clock.now += DAY;
   assert.equal(failing.ctx.gtCheckRun_({}).open.length, 1);
+  // Quiet: no Sunday reminder for it alone, and its end is no news either.
+  failing.clock.now = SUNDAY + 7 * DAY;
+  failing.ctx.gtCheckRun_({});
+  assert.equal(failing.mails.length, 1, 'no reminder for a quiet item');
+  report(failing, failing.clock.now + DAY - 60000, { state: 'ok', syncedAt: new Date(failing.clock.now + DAY - 120000).toISOString() });
+  failing.clock.now += DAY;
+  assert.equal(failing.ctx.gtCheckRun_({}).open.length, 0);
+  assert.equal(failing.mails.length, 1, 'its resolution sends nothing');
 });
 
 test('the lease: a run that finds one held exits busy, and never takes the booking locks', () => {
@@ -399,12 +411,113 @@ test('a real run with many differences keeps the stored state under 8 KB of UTF-
   assert.ok(Buffer.byteLength(env.props.get('gtCheckState'), 'utf8') <= 8000);
 });
 
-test('the state is saved only after the email went out', () => {
+test('an error inside the evaluation (the mail quota) is a failure: state kept, the incident email on the second day', () => {
   const env = load();
-  env.ctx.MailApp.sendEmail = () => { throw new Error('quota'); };
-  assert.throws(() => env.ctx.gtCheckRun_({}), /quota/);
-  assert.equal(env.props.has('gtCheckState'), false);
+  env.ctx.gtCheckRun_({});
+  const units = env.state().units;
+  setDoc(env, 'hours-and-packages', lateBrideDay);
+  const sent = env.ctx.MailApp.sendEmail;
+  let quota = true;
+  env.ctx.MailApp.sendEmail = (o) => { if (quota) throw new Error('Service invoked too many times'); sent(o); };
+  env.clock.now += DAY;
+  assert.deepEqual({ ...env.ctx.gtCheckRun_({}) }, { ok: false, error: 'failed', mailed: false });
+  assert.deepEqual(env.state().units, units, 'the state is kept: the new difference is not recorded without its email');
+  assert.equal(env.state().failures, 1);
   assert.equal(env.props.has('gtCheckRunningUntil'), false);
+  // A parser or Drive error the next day: the second failure in a row sends the incident email.
+  quota = false;
+  env.ctx.gtParseExport = () => { throw new Error('parser'); };
+  env.clock.now += DAY;
+  assert.equal(env.ctx.gtCheckRun_({}).mailed, true);
+  assert.equal(env.mails.at(-1).subject, 'מקור אמת: הבדיקה היומית נכשלת');
+  assert.equal(env.ctx.gtCheckForConsole_().ok, false);
+  // Recovered: the difference is reported now, with the recovery.
+  vm.runInContext(fs.readFileSync(path.join(here, '../shared/gt-map.js'), 'utf8').replace(/^export /gm, ''), env.ctx);
+  env.clock.now += DAY;
+  const back = env.ctx.gtCheckRun_({});
+  assert.equal(back.ok, true);
+  assert.equal(back.baseline, false);
+  assert.match(env.mails.at(-1).body, /הבדיקה היומית חזרה לפעול[\s\S]*STAY_HOURS\.bride_day\.out · 17:00 → 16:00/);
+});
+
+test('a failed first run leaves no baseline behind it: the next good run is the baseline', () => {
+  for (const fail of ['listing', 'mail']) {
+    const env = load();
+    if (fail === 'listing') env.drive.failList = true;
+    const sent = env.ctx.MailApp.sendEmail;
+    if (fail === 'mail') env.ctx.MailApp.sendEmail = () => { throw new Error('quota'); };
+    assert.equal(env.ctx.gtCheckRun_({}).ok, false);
+    assert.ok(env.state().lastRunAt && !env.state().lastOkAt);
+    env.drive.failList = false;
+    env.ctx.MailApp.sendEmail = sent;
+    env.clock.now += DAY;
+    const good = env.ctx.gtCheckRun_({});
+    assert.equal(good.baseline, true, fail);
+    assert.equal(env.mails.length, 1);
+    assert.match(env.mails[0].subject, /בדיקה ראשונה/);
+    assert.doesNotMatch(env.mails[0].body, /חדש ·|השתנה/, 'no flood of "new"');
+  }
+});
+
+test('an empty guest-facing folder, or Docs with no facts, is a failed read, never mass deletions', () => {
+  for (const empty of ['no Docs', 'no facts']) {
+    const env = load();
+    env.ctx.gtCheckRun_({});
+    const before = env.props.get('gtCheckState');
+    if (empty === 'no Docs') env.drive.folders.guestFolder001 = [];
+    else for (const id of Object.keys(env.drive.docs)) if (/^guestDoc/.test(id)) env.drive.docs[id] = '# ריק\n\nאין כאן כלום.\n';
+    env.clock.now += DAY;
+    assert.equal(env.ctx.gtCheckRun_({}).error, 'failed', empty);
+    assert.equal(env.mails.length, 1, `${empty}: no email after one failure`);
+    const after = env.state();
+    assert.deepEqual(after.units, JSON.parse(before).units, `${empty}: every unit kept`);
+    assert.deepEqual(after.open, {});
+    assert.equal(after.failures, 1);
+  }
+});
+
+test('the state fits the 9 KB property: forty internal Docs with long names lose their names, not their hashes', () => {
+  const env = load();
+  env.drive.folders.internalFold01 = Array.from({ length: 45 }, (_, i) => ({ id: `internalDoc${String(i).padStart(20, '0')}`, name: 'מסמך פנימי עם שם ארוך מאוד שמגיע לארבעים תווים'.slice(0, 40) + i, mimeType: DOC, version: '1' }));
+  for (const f of env.drive.folders.internalFold01) env.drive.docs[f.id] = `# ${f.name}\n`;
+  setDoc(env, 'hours-and-packages', (t) => t.replace(/(\d\d):00/g, (m, h) => `${String((Number(h) + 1) % 24).padStart(2, '0')}:00`));
+  const run = env.ctx.gtCheckRun_({});
+  assert.equal(run.ok, true);
+  const text = env.props.get('gtCheckState');
+  assert.ok(Buffer.byteLength(text, 'utf8') <= 8000, String(Buffer.byteLength(text, 'utf8')));
+  const st = JSON.parse(text);
+  const docs = Object.keys(st.units).filter((k) => k.startsWith('doc:'));
+  assert.ok(docs.length >= 39 && docs.length <= 41, `the walk stops at 40 Docs: ${docs.length}`);
+  assert.ok(docs.every((k) => st.units[k].h), 'every hash kept');
+  assert.ok(docs.some((k) => !st.units[k].n), 'names dropped until it fits');
+  assert.equal(env.mails.length, 1);
+});
+
+test('a state that cannot fit fails the run before any email', () => {
+  const env = load();
+  // Hundreds of facts the registry does not know: their units alone are over the limit.
+  const many = Array.from({ length: 260 }, (_, i) => `### G-ZZZ-${String(i % 100).padStart(2, '0')} \\| עובדה\n\nטקסט ${i}.\n`).join('\n');
+  setDoc(env, 'house-rules-and-property', (t) => t + '\n' + many.replace(/G-ZZZ-/g, (m, off) => `G-Z${'ABCDEFGHIJ'[Math.floor(off / 4000) % 10]}${'ABCDEFGHIJ'[Math.floor(off / 400) % 10]}-`));
+  const run = env.ctx.gtCheckRun_({});
+  assert.equal(run.error, 'failed');
+  assert.equal(env.mails.length, 0, 'no email from a run whose state could not be stored');
+  assert.ok(Buffer.byteLength(env.props.get('gtCheckState'), 'utf8') <= 9 * 1024);
+  assert.throws(() => env.ctx.gtFitState_({ v: 1, open: {}, unread: {}, units: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`G-XX-${i}`, { h: 'abcdefgh', d: 'abcdefgh' }])) }), /state too large/);
+});
+
+test('the lease is released only while it is still this run\'s', () => {
+  const env = load();
+  const real = env.ctx.gtLoadMap_;
+  env.ctx.gtLoadMap_ = () => { env.props.set('gtCheckRunningUntil', String(MONDAY + 999999)); return real(); };
+  env.ctx.gtCheckRun_({});
+  assert.equal(env.props.get('gtCheckRunningUntil'), String(MONDAY + 999999), 'a newer run\'s lease is left alone');
+});
+
+test('the same fact ID in two Docs is a difference', () => {
+  const env = load();
+  setDoc(env, 'prices-and-booking', (t) => `${t}\n\n### G-HRS-01 \\| שעות לינה רגילה\n\nהכניסה מ־15:00, והיציאה עד 11:00.\n`);
+  const run = env.ctx.gtCheckRun_({});
+  assert.deepEqual([...run.open.map((o) => o.s)], ['G-HRS-01 · שעות לינה רגילה · folder · פעם אחת → פעמיים']);
 });
 
 test('a weekly reminder on Sunday only while differences are open', () => {

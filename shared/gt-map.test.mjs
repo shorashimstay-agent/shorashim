@@ -93,6 +93,11 @@ test('the package-hours table equals STAY_HOURS under the normalisation', () => 
   assert.deepEqual(gtCompareHours({ ...table, header: ['package', 'arrive'] }, rules.STAY_HOURS).map((m) => m.consumer), ['STAY_HOURS']);
 });
 
+test('every GT_CONST_ROOTS name is an `export var` of rules.js (a global on the backend)', () => {
+  const text = source('shared/rules.js');
+  for (const root of GT_CONST_ROOTS) assert.match(text, new RegExp(`^export var ${root} =`, 'm'), root);
+});
+
 test('every const is under GT_CONST_ROOTS, resolves, renders as its token, and the token is a value', () => {
   for (const [id, fact] of Object.entries(GT_MAP.facts)) {
     for (const c of fact.consts ?? []) {
@@ -178,6 +183,11 @@ test('a difference has a stable key', () => {
   assert.equal(gtMismatchKey(m), gtMismatchKey({ ...m, kind: 'hours' }));
   assert.notEqual(gtMismatchKey(m), gtMismatchKey({ ...m, actual: '15:30' }));
   assert.match(gtMismatchKey(m), /^[0-9a-f]{8}$/);
+  // A fact's numbers: keyed by the fact, so editing its consumers list does not reopen it.
+  const values = gtCompareFact('G-HRS-09', 'עד 6', GT_MAP, null)[0];
+  const renamed = gtCompareFact('G-HRS-09', 'עד 6', { facts: { 'G-HRS-09': { ...GT_MAP.facts['G-HRS-09'], consumers: ['site'] } } }, null)[0];
+  assert.notEqual(values.consumer, renamed.consumer);
+  assert.equal(gtMismatchKey(values), gtMismatchKey(renamed));
   // An unregistered fact and a missing const are differences of their own.
   assert.equal(gtCompareFact('G-NEW-01', 'x', GT_MAP, roots)[0].kind, 'unregistered');
   const broken = { facts: { 'G-HRS-09': { values: ['5'], consts: [{ path: 'MAX_DAY_PARTICIPANTS', token: '5' }] } } };

@@ -521,7 +521,7 @@ export function gtCompareFact(id, text, map, roots) {
   var values = entry.values || [];
   var drive = gtBeyond_(tokens, values);
   var code = gtBeyond_(values, tokens);
-  if (drive.length || code.length) out.push({ unit: id, kind: 'values', consumer: (entry.consumers || []).join(', ') || 'GT_MAP', expected: drive.join(' ') || '—', actual: code.join(' ') || '—' });
+  if (drive.length || code.length) out.push({ unit: id, kind: 'values', consumer: (entry.consumers || []).join(', ') || 'GT_MAP', ref: 'values', expected: drive.join(' ') || '—', actual: code.join(' ') || '—' });
   if (roots) {
     (entry.consts || []).forEach(function (c) {
       var got = gtResolveConst(c.path, roots);
@@ -571,7 +571,11 @@ export function gtCompareHours(table, stayHours) {
   return out;
 }
 
-/** A difference's stable key: the same unit, consumer and values give the same key on every run. */
+/**
+ * A difference's stable key: the same unit, consumer and values give the same key on every run. A
+ * difference whose consumer is only a list for the reader (a fact's numbers, a missing fact) carries
+ * `ref` instead, so editing the consumers list does not reopen it.
+ */
 export function gtMismatchKey(m) {
-  return gtHash([m.unit, m.consumer, m.expected, m.actual].join('\u0001'));
+  return gtHash([m.unit, m.ref !== undefined ? m.ref : m.consumer, m.expected, m.actual].join('\u0001'));
 }
