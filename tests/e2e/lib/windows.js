@@ -18,6 +18,8 @@
 
 /** The windows, in run order of the files. */
 export const WINDOWS = {
+  // A1: base..base+2; A2: base+3..base+5 and a couple night at base+6.
+  'agreement.spec.ts': { offset: [20, 45], span: [0, 8] },
   // L1: base..base+1; L2: base+10.
   'eventlog.spec.ts': { offset: [60, 90], span: [0, 11] },
   // early(0..3) = base-40..base-10 (O10–O13, each up to +9); slot(0..10) = base..base+50; O16's

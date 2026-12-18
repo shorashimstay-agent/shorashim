@@ -225,6 +225,10 @@ export const webApp = (cfg: BackendConfig) => ({
   },
   consoleLogin: (password: string) => call(cfg, { body: { action: 'console', op: 'login', password } }, notDefault),
   consoleWithToken: (op: string, token: string) => call(cfg, { body: { action: 'console', op, token } }, notDefault),
+  /** Staging only: the bride agreement's test hook (state, a forced SignWell status run as the webhook would, purge; Agreement.js testAgreement_). */
+  agreement: (op: 'state' | 'webhook' | 'purge', extra: Record<string, unknown> = {}) => {
+    return call(cfg, { body: { action: 'testAgreement', op, ...extra, ...testSig(cfg, 'testAgreement') } }, (j) => 'ok' in j);
+  },
   /** Staging only: the event log's test hook (flush, break, repair, fill, status; EventLog.js testEventLog_). */
   eventLog: (op: 'flush' | 'break' | 'repair' | 'fill' | 'status', count?: number) => {
     return call(cfg, { body: { action: 'testEventLog', op, count, ...testSig(cfg, 'testEventLog') } }, (j) => 'status' in j || j.ok === false);
@@ -393,7 +397,7 @@ export async function bookingRows(cfg: BackendConfig): Promise<{ title: string; 
 
 
 /** An email the staging backend recorded instead of sending it (apps-script/src/Mail.js). */
-export type CapturedMail = { to: string; subject: string; text: string; html: string; from: string; replyTo: string; at: string; seq: number };
+export type CapturedMail = { to: string; subject: string; text: string; html: string; from: string; replyTo: string; at: string; seq: number; attachments?: { name: string; size: number }[] };
 
 /**
  * The staging mailbox's messages containing `q` that also pass `match`, oldest first, once there are

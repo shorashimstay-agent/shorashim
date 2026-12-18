@@ -120,6 +120,10 @@ function doPost(e) {
     if (body.action === 'testSetPrices' && validTestSig_(body)) {
       return json_(testSetPrices_(body.file));
     }
+    // Staging only: the bride agreement's test hooks (Agreement.js).
+    if (body.action === 'testAgreement' && validTestSig_(body)) {
+      return json_(testAgreement_(body));
+    }
     if (body.action === 'testEventLog' && validTestSig_(body)) {
       return json_(testEventLog_(body.op, body.count));
     }

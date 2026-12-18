@@ -886,3 +886,40 @@ function agreementConsoleCall_(body) {
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Staging test hooks (validTestSig_): the suite's view of an agreement, a forced SignWell status that
+// runs the webhook's path, and the purge of its documents and files.
+
+function testAgreement_(body) {
+  var id = String(body.id || '');
+  if (body.op === 'state') {
+    var item = findBooking_(id);
+    if (!item) return { ok: false, error: 'not_found' };
+    var a = agreementOf_(eventProps_(item), Date.now());
+    return { ok: true, state: a.state, invite: a.invite || '', hasDoc: !!a.docId, hasHash: !!a.hash, issued: a.issued || null, signedFileId: a.signedFileId || '', docId: a.docId || '' };
+  }
+  if (body.op === 'webhook') {
+    // As SignWell's webhook would, after its hash check: GET the document (with the forced status) and act.
+    var docId = String(body.docId || '');
+    if (!docId) return { ok: false, error: 'bad_request' };
+    if (body.status) CacheService.getScriptCache().put('signwellTest:' + docId, String(body.status), 3600);
+    var got = signwellGet_(docId);
+    if (got.code !== 200) return { ok: false, error: 'get ' + got.code };
+    agreementApply_(got.json, 'test');
+    return { ok: true };
+  }
+  if (body.op === 'purge') {
+    // The run's SignWell documents and Drive files (signed copies), by the IDs the suite collected.
+    var out = { docs: 0, files: 0 };
+    (body.docIds || []).forEach(function (d) {
+      if (signwellDelete_(String(d)).done) out.docs++;
+    });
+    (body.fileIds || []).forEach(function (f) {
+      agreementDeleteForever_(String(f));
+      out.files++;
+    });
+    return { ok: true, purged: out };
+  }
+  return { ok: false, error: 'bad_request' };
+}

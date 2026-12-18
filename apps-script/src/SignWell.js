@@ -113,7 +113,22 @@ function signwellCreate_(body) {
 }
 
 function signwellGet_(id) {
-  return signwellCall_('get', '/documents/' + encodeURIComponent(id));
+  var r = signwellCall_('get', '/documents/' + encodeURIComponent(id));
+  // Staging only: a status the suite set for this document (Agreement.js testAgreementSignwell_), so
+  // the signed path runs end to end without a person signing in SignWell's page.
+  var forced = signwellTestStatus_(id);
+  if (forced && r.code === 200 && r.json) r.json.status = forced;
+  return r;
+}
+
+/** Staging only: the status the suite forced for a document, or ''. */
+function signwellTestStatus_(id) {
+  if (CONFIG.testHooks !== true) return '';
+  try {
+    return CacheService.getScriptCache().get('signwellTest:' + id) || '';
+  } catch (e) {
+    return '';
+  }
 }
 
 /** DELETE cancels signing and removes the document. Done on 204, and on 404 (already gone). */
@@ -125,6 +140,8 @@ function signwellDelete_(id) {
 
 /** The signed PDF with SignWell's audit page; { code, bytes } on success, 404 while not ready. */
 function signwellCompletedPdf_(id) {
+  // Staging only: a document the suite marked completed has no real signature; a stand-in PDF.
+  if (signwellTestStatus_(id) === 'Completed') return { code: 200, bytes: Utilities.newBlob('%PDF-1.4\n% staging stand-in\n', 'application/pdf', 'signed.pdf') };
   return signwellCall_('get', '/documents/' + encodeURIComponent(id) + '/completed_pdf?url_only=false&audit_page=true', null, true);
 }
 
