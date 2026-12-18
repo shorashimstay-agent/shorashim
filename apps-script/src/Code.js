@@ -567,7 +567,8 @@ function checkDates_(start, end, stay) {
     return sp.end > lo && sp.start < hi;
   };
   var busy = all.busy.filter(inWindow);
-  var occupied = all.occupied.filter(inWindow);
+  // A copy read before the footprints has no occupied list: its busy time stands in (more cautious).
+  var occupied = (all.occupied || all.busy).filter(inWindow);
   var conflicts = fp ? footprintConflicts(busy, occupied, fp) : conflictingNights(blocked, start, end);
   countLogNoise_(conflicts.length || reason ? 'availability.taken' : 'availability.free');
   var out = { ok: true, free: !conflicts.length && !reason, conflicts: conflicts, from: from, to: to, blocked: blocked, busy: busy, occupied: occupied };
