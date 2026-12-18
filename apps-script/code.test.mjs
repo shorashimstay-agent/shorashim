@@ -472,6 +472,10 @@ test('availability carries occupied spans, the snapshot a sixth column, and the 
   const data = ctx.refreshAvailabilitySnapshot_();
   assert.deepEqual(plain(data.busy), [{ start: '2026-11-17T16:00', end: '2026-11-19T00:00' }]);
   assert.deepEqual(plain(data.occupied), [{ start: '2026-11-18T08:00', end: '2026-11-18T16:00' }]);
+  // The Friday-rule dates of the whole window: every Friday (and holiday eve) from today.
+  assert.deepEqual(plain(data.fridayRuleDates).slice(0, 3), ['2026-11-06', '2026-11-13', '2026-11-20']);
+  assert.ok(data.fridayRuleDates.includes('2027-04-21'), 'the eve of Pesach 2027 (a Wednesday)');
+  assert.ok(data.fridayRuleDates.every((d) => d >= data.from && d < data.to));
   assert.deepEqual(plain(written[0]), ['from', 'to', 'generatedAt', 'blocked', 'busy', 'occupied']);
   assert.equal(written[1][4], '2026-11-17T16:00/2026-11-19T00:00');
   assert.equal(written[1][5], '2026-11-18T08:00/2026-11-18T16:00');
