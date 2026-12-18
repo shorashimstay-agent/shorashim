@@ -14,7 +14,7 @@
  */
 
 var TZ = 'Asia/Jerusalem';
-var AVAILABILITY_CACHE_KEY = 'availability:v2';
+var AVAILABILITY_CACHE_KEY = 'availability:v3';
 var PRICES_TAB = 'מחירים';
 var PRICES_LAST_GOOD_KEY = 'pricesLastGood';
 var PRICES_OVERRIDE_KEY = 'pricesOverride';
@@ -312,8 +312,9 @@ function itemRuleEvent_(item) {
 
 /**
  * What an item occupies, for availability: a stored stay (a request, a website or phone booking) by
- * its span (requestSpan), so a bride package holds its hours rather than whole nights; anything else
- * (closings, holds, channel and manual events) as itemRuleEvent_.
+ * its footprint (storedFootprint: its guest span and closed zones), so a bride package holds its
+ * hours rather than whole nights; anything else (closings, holds, channel and manual events) as
+ * itemRuleEvent_, a raw event that gets cleaning after it when read (eventFootprint).
  */
 function itemSpanEvent_(item) {
   var props = eventProps_(item);
@@ -323,7 +324,7 @@ function itemSpanEvent_(item) {
       if (req && STAY_TYPES[req.stayType]) {
         var range = itemRange_(item);
         // From the event's dates as they are now: the owner may have moved it in Google Calendar.
-        return spanEvent(storedSpan(req, range.start, range.end));
+        return footprintEvent(storedFootprint(req, range.start, range.end));
       }
     } catch (ignored) {}
   }
@@ -453,16 +454,26 @@ function markExpired_(item) {
   } catch (ignored) {}
 }
 
-/** The nights a span clashes in (spanConflicts), against everything that blocks now. */
-function conflictsFor_(span, opts) {
-  return spanConflicts(blockingEvents_(span.start.slice(0, 10), addDays(span.end.slice(0, 10), 1), opts), span);
+/** The nights a footprint clashes in (spanConflicts), against everything that blocks now. */
+function conflictsFor_(fp, opts) {
+  var end = fp.end;
+  (fp.closed || []).forEach(function (c) {
+    if (c.end > end) end = c.end;
+  });
+  return spanConflicts(blockingEvents_(fp.start.slice(0, 10), addDays(end.slice(0, 10), 1), opts), fp);
 }
 
-/** What a console closing occupies: a phone booking its stay's span, a block or hold its nights. */
+/** A console closing's guest span: a phone booking its stay's span, a block or hold its nights. */
 function closingSpan_(c) {
-  if (c.kind !== 'phone') return nightsSpan(c.start, c.end);
+  var fp = closingFootprint_(c);
+  return { start: fp.start, end: fp.end };
+}
+
+/** What a console closing occupies: a phone booking its stay's footprint, a block or hold its nights and cleaning. */
+function closingFootprint_(c) {
+  if (c.kind !== 'phone') return eventFootprint({ allDay: true, start: c.start, end: c.end });
   var wedding = STAY_TYPES[c.stayType].wedding;
-  return requestSpan({ stayType: c.stayType, checkIn: wedding ? addDays(c.end, -1) : c.start, checkOut: c.end, start: c.start, end: c.end });
+  return requestFootprint({ stayType: c.stayType, checkIn: wedding ? addDays(c.end, -1) : c.start, checkOut: c.end, start: c.start, end: c.end });
 }
 
 function getAvailability_() {
@@ -474,13 +485,15 @@ function getAvailability_() {
   var holdEnds = [];
   var events = blockingEvents_(from, to, { expireStale: true, holdEnds: holdEnds });
   // blocked: the nights a couple stay cannot take (what pages from before the spans read);
-  // busy: the time taken, from which the page tells which packages fit a date.
+  // busy: the time no new guest may be in (guests and closed zones); occupied: the guests' time. From
+  // the last two the page tells which packages fit a date (footprintFits).
   var result = {
     ok: true,
     from: from,
     to: to,
     blocked: blockedNights(events, from, to),
     busy: busySpans(events, from, to),
+    occupied: occupiedSpans(events, from, to),
     generatedAt: new Date().toISOString(),
   };
   // The timer rebuilds when the first of these holds runs out (mirrorsNeedRefresh_).
@@ -499,7 +512,7 @@ function getAvailability_() {
 // forces a new read), as for ?action=availability. Every booking change this backend makes clears the
 // copy (invalidateAvailability_), so requests show at once; a direct Google Calendar edit shows within
 // the period.
-var CHECK_CACHE_KEY = 'check:v2';
+var CHECK_CACHE_KEY = 'check:v3';
 var CHECK_CACHE_SECONDS = 30;
 var CHECK_GENERATION_KEY = 'check:generation';
 // After a failed calendar read, checks answer server_error for this long without reading again.
@@ -509,13 +522,15 @@ var CHECK_FAILED_SECONDS = 10;
 // happened since it was read (single flight, best effort: the cache has no atomic claim).
 var CHECK_READING_KEY = 'check:reading';
 var CHECK_READING_SECONDS = 15;
-var CHECK_LAST_KEY = 'check:last:v2';
+var CHECK_LAST_KEY = 'check:last:v3';
 var CHECK_LAST_SECONDS = 600;
 
 /**
  * With `stay` ({ stayType, checkIn, checkOut }, from pages that know the spans), the answer is for
- * that stay's span, and [start, end) are the nights it is booked over (stayRange); without it, for
- * the nights [start, end) as a couple stay, as pages from before the spans ask.
+ * that stay's footprint, and [start, end) are the nights it is booked over (stayRange); without it,
+ * for the nights [start, end) as a couple stay, as pages from before the spans ask. A bride package
+ * that does not suit its wedding date (stayTypeAllowed) is not free, with that reason: the bot and
+ * older pages must not call a regular package on a Friday available.
  */
 function checkDates_(start, end, stay) {
   start = String(start || '');
@@ -529,7 +544,8 @@ function checkDates_(start, end, stay) {
   var windowDays = ALTERNATIVE_SEARCH_DAYS + MAX_NIGHTS;
   var from = addDays(start, -windowDays) < today ? today : addDays(start, -windowDays);
   var to = addDays(end, windowDays) > horizonEnd ? horizonEnd : addDays(end, windowDays);
-  var span = null;
+  var fp = null;
+  var reason = '';
   if (stay) {
     var type = STAY_TYPES[String(stay.stayType || '')];
     var checkIn = String(stay.checkIn || '');
@@ -537,7 +553,8 @@ function checkDates_(start, end, stay) {
     if (!type || !isRealDate(checkIn) || (!type.wedding && !isRealDate(checkOut))) return { ok: false, error: 'invalid' };
     var range = stayRange(stay.stayType, checkIn, checkOut);
     if (range.start !== start || range.end !== end) return { ok: false, error: 'invalid' };
-    span = staySpan(stay.stayType, checkIn, checkOut);
+    fp = stayFootprint(stay.stayType, checkIn, checkOut);
+    reason = stayTypeAllowed(stay.stayType, checkIn);
   }
   var all = liveAvailability_(today, horizonEnd);
   if (!all) return { ok: false, error: 'server_error' };
@@ -546,16 +563,20 @@ function checkDates_(start, end, stay) {
   });
   var lo = from + 'T00:00';
   var hi = to + 'T00:00';
-  var busy = all.busy.filter(function (sp) {
+  var inWindow = function (sp) {
     return sp.end > lo && sp.start < hi;
-  });
-  var conflicts = span ? spanConflicts(busy.map(spanEvent), span) : conflictingNights(blocked, start, end);
-  countLogNoise_(conflicts.length ? 'availability.taken' : 'availability.free');
-  return { ok: true, free: !conflicts.length, conflicts: conflicts, from: from, to: to, blocked: blocked, busy: busy };
+  };
+  var busy = all.busy.filter(inWindow);
+  var occupied = all.occupied.filter(inWindow);
+  var conflicts = fp ? footprintConflicts(busy, occupied, fp) : conflictingNights(blocked, start, end);
+  countLogNoise_(conflicts.length || reason ? 'availability.taken' : 'availability.free');
+  var out = { ok: true, free: !conflicts.length && !reason, conflicts: conflicts, from: from, to: to, blocked: blocked, busy: busy, occupied: occupied };
+  if (reason) out.reason = reason;
+  return out;
 }
 
 /**
- * Taken nights and busy spans in [from, to) ({ blocked, busy }), read-only, from a copy at most CHECK_CACHE_SECONDS old; null while the
+ * Taken nights, busy and occupied spans in [from, to) ({ blocked, busy, occupied }), read-only, from a copy at most CHECK_CACHE_SECONDS old; null while the
  * calendars cannot be read (remembered for CHECK_FAILED_SECONDS, so a failing API is not hammered).
  * A copy is stored only if no booking change happened while it was read (CHECK_GENERATION_KEY).
  */
@@ -566,18 +587,19 @@ function liveAvailability_(from, to) {
   var generation = hits[CHECK_GENERATION_KEY] || '';
   if (hits[CHECK_CACHE_KEY]) {
     var copy = JSON.parse(hits[CHECK_CACHE_KEY]);
-    if (copy.from === from && copy.to === to) return { blocked: copy.blocked, busy: copy.busy };
+    if (copy.from === from && copy.to === to) return { blocked: copy.blocked, busy: copy.busy, occupied: copy.occupied };
   }
   if (hits[CHECK_READING_KEY] && hits[CHECK_LAST_KEY]) {
     var last = JSON.parse(hits[CHECK_LAST_KEY]);
-    if (last.from === from && last.to === to && last.generation === generation) return { blocked: last.blocked, busy: last.busy };
+    if (last.from === from && last.to === to && last.generation === generation) return { blocked: last.blocked, busy: last.busy, occupied: last.occupied };
   }
   cache.put(CHECK_READING_KEY, '1', CHECK_READING_SECONDS);
-  var blocked, busy;
+  var blocked, busy, occupied;
   try {
     var events = blockingEvents_(from, to, {});
     blocked = blockedNights(events, from, to);
     busy = busySpans(events, from, to);
+    occupied = occupiedSpans(events, from, to);
   } catch (err) {
     console.warn('live check: calendars unreadable', err);
     cache.remove(CHECK_READING_KEY);
@@ -587,11 +609,11 @@ function liveAvailability_(from, to) {
   }
   cache.remove(CHECK_READING_KEY);
   if ((cache.get(CHECK_GENERATION_KEY) || '') === generation) {
-    var text = JSON.stringify({ from: from, to: to, blocked: blocked, busy: busy });
+    var text = JSON.stringify({ from: from, to: to, blocked: blocked, busy: busy, occupied: occupied });
     cache.put(CHECK_CACHE_KEY, text, CHECK_CACHE_SECONDS);
-    cache.put(CHECK_LAST_KEY, JSON.stringify({ from: from, to: to, blocked: blocked, busy: busy, generation: generation }), CHECK_LAST_SECONDS);
+    cache.put(CHECK_LAST_KEY, JSON.stringify({ from: from, to: to, blocked: blocked, busy: busy, occupied: occupied, generation: generation }), CHECK_LAST_SECONDS);
   }
-  return { blocked: blocked, busy: busy };
+  return { blocked: blocked, busy: busy, occupied: occupied };
 }
 
 // ---------------------------------------------------------------------------
@@ -599,8 +621,9 @@ function liveAvailability_(from, to) {
 // reads it first because it answers in well under a second, while this web app often takes
 // 10+ seconds to start. It holds dates only, never guest details.
 
-// busy (formatSpans) came after blocked; pages from before it read A1:D2 and never see it.
-var SNAPSHOT_COLUMNS = ['from', 'to', 'generatedAt', 'blocked', 'busy'];
+// busy (formatSpans) came after blocked, and occupied after busy (P2); pages from before them read
+// A1:D2 and never see them; pages from before occupied read A–E.
+var SNAPSHOT_COLUMNS = ['from', 'to', 'generatedAt', 'blocked', 'busy', 'occupied'];
 
 function refreshAvailabilitySnapshot_() {
   invalidateAvailability_();
@@ -611,7 +634,7 @@ function refreshAvailabilitySnapshot_() {
   sheet
     .getRange(1, 1, 2, SNAPSHOT_COLUMNS.length)
     .setNumberFormat('@')
-    .setValues([SNAPSHOT_COLUMNS, [data.from, data.to, data.generatedAt, data.blocked.join(','), formatSpans(data.busy)]]);
+    .setValues([SNAPSHOT_COLUMNS, [data.from, data.to, data.generatedAt, data.blocked.join(','), formatSpans(data.busy), formatSpans(data.occupied || [])]]);
   return data;
 }
 
@@ -1436,8 +1459,6 @@ function consoleCall_(body) {
   if (body.op === 'indexRefs') return consoleOnce_('indexRefs', body.args && body.args.requestId, function () {
     return indexRefs_(!(body.args && body.args.dryRun === false));
   });
-  // Read-only: which future stays the new hours rules would change, and any clash (Summary.js).
-  if (body.op === 'hoursReport') return hoursReport_();
   // Logged inside consoleOnce_, so a retry that only replays the stored result is not logged again.
   if (body.op === 'block') return consoleOnce_('block', body.args && body.args.requestId, function () {
     return logConsole_('block', '', closeDates_(body.args || {}));
@@ -1565,7 +1586,7 @@ function consoleOverview_() {
         })
         .map(itemSpanEvent_)
     );
-    r.conflicts = spanConflicts(others, storedSpan(r, r.start, r.end));
+    r.conflicts = spanConflicts(others, storedFootprint(r, r.start, r.end));
   });
   var props = PropertiesService.getScriptProperties();
   return {
@@ -1866,7 +1887,7 @@ function closeDates_(args) {
       var rp = replaced ? eventProps_(replaced) : {};
       if (!replaced || rp.source !== 'console' || rp.kind !== 'hold') return { ok: false, error: 'not_found' };
     }
-    var conflicts = conflictsFor_(closingSpan_(c), { expireStale: true, excludeId: replace || undefined });
+    var conflicts = conflictsFor_(closingFootprint_(c), { expireStale: true, excludeId: replace || undefined });
     if (conflicts.length) return { ok: false, error: 'unavailable', nights: conflicts };
     var ref = c.kind === 'phone' ? newRef_() : '';
     var event = closingEvent_(c, ref, pricing);
@@ -2324,7 +2345,7 @@ function createRequestOnce_(body) {
   var eventId;
   var conflicts;
   try {
-    conflicts = conflictsFor_(requestSpan(req), { expireStale: true });
+    conflicts = conflictsFor_(requestFootprint(req), { expireStale: true });
     mark('conflictCheck');
     if (conflicts.length) return { ok: false, error: 'unavailable', nights: conflicts };
     req.ref = newRef_();
@@ -2435,30 +2456,26 @@ function stayLines_(req, range) {
   // A package with nights after it leaves on the event's last day, at the wedding night's hour.
   var stretchedOut = extra ? 'עזיבה: ' + heDate_(range.end) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (' + nightsWord(stayNights(req.stayType, req.checkIn, '') + extra) + ')' : '';
   var lines = ['סוג האירוח: ' + STAY_TYPES[req.stayType].label];
-  if (req.stayType === 'bride_day_wedding_night') {
-    lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
-    lines.push('הגעה: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + ' (יום החתונה' + (fridayNote_(req.checkIn) ? '; ' + fridayNote_(req.checkIn) : '') + ')');
-    lines.push(stretchedOut || 'עזיבה: ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (למחרת החתונה, לילה אחד)');
-  } else if (req.stayType === 'bride_combined') {
-    lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
-    // Turned combined after the guest had arrived for the night before + prep day: at 17:30.
-    lines.push('הגעה: ' + heDate_(addDays(req.checkIn, -1)) + ' מ-' + (req.switchedAfterStart ? NIGHT_BEFORE_CHECK_IN : COMBINED_CHECK_IN) + ' (יום לפני החתונה)');
-    lines.push(stretchedOut || 'עזיבה: ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT + ' (למחרת החתונה, שני לילות)');
-  } else if (req.stayType === 'bride_night_day') {
-    lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
-    lines.push('הגעה: ' + heDate_(addDays(req.checkIn, -1)) + ' מ-' + NIGHT_BEFORE_CHECK_IN + ' (יום לפני החתונה)');
-    lines.push(stretchedOut || 'עזיבה: ' + heDate_(req.checkIn) + ' עד ' + PREP_GUEST_END + ' (יום החתונה)');
-  } else if (req.stayType === 'bride_day') {
-    lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
-    if (stretchedOut) {
-      lines.push('התארגנות: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + (fridayNote_(req.checkIn) ? ' (' + fridayNote_(req.checkIn) + ')' : ''));
-      lines.push(stretchedOut);
-    } else lines.push('התארגנות: ' + heDate_(req.checkIn) + ' מ-' + PREP_START + ' עד ' + PREP_GUEST_END + (fridayNote_(req.checkIn) ? ' (' + fridayNote_(req.checkIn) + ')' : ''));
-  } else if (STAY_TYPES[req.stayType].wedding) {
-    lines.push('תאריך החתונה: ' + heDate_(req.checkIn));
+  var h = stayHours(req.stayType);
+  if (STAY_TYPES[req.stayType].wedding) {
+    // A bride package's hours from the table (stayHours), counted from the wedding date.
+    var w = req.checkIn;
+    var arrive = heDate_(addDays(w, h.inDay)) + ' מ-' + (req.switchedAfterStart ? NIGHT_BEFORE_CHECK_IN : h.in);
+    var leave = heDate_(addDays(w, h.outDay)) + ' עד ' + h.out;
+    var own = stayNights(req.stayType, w, '');
+    lines.push('תאריך החתונה: ' + heDate_(w));
+    if (req.stayType === 'bride_day') {
+      if (stretchedOut) {
+        lines.push('התארגנות: ' + heDate_(w) + ' מ-' + h.in);
+        lines.push(stretchedOut);
+      } else lines.push('התארגנות: ' + heDate_(w) + ' מ-' + h.in + ' עד ' + h.out);
+    } else {
+      lines.push('הגעה: ' + arrive + ' (' + (h.inDay < 0 ? 'יום לפני החתונה' : 'יום החתונה') + ')');
+      lines.push(stretchedOut || 'עזיבה: ' + leave + ' (' + (h.outDay > 0 ? 'למחרת החתונה, ' + (own === 2 ? 'שני לילות' : nightsWord(own)) : 'יום החתונה') + ')');
+    }
   } else if (req.stayType === 'wedding_night') {
     lines.push('הגעה: ' + heDate_(req.checkIn) + ' לאחר האירוע, בתיאום');
-    lines.push('עזיבה: ' + heDate_(req.checkOut) + ' עד ' + WEDDING_NIGHT_CHECK_OUT);
+    lines.push('עזיבה: ' + heDate_(req.checkOut) + ' עד ' + h.out);
   } else {
     var nights = daysBetween(req.checkIn, req.checkOut);
     lines.push('הגעה: ' + heDate_(req.checkIn) + ' מ-' + hhmm(CHECK_IN_MINUTES));
@@ -2467,11 +2484,6 @@ function stayLines_(req, range) {
   lines.push('מספר אורחים: ' + req.adults);
   if (req.participants) lines.push('משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): ' + req.participants);
   return lines;
-}
-
-/** On a Friday, preparation may also start at PREP_FRIDAY_START, by arrangement ('' on other days). */
-function fridayNote_(date) {
-  return new Date(toDayNumber(date) * 86400000).getUTCDay() === 5 ? 'בשישי אפשר גם מ-' + PREP_FRIDAY_START + ' בתיאום' : '';
 }
 
 /** The request event's properties: the request, its state, and the campaign tag when there is one. */
@@ -2488,11 +2500,14 @@ function requestProps_(req, campaign, createdAt) {
 function ownerLines_(req, campaign, priceNote) {
   var lines = stayLines_(req);
   if (STAY_TYPES[req.stayType].wedding) {
-    var span = requestSpan(req);
-    var held = 'שמור ביומן: ' + heDate_(span.start.slice(0, 10)) + ' ' + span.start.slice(11) + ' עד ' + heDate_(span.end.slice(0, 10)) + ' ' + span.end.slice(11);
-    // A preparation from 08:00 keeps the night before free of guests; it is not one of the stay's nights.
-    // The night before + prep day and the combined package sleep there that night.
-    if (req.stayType !== 'bride_night_day' && req.stayType !== 'bride_combined') held += ' · הלילה שלפני חסום ללינה (לא נספר כלילה)';
+    var fp = requestFootprint(req);
+    var held = 'שמור ביומן: ' + heDate_(fp.start.slice(0, 10)) + ' ' + fp.start.slice(11) + ' עד ' + heDate_(fp.end.slice(0, 10)) + ' ' + fp.end.slice(11);
+    // A preparation from 08:00 keeps the night before free of guests (from 16:00); it is not one of the
+    // stay's nights. The packages with the night before sleep there that night.
+    if (NIGHT_BEFORE_PACKAGES.indexOf(req.stayType) === -1) held += ' · הלילה שלפני חסום ללינה (לא נספר כלילה)';
+    // On an ordinary day, nobody else checks in after a prep day (the closure; none on a Friday or eve).
+    var closure = addDays(req.checkIn, 1) + 'T00:00';
+    if (fp.closed.some(function (c) { return c.end === closure && c.start === fp.end; })) held += ' · אין כניסה נוספת ביום ההתארגנות';
     lines.push(held);
   }
   lines.push('הערכת מחיר: ' + (req.estimate ? '₪' + Number(req.estimate).toLocaleString('en-US') : 'לא חושבה (אין מחירים זמינים) — לתמחר ידנית'));
@@ -2526,14 +2541,15 @@ function stayDatesShort_(req, range) {
   var extra = range ? derivedNights(req, range) : 0;
   if (range) req = requestAtEvent(req, range);
   var out = extra ? ' · יציאה ' + heDate_(range.end) + ' עד ' + WEDDING_NIGHT_CHECK_OUT : '';
-  if (req.stayType === 'bride_day_wedding_night') {
-    return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(req.checkIn) + ' ' + PREP_START + (out || ' · יציאה ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT);
+  var h = stayHours(req.stayType);
+  var w = req.checkIn;
+  if (req.stayType === 'bride_day') return 'חתונה ' + heDate_(w) + out;
+  if (STAY_TYPES[req.stayType].wedding) {
+    var arrive = ' · הגעה ' + heDate_(addDays(w, h.inDay)) + ' ' + (req.switchedAfterStart ? NIGHT_BEFORE_CHECK_IN : h.in);
+    // The night before + prep day leaves on the wedding day, which the line already names.
+    var leave = req.stayType === 'bride_night_day' ? '' : ' · יציאה ' + heDate_(addDays(w, h.outDay)) + ' עד ' + h.out;
+    return 'חתונה ' + heDate_(w) + arrive + (out || leave);
   }
-  if (req.stayType === 'bride_night_day') return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(addDays(req.checkIn, -1)) + ' ' + NIGHT_BEFORE_CHECK_IN + out;
-  if (req.stayType === 'bride_combined') {
-    return 'חתונה ' + heDate_(req.checkIn) + ' · הגעה ' + heDate_(addDays(req.checkIn, -1)) + ' ' + (req.switchedAfterStart ? NIGHT_BEFORE_CHECK_IN : COMBINED_CHECK_IN) + (out || ' · יציאה ' + heDate_(addDays(req.checkIn, 1)) + ' עד ' + WEDDING_NIGHT_CHECK_OUT);
-  }
-  if (STAY_TYPES[req.stayType].wedding) return 'חתונה ' + heDate_(req.checkIn) + out;
   return heDate_(req.checkIn) + '–' + heDate_(req.checkOut);
 }
 
@@ -2626,7 +2642,7 @@ function decisionState_(id, sig) {
     ref: req.ref,
     lines: ownerLines_(req, campaignOf_(ev.getTag('campaign'))),
     expired: ev.getTag('status') !== 'pending' || !isHoldActive(ev.getTag('createdAt'), Date.now()),
-    conflicts: conflictsFor_(requestSpan(req), { excludeId: id }).map(heDate_),
+    conflicts: conflictsFor_(requestFootprint(req), { excludeId: id }).map(heDate_),
   };
 }
 
@@ -2785,7 +2801,7 @@ function decideOnce_(action, id, agreedPrice) {
       return { ok: true, result: 'declined', whatsapp: declineLink, ref: req.ref, start: req.start, end: req.end, nights: req.nights };
     }
 
-    var conflicts = conflictsFor_(requestSpan(req), { excludeId: id });
+    var conflicts = conflictsFor_(requestFootprint(req), { excludeId: id });
     if (conflicts.length) return { ok: false, error: 'unavailable', nights: conflicts.map(heDate_) };
 
     var booking = {

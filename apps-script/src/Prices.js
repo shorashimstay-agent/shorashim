@@ -166,7 +166,7 @@ function describeChanges_(before, after) {
   var a = index((before && before.rows) || []);
   var b = index((after && after.rows) || []);
   var name = function (k) {
-    return PRICE_KEY_NAMES_HE[k] || k;
+    return priceKeyNameWithFriday_(k);
   };
   Object.keys(b.base).forEach(function (k) {
     if (a.base[k] !== b.base[k]) lines.push(name(k) + ': ' + (a.base[k] || '—') + ' ← ' + (b.base[k] || '—'));
@@ -193,6 +193,18 @@ var PRICE_KEY_NAMES_HE = {
   wedding_night: 'ליל כלולות', bride_day_wedding_night: 'יום התארגנות + ליל כלולות',
   bride_combined: 'המסלול המשולב של שני לילות',
 };
+
+/**
+ * A base key's name for the owner's notices; a row that also prices a Friday package (PRICE_ROW_OF)
+ * names that package too, so a change to it is never read as touching one package only.
+ */
+function priceKeyNameWithFriday_(key) {
+  var name = PRICE_KEY_NAMES_HE[key] || key;
+  var also = Object.keys(PRICE_ROW_OF).filter(function (t) {
+    return PRICE_ROW_OF[t] === key;
+  });
+  return also.length ? name + ' (מתמחר גם את ' + also.map(function (t) { return STAY_TYPES[t].label; }).join(', ') + ')' : name;
+}
 
 var PRICE_PROBLEMS_HE = {
   two_headers: 'יש בגיליון שתי שורות כותרת לעדכונים',
