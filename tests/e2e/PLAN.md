@@ -254,6 +254,18 @@ are inserted straight into the בקשות calendar, as in G7, so no reCAPTCHA is
   staging published list's `bride_combined` (or "מחיר בתיאום אישי" without it); a phone booking of the
   package made by the test makes its wedding date taken, and the package two days later is free.
 
+**K — Bride agreement (contract)** (`agreement.spec.ts`, SignWell in test mode: documents that bind nobody and
+cost nothing). SignWell's signing page is not automated: the staging hook `testAgreement` forces a
+document's status and runs the webhook's path on it (a GET of the document, then its status), and
+purges the run's SignWell documents and signed copies after each scenario.
+- K1: a phone bride booking with an agreed price and an email: status eligible, the preview prints the
+  package line and the 16:00 exit, the send creates a test-mode document and emails the link (the
+  staging capture keeps `[link]`, no price, no terms); viewed, then completed: the signed copy is saved,
+  emailed once with its attachment, downloadable from the console, and kept when the booking is
+  cancelled.
+- K2: no email: the owner gets the WhatsApp link (resend) and marks it sent; cancelling the agreement
+  deletes the document, and the webhook after it changes nothing; a couple stay has no agreement.
+
 **L — Event log** (`eventlog.spec.ts`, staging Firestore project `shorashim-log-staging`, read with
 the writer key in `booking-config.staging.json`). The staging-only, signed `testEventLog` hook
 flushes the buffer on demand (the timer would take up to 10 minutes), and can break and repair the
