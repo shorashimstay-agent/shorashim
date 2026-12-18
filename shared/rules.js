@@ -807,27 +807,36 @@ function eventSpan(ev) {
   return ev.allDay ? nightsSpan(ev.start, ev.end) : { start: ev.start, end: ev.end };
 }
 
-/** The nights (day numbers) whose 11:00-to-11:00 window an overlap [a, b) minutes touches. */
+/**
+ * The night (day number) a moment belongs to: night n owns 15:00 (check-in) on its date to 15:00 the
+ * next day. So the daytime between a departure and the next check-in, cleaning included, belongs to
+ * the night before it, which the departing stay slept, never to the free night after.
+ */
+function nightOf(minutes) {
+  return Math.floor((minutes - CHECK_IN_MINUTES) / 1440);
+}
+
+/** The nights (day numbers) an overlap [a, b) minutes touches (nightOf). */
 function nightNumbers(a, b) {
   var out = [];
-  for (var n = Math.floor((a - CHECK_OUT_MINUTES) / 1440); n <= Math.floor((b - 1 - CHECK_OUT_MINUTES) / 1440); n++) out.push(n);
+  for (var n = nightOf(a); n <= nightOf(b - 1); n++) out.push(n);
   return out;
 }
 
 /**
  * The nights a footprint clashes in, given the spans that clash with its guest span (`guestHits`) and
- * those that clash with its closed zones (`closedHits`). Each night owns 11:00 on its date to 11:00 the
- * next day, so an overlap in the morning is the night before's. A clash of the stay's own closed zones
- * (its cleaning, say) is named by the stay's own nights, so the night after it is not called taken.
+ * those that clash with its closed zones (`closedHits`). Each night owns 15:00 on its date to 15:00 the
+ * next day (nightOf), so an overlap in the morning or the daytime is the night before's. A clash of the
+ * stay's own closed zones (its cleaning, say) is named by the stay's own nights, so the night after it
+ * is not called taken.
  */
 function clashNights(fp, guestHits, closedHits) {
   var set = {};
   var s = toMinutes(fp.start);
   var e = toMinutes(fp.end);
-  // The stay's own nights: from the night its start belongs to, to the last night it sleeps (a 12:00
-  // departure's last night is the one before, not the departure day's).
-  var lo = Math.floor((s - CHECK_OUT_MINUTES) / 1440);
-  var hi = Math.max(lo, Math.floor((e - 1 - CHECK_IN_MINUTES) / 1440));
+  // The stay's own nights: from the night its start belongs to, to the night its last moment belongs to.
+  var lo = nightOf(s);
+  var hi = Math.max(lo, nightOf(e - 1));
   var add = function (a, b, clamp) {
     if (!(a < b)) return;
     nightNumbers(a, b).forEach(function (n) {
