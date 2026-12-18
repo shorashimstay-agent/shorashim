@@ -22,16 +22,16 @@ var AGREEMENT_LIST_MAX = 100;
 var AGREEMENT_TEST_FILES = 'agreement:testFiles';
 
 // The package lines of the template, in order. Offsets are days from the wedding date (entry, exit);
-// `stayTypes` are the booking types that tick the line on a day that is not a Friday wedding (the
-// Friday lines are chosen by the wedding's weekday, once the rules have them (P2)).
+// `stayTypes` are the booking types that tick the line. A regular bride package for a wedding on a
+// Friday or holiday eve (fridayRules) ticks the Friday line it stands for (AGREEMENT_FRIDAY).
 var AGREEMENT_LINES = [
   { key: 'wedding_night', label: 'ליל כלולות', inDay: 0, outDay: 1, stayTypes: ['wedding_night'] },
   { key: 'bride_day', label: 'התארגנות כלה', inDay: 0, outDay: 0, stayTypes: ['bride_day'] },
   { key: 'bride_night_day', label: 'לילה לפני ויום התארגנות', inDay: -1, outDay: 0, stayTypes: ['bride_night_day'] },
   { key: 'bride_day_wedding_night', label: 'התארגנות וליל כלולות', inDay: 0, outDay: 1, stayTypes: ['bride_day_wedding_night'] },
   { key: 'bride_combined', label: 'המסלול המשולב', inDay: -1, outDay: 1, stayTypes: ['bride_combined'] },
-  { key: 'bride_friday', label: 'התארגנות ביום שישי', inDay: -1, outDay: 0, stayTypes: [] },
-  { key: 'bride_friday_wedding_night', label: 'התארגנות ביום שישי וליל כלולות', inDay: -1, outDay: 1, stayTypes: [] },
+  { key: 'bride_friday', label: 'התארגנות ביום שישי', inDay: -1, outDay: 0, stayTypes: ['bride_friday'] },
+  { key: 'bride_friday_wedding_night', label: 'התארגנות ביום שישי וליל כלולות', inDay: -1, outDay: 1, stayTypes: ['bride_friday_wedding_night'] },
 ];
 var AGREEMENT_FRIDAY = { bride_day: 'bride_friday', bride_night_day: 'bride_friday', bride_day_wedding_night: 'bride_friday_wedding_night', bride_combined: 'bride_friday_wedding_night' };
 
@@ -79,12 +79,12 @@ function agreementLine_(key) {
 }
 
 /**
- * The line a booking ticks: its stay type's own, or on a Friday wedding the Friday line when the rules
- * have it (P2). A couple stay, or an unknown type, has none.
+ * The line a booking ticks: its stay type's own, or for a wedding on a Friday or holiday eve
+ * (fridayRules) the Friday line when the rules have it. A couple stay, or an unknown type, has none.
  */
 function agreementLineFor_(stayType, wedding, hours) {
   var friday = AGREEMENT_FRIDAY[stayType];
-  if (friday && /^\d{4}-\d{2}-\d{2}$/.test(String(wedding || '')) && weekdayOf_(wedding) === 5 && hours && hours[friday]) return friday;
+  if (friday && fridayRules(String(wedding || '')) && hours && hours[friday]) return friday;
   for (var i = 0; i < AGREEMENT_LINES.length; i++) if (AGREEMENT_LINES[i].stayTypes.indexOf(stayType) >= 0) return AGREEMENT_LINES[i].key;
   return null;
 }
@@ -96,26 +96,15 @@ function weekdayOf_(date) {
 }
 
 /**
- * Each line's hours and day offsets, { key: { in, out, inDay, outDay } }, from the hour rules the site
- * and the calendar use (shared/rules.js). A prep day ends at 16:00, the official vacate time (owner,
- * 16.12; coordinator decision D6 of 18.12), which is the calendar's PREP_END; P2 aligns the site.
- * The one place that knows where hours come from: P2 (z8r3feb5cv) replaces the body with its own
- * helper, which gives the Friday lines too and may depend on the date. Until then the Friday lines
- * have none and are never ticked.
+ * Each line's hours and day offsets, { key: { in, out, inDay, outDay } }, from the one hours table the
+ * site and the calendar use (shared/rules.js stayHours, P2): the Friday lines included. `wedding` is
+ * kept for callers; the hours do not depend on the date (which line is ticked does: agreementLineFor_).
  */
 function agreementRulesHours_(wedding) {
-  var day = /^\d{4}-\d{2}-\d{2}$/.test(String(wedding || '')) ? wedding : '2030-01-15';
   var out = {};
   AGREEMENT_LINES.forEach(function (line) {
-    var type = line.stayTypes[0];
-    if (!type) return;
-    var span = staySpan(type, day, addDays(day, 1));
-    out[line.key] = {
-      in: String(span.start).slice(11, 16),
-      out: String(span.end).slice(11, 16),
-      inDay: daysBetween(day, String(span.start).slice(0, 10)),
-      outDay: daysBetween(day, String(span.end).slice(0, 10)),
-    };
+    var h = stayHours(line.stayTypes[0] || line.key);
+    if (h) out[line.key] = { in: h.in, out: h.out, inDay: h.inDay, outDay: h.outDay };
   });
   return out;
 }
