@@ -355,7 +355,14 @@ test('the bot: behind by the 26-hour rule only with a fresh status; a stale stat
   const env = load();
   report(env, MONDAY - 10 * 60000, { state: 'ok', syncedAt: '2026-12-18T02:00:00.000Z' });
   const run = env.ctx.gtCheckRun_({});
-  assert.deepEqual([...run.open.map((o) => o.s)], [`bot · bot · ${new Date(edited).toISOString().slice(0, 16)} → לא סונכרן`]);
+  assert.deepEqual([...run.open.map((o) => o.s)], ['bot · bot · עריכה מלפני 26 שעות → לא סונכרן']);
+  // A further edit while it is behind does not reopen it: the key has no edit time.
+  env.drive.folders.guestFolder001[0].modifiedTime = '2026-12-19T09:00:00.000Z';
+  report(env, MONDAY + DAY - 10 * 60000, { state: 'ok', syncedAt: '2026-12-18T02:00:00.000Z' });
+  env.clock.now += DAY;
+  const again = env.ctx.gtCheckRun_({});
+  assert.deepEqual([...again.newKeys], []);
+  assert.equal(again.open.length, 1);
 
   const synced = load();
   report(synced, MONDAY - 10 * 60000, { state: 'ok', syncedAt: '2026-12-19T02:00:00.000Z' });
@@ -491,6 +498,10 @@ test('the state fits the 9 KB property: forty internal Docs with long names lose
   assert.ok(docs.every((k) => st.units[k].h), 'every hash kept');
   assert.ok(docs.some((k) => !st.units[k].n), 'names dropped until it fits');
   assert.equal(env.mails.length, 1);
+  // The summaries the fit dropped from the stored state are still in the email.
+  assert.ok(run.open.length > 5);
+  assert.doesNotMatch(env.mails[0].body, /undefined/);
+  assert.match(env.mails[0].body, /STAY_HOURS\.bride_day\.out · 17:00 → 16:00/);
 });
 
 test('a state that cannot fit fails the run before any email', () => {
@@ -511,6 +522,68 @@ test('the lease is released only while it is still this run\'s', () => {
   env.ctx.gtLoadMap_ = () => { env.props.set('gtCheckRunningUntil', String(MONDAY + 999999)); return real(); };
   env.ctx.gtCheckRun_({});
   assert.equal(env.props.get('gtCheckRunningUntil'), String(MONDAY + 999999), 'a newer run\'s lease is left alone');
+});
+
+test('a "missing" difference closes once its fact leaves the registry too: one email, no reminders after', () => {
+  const env = load({ config: { gtMapUrl: 'https://site.example/gt-map.json' }, now: SUNDAY - 6 * DAY });
+  const published = JSON.parse(vm.runInContext('gtMapJson()', env.ctx));
+  env.drive.map = JSON.stringify(published);
+  env.ctx.gtCheckRun_({});
+  setDoc(env, 'hours-and-packages', (t) => t.replace(/### G-HRS-08[^#]*/, ''));
+  env.clock.now += DAY;
+  env.ctx.gtCheckRun_({});
+  assert.equal(env.mails.length, 2);
+  assert.match(env.mails[1].body, /G-HRS-08 · site, terms, bot · נמחק מהתיקייה → רשום/);
+  delete published.facts['G-HRS-08'];
+  env.drive.map = JSON.stringify(published);
+  env.clock.now += DAY;
+  const run = env.ctx.gtCheckRun_({});
+  assert.equal(run.open.length, 0);
+  assert.equal(env.mails.length, 3);
+  assert.match(env.mails[2].body, /פערים שנפתרו:\n• G-HRS-08/);
+  env.clock.now = SUNDAY;
+  env.ctx.gtCheckRun_({});
+  env.clock.now = SUNDAY + 7 * DAY;
+  env.ctx.gtCheckRun_({});
+  assert.equal(env.mails.length, 3, 'nothing open, no reminders');
+});
+
+test('a run that could read no guest-facing Doc is a failure, never a flood of "missing", also as the first run', () => {
+  const env = load();
+  for (let i = 0; i < 4; i++) env.drive.failExport.add(`guestDoc000${i}`);
+  assert.equal(env.ctx.gtCheckRun_({}).error, 'failed');
+  assert.equal(env.mails.length, 0);
+  assert.deepEqual(env.state().open, {});
+  assert.ok(!env.state().lastOkAt);
+  env.drive.failExport.clear();
+  env.clock.now += DAY;
+  assert.equal(env.ctx.gtCheckRun_({}).baseline, true);
+  const later = load();
+  later.ctx.gtCheckRun_({});
+  for (let i = 0; i < 4; i++) later.drive.failExport.add(`guestDoc000${i}`);
+  later.clock.now += DAY;
+  assert.equal(later.ctx.gtCheckRun_({}).error, 'failed');
+  assert.equal(later.mails.length, 1);
+});
+
+test('a walk stopped at its cap deletes no internal Doc', () => {
+  const env = load();
+  env.ctx.gtCheckRun_({});
+  env.drive.folders.internalFold01 = Array.from({ length: 45 }, (_, i) => ({ id: `internalDoc${String(i).padStart(20, '0')}`, name: `doc ${i}`, mimeType: DOC, version: '1' }));
+  for (const f of env.drive.folders.internalFold01) env.drive.docs[f.id] = `# ${f.name}\n`;
+  env.clock.now += DAY;
+  env.ctx.gtCheckRun_({});
+  // decision-log is gone from the listing, but the walk stopped at its cap: nothing is reported deleted.
+  assert.doesNotMatch(env.mails.at(-1).body, /נמחק/);
+  assert.ok(env.state().units['doc:decisionLog001']);
+});
+
+test('the same table in two Docs is a difference', () => {
+  const env = load();
+  const table = exportOf('hours-and-packages').slice(exportOf('hours-and-packages').indexOf('## data: package-hours'));
+  setDoc(env, 'prices-and-booking', (t) => `${t}\n\n${table}`);
+  const run = env.ctx.gtCheckRun_({});
+  assert.deepEqual([...run.open.map((o) => o.s)], ['package-hours · folder · פעם אחת → פעמיים']);
 });
 
 test('the same fact ID in two Docs is a difference', () => {

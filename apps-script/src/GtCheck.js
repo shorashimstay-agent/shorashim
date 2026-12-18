@@ -130,9 +130,14 @@ function gtList_(folderId) {
   return files;
 }
 
-/** Every Doc under the root, outside the guest-facing folder and any folder named sheets (depth and count capped). */
+/**
+ * Every Doc under the root, outside the guest-facing folder and any folder named sheets (depth and
+ * count capped). `docs.truncated` is true when the cap stopped the walk: the Docs it did not reach are
+ * then not counted as deleted.
+ */
 function gtWalk_(rootId, guestId) {
   var docs = [];
+  docs.truncated = false;
   var queue = [{ id: rootId, depth: 0 }];
   var seen = {};
   while (queue.length && docs.length < GT_WALK_FILES) {
@@ -142,11 +147,13 @@ function gtWalk_(rootId, guestId) {
     gtList_(folder.id).forEach(function (f) {
       if (f.mimeType === GT_FOLDER_MIME) {
         if (f.id !== guestId && String(f.name).trim().toLowerCase() !== 'sheets' && folder.depth + 1 <= GT_WALK_DEPTH) queue.push({ id: f.id, depth: folder.depth + 1 });
-      } else if (f.mimeType === GT_DOC_MIME && docs.length < GT_WALK_FILES) {
-        docs.push(f);
+      } else if (f.mimeType === GT_DOC_MIME) {
+        if (docs.length < GT_WALK_FILES) docs.push(f);
+        else docs.truncated = true;
       }
     });
   }
+  if (queue.length) docs.truncated = true;
   return docs;
 }
 
@@ -193,7 +200,8 @@ function gtBotDifferences_(latestEdit, now) {
   if (GT_BOT_BAD_STATES.indexOf(gt.state) >= 0) out.push({ unit: 'bot', kind: 'bot_failing', consumer: 'bot', expected: 'ok', actual: String(gt.state), quiet: true });
   var synced = Date.parse(gt.syncedAt);
   if (latestEdit && isFinite(synced) && latestEdit > synced && now - latestEdit > GT_BOT_BEHIND_MS) {
-    out.push({ unit: 'bot', kind: 'bot_behind', consumer: 'bot', expected: new Date(latestEdit).toISOString().slice(0, 16), actual: 'לא סונכרן' });
+    // Stable while it lasts: a later edit does not reopen it (the edit time is not part of the key).
+    out.push({ unit: 'bot', kind: 'bot_behind', consumer: 'bot', expected: 'עריכה מלפני 26 שעות', actual: 'לא סונכרן' });
   }
   return out;
 }
@@ -212,6 +220,9 @@ function gtCheckRun_(opts) {
   if (!gtCheckConfigured_()) return { ok: false, error: 'not_configured' };
   var props = PropertiesService.getScriptProperties();
   var started = Date.now();
+  // A read then a write, not atomic: two runs starting in the same instant could both pass. That is
+  // accepted (the trigger runs once a day and the staging hook only from the suite); the booking locks
+  // are deliberately not taken for it.
   if (Number(props.getProperty(GT_LEASE_KEY) || 0) > started) return { ok: false, busy: true };
   var lease = String(started + GT_LEASE_MS);
   props.setProperty(GT_LEASE_KEY, lease);
@@ -297,6 +308,10 @@ function gtEvaluate_(props, state, guest, internal, started) {
       gtCompareFact(fact.id, fact.text, map, roots).forEach(add);
     });
     parsed.tables.forEach(function (table) {
+      if (units[table.name]) {
+        add({ unit: table.name, kind: 'duplicate', consumer: 'folder', ref: 'duplicate', expected: 'פעם אחת', actual: 'פעמיים' });
+        return;
+      }
       units[table.name] = { h: table.hash, d: docKey(doc.id) };
       checked[table.name] = true;
       var entry = map.tables[table.name];
@@ -307,6 +322,9 @@ function gtEvaluate_(props, state, guest, internal, started) {
   // Guest-facing Docs that were read but hold no fact or table at all: an export gone wrong, never a
   // folder whose every fact was deleted.
   if (readGuest && !factCount) throw new Error('gt: the guest-facing Docs gave no facts');
+  // Not one guest-facing Doc could be read: nothing was compared, so the run is not a good one (and
+  // on a first run there is no state to carry the registered facts, which would all look missing).
+  if (!readGuest) throw new Error('gt: no guest-facing Doc could be read');
   internal.forEach(function (doc) {
     var key = 'doc:' + doc.id;
     var before = state.units[key];
@@ -316,9 +334,10 @@ function gtEvaluate_(props, state, guest, internal, started) {
     if (text === null) { unread[docKey(doc.id)] = name; return; }
     units[key] = { h: gtParseExport(text).hash, d: docKey(doc.id), n: name, v: String(doc.version) };
   });
-  // Units last seen in a Doc not read this run keep their state and are not counted as deleted.
+  // Units last seen in a Doc not read this run keep their state and are not counted as deleted; so do
+  // internal Docs when the walk stopped at its cap.
   Object.keys(state.units).forEach(function (key) {
-    if (!units[key] && unread[state.units[key].d]) units[key] = state.units[key];
+    if (!units[key] && (unread[state.units[key].d] || (internal.truncated && key.indexOf('doc:') === 0))) units[key] = state.units[key];
   });
   var deleted = Object.keys(state.units).filter(function (key) { return !units[key]; });
   // Coverage: a registered fact or table that is not in the folder.
@@ -337,11 +356,15 @@ function gtEvaluate_(props, state, guest, internal, started) {
   var fresh = [];
   var resolved = [];
   var closed = [];
+  // An item not seen this run stays open only while its unit still exists somewhere and was not
+  // compared: in the folder (read or carried over), in the registry, or the bot. A "missing" item
+  // whose fact has since left the registry too is resolved.
+  var known = function (u) { return !!units[u] || !!map.facts[u] || !!map.tables[u] || u === 'bot'; };
   Object.keys(state.open).forEach(function (key) {
     var item = state.open[key];
     if (current[key]) open[key] = item;
-    else if (!checked[item.u] && deleted.indexOf(item.u) < 0) open[key] = item;
     else if (deleted.indexOf(item.u) >= 0) closed.push(item);
+    else if (!checked[item.u] && known(item.u)) open[key] = item;
     else resolved.push(item);
   });
   Object.keys(current).forEach(function (key) {
@@ -384,7 +407,8 @@ function gtEvaluate_(props, state, guest, internal, started) {
     unread: unread, failures: 0, lastReminderAt: mailed && loudOpen ? nowIso : state.lastReminderAt || '',
   };
   // Fitted before the email, so a state that cannot be stored fails the run instead of mailing twice.
-  var stored = gtFitState_(next);
+  // A deep copy: fitting drops summaries, and the report still needs every one of them.
+  var stored = gtFitState_(JSON.parse(JSON.stringify(next)));
   if (mailed) {
     sendMail_(gtReport_(to, { baseline: baseline, fresh: fresh, resolved: resolved, closed: closed, changes: changes, unread: unreadNew.map(function (k) { return unread[k]; }),
       recovered: recovered, open: open, openCount: openCount, reminder: !news, map: loaded }));
@@ -412,7 +436,7 @@ function gtReport_(to, r) {
   if (r.baseline) lines.push('בדיקה ראשונה של תיקיית מקור האמת: מצב התיקייה נרשם כבסיס, ומעכשיו יישלח מייל רק כשמשהו משתנה.', '');
   if (r.reminder) lines.push('תזכורת שבועית: יש פערים פתוחים בין תיקיית מקור האמת לבין האתר.', '');
   if (r.recovered) lines.push('הבדיקה היומית חזרה לפעול.', '');
-  section('פערים חדשים (ערך בתיקייה → ערך בקוד)', r.fresh.map(function (item) { return item.s; }));
+  section('פערים חדשים (ערך בתיקייה → ערך בקוד)', r.fresh.map(function (item) { return item.s || item.u; }));
   section('פערים שנפתרו', r.resolved.map(function (item) { return item.s || item.u; }));
   section('נסגרו כי העובדה נמחקה', r.closed.map(function (item) { return item.s || item.u; }));
   section('שינויים בתיקייה (לבדוק את הצרכנים)', r.changes);
