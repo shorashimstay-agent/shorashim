@@ -424,7 +424,7 @@
   // Built by Vite (vite.config.ts), so the console prices with the same shared rules as the website
   // and the web app: one place for the price logic.
   import { WHATSAPP_NUMBER } from '../shared/contact.js';
-  import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, stayHours, stayFootprint, fridayRules, stayTypeAllowed, PRICE_ROW_OF,
+  import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, stayHours, stayFootprint, fridayRules, stayTypeAllowed, PRICE_ROW_OF, REGULAR_PACKAGE_OF, FRIDAY_PACKAGES,
     priceEdit, validateEdit, seedPricing, cleanLabel, EXTRA_PRICE_MAX, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX,
     money as moneyOf, validatePayment, PAYMENT_KINDS, PAYMENT_AMOUNT_MAX } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
@@ -2831,7 +2831,7 @@
     var say = function (code) { return EDIT_FIELD_ERRORS[code] || 'הערך לא תקין.'; };
     ['name', 'phone', 'email', 'notes', 'checkIn', 'checkOut', 'extraNights', 'participants', 'adults'].forEach(function (k) { if (errs[k]) out[k] = say(errs[k]); });
     if (errs.stay) out.stay = say(errs.stay);
-    else if (errs.stayType) out.stay = 'החלפת מסלול: רק בין מסלולי הכלה. אחרת מבטלים ומזמינים מחדש.';
+    else if (errs.stayType) out.stay = FRIDAY_TYPE_TEXT[errs.stayType] || 'החלפת מסלול: רק בין מסלולי הכלה. אחרת מבטלים ומזמינים מחדש.';
     if (perr.discountPct) out.discountPct = 'אחוזים שלמים, 0 עד 100.';
     if (perr.manualPrice) out.manualPrice = 'מחיר בשקלים שלמים, 1 עד ' + PHONE_PRICE_MAX.toLocaleString('en-US') + '.';
     else if (perr.final) out.manualPrice = EDIT_FIELD_ERRORS.too_high;
@@ -2892,10 +2892,12 @@
     var html = '';
     if (WEDDING[f.stayType]) {
       var before = NIGHT_BEFORE_PACKAGES.indexOf(f.stayType) >= 0, after = WEDDING_NIGHT_PACKAGES.indexOf(f.stayType) >= 0;
-      // On a Friday or holiday eve the night before is part of every bride package.
-      var friday = fridayRules(f.checkIn);
+      // On a Friday or holiday eve the night before is part of every bride package: fixed once the form
+      // holds a Friday package. An older regular package stored on a Friday shows its own type (the box
+      // as stored) until its package or date changes.
+      var friday = fridayRules(f.checkIn), fixed = friday && FRIDAY_PACKAGES.indexOf(f.stayType) >= 0;
       html += editField('checkIn', 'תאריך החתונה', 'date', f.checkIn, said('checkIn'), ro) +
-        '<label class="check"><input type="checkbox" id="ef-nightBefore" data-ef-check="nightBefore"' + (before || friday ? ' checked' : '') + (friday ? ' disabled' : ro) + '> לילה לפני החתונה (בחבילה)</label>' +
+        '<label class="check"><input type="checkbox" id="ef-nightBefore" data-ef-check="nightBefore"' + (before ? ' checked' : '') + (fixed ? ' disabled' : ro) + '> לילה לפני החתונה (בחבילה)</label>' +
         (friday ? '<p class="hint" id="ef-friday-hint">בשישי ובערב חג הלילה שלפני הוא חלק מהמסלול</p>' : '') +
         '<label class="check"><input type="checkbox" id="ef-nightAfter" data-ef-check="nightAfter"' + (after ? ' checked' : '') + '> ליל החתונה (לילה אחרי ההתארגנות)</label>' +
         (after ? editField('extraNights', 'לילות נוספים אחרי ליל החתונה', 'text', f.extraNights, said('extraNights'), NUMERIC) : '') +
@@ -3094,7 +3096,10 @@
   function openEdit(b) {
     state.editResult = null;
     var start = editStart(b);
-    state.edit = { id: b.id, f: start, start: editSnapshot(start), notifyGuest: false, sendSummary: false, busy: false, error: '' };
+    // base: the package in its regular form (a Friday package's counterpart), which a date off Friday
+    // returns to; stored: the booking's own type and wedding date, restored when the date comes back.
+    state.edit = { id: b.id, f: start, start: editSnapshot(start), notifyGuest: false, sendSummary: false, busy: false, error: '',
+      base: REGULAR_PACKAGE_OF[start.stayType] || start.stayType, stored: { stayType: start.stayType, checkIn: start.checkIn } };
     renderCard();
     focusFirst('#ef-title');
     var t = $('ef-title');
@@ -3173,7 +3178,7 @@
           ed.error = 'המחירון השתנה מאז התצוגה: הסכום עכשיו ' + money0(res.final) + '. לא נשמר דבר; התצוגה מתעדכנת, בדקו ושמרו שוב.';
           load(true).then(function () { refreshEditPreview(); });
         } else if (res.error === 'invalid') {
-          ed.error = EDIT_ERRORS.invalid + ' (' + Object.keys(res.fields || {}).map(function (k) { return EDIT_FIELD_NAMES[k] || k; }).join(', ') + ')';
+          ed.error = res.fields && FRIDAY_TYPE_TEXT[res.fields.stayType] ? FRIDAY_TYPE_TEXT[res.fields.stayType] : EDIT_ERRORS.invalid + ' (' + Object.keys(res.fields || {}).map(function (k) { return EDIT_FIELD_NAMES[k] || k; }).join(', ') + ')';
         } else if (EDIT_ERRORS[res.error]) {
           ed.error = EDIT_ERRORS[res.error];
           ed.reload = res.error === 'stale';
@@ -3230,8 +3235,10 @@
       // eve (the night before included), the regular one elsewhere. A stored regular package on a
       // Friday keeps its own type until the owner changes the stay.
       if (k === 'checkIn' && WEDDING[ed.f.stayType] && /^\d{4}-\d{2}-\d{2}$/.test(t.value)) {
-        var fr = fridayRules(t.value), was = ed.f.stayType;
-        ed.f.stayType = bridePackage(NIGHT_BEFORE_PACKAGES.indexOf(was) >= 0 || fr, WEDDING_NIGHT_PACKAGES.indexOf(was) >= 0, fr);
+        var fr = fridayRules(t.value), was = ed.f.stayType, base = ed.base || was;
+        // Back on the stored date with the stored choice: the stored type, as the booking holds it.
+        if (ed.stored && t.value === ed.stored.checkIn && base === (REGULAR_PACKAGE_OF[ed.stored.stayType] || ed.stored.stayType)) ed.f.stayType = ed.stored.stayType;
+        else ed.f.stayType = fr ? bridePackage(true, WEDDING_NIGHT_PACKAGES.indexOf(base) >= 0, true) : base;
         if (ed.f.stayType !== was) { priceInputsChanged(state.card, ed); renderCardKeepFocus(); }
       }
       // A total typed by hand is the owner's choice after a change.
@@ -3252,7 +3259,10 @@
     if (check) {
       var f = ed.f, before = NIGHT_BEFORE_PACKAGES.indexOf(f.stayType) >= 0, after = WEDDING_NIGHT_PACKAGES.indexOf(f.stayType) >= 0;
       if (check === 'nightBefore') before = t.checked; else after = t.checked;
-      f.stayType = bridePackage(before, after, fridayRules(f.checkIn));
+      var fri = fridayRules(f.checkIn);
+      f.stayType = bridePackage(before, after, fri);
+      // The regular choice follows the boxes; on a Friday only the wedding night is the owner's to choose.
+      ed.base = fri ? bridePackage(NIGHT_BEFORE_PACKAGES.indexOf(ed.base || '') >= 0, after) : f.stayType;
       if (!after) f.extraNights = 0;
       priceInputsChanged(state.card, ed);
       renderCardKeepFocus();
