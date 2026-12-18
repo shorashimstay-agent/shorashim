@@ -11,15 +11,16 @@ const api = webApp(cfg);
 const base = fileBase('agreement.spec.ts');
 
 /**
- * Runs `fn` with lists for the SignWell test documents and signed copies it makes, and purges them
- * afterwards, pass or fail. The bookings go with the global teardown.
+ * Runs `fn` with a list for the SignWell test documents it makes, and purges them afterwards, pass or
+ * fail, with the signed copies the server saved on staging (it takes no Drive ID from us). The
+ * bookings go with the global teardown.
  */
-async function withPurge(fn: (made: { docIds: string[]; fileIds: string[] }) => Promise<void>) {
-  const made = { docIds: [] as string[], fileIds: [] as string[] };
+async function withPurge(fn: (made: { docIds: string[] }) => Promise<void>) {
+  const made = { docIds: [] as string[] };
   try {
     await fn(made);
   } finally {
-    if (made.docIds.length || made.fileIds.length) await api.agreement('purge', made);
+    await api.agreement('purge', made);
   }
 }
 
@@ -31,7 +32,7 @@ async function phoneBrideBooking(who: string, stayType: string, start: string, e
   return { id: r.id as string, name };
 }
 
-test('K1: a bride agreement is previewed, sent with the link by email (never stored in the mailbox), signed, saved and emailed back', () => withPurge(async ({ docIds, fileIds }) => {
+test('K1: a bride agreement is previewed, sent with the link by email (never stored in the mailbox), signed, saved and emailed back', () => withPurge(async ({ docIds }) => {
   const b = await phoneBrideBooking('הסכם כלה', 'bride_night_day', base, addDays(base, 2), e2e.guestA.email);
   const status = await api.console('agreementStatus', { id: b.id });
   expect(status, JSON.stringify(status)).toMatchObject({ ok: true, eligible: true, agreement: { state: 'none' } });
@@ -58,7 +59,7 @@ test('K1: a bride agreement is previewed, sent with the link by email (never sto
   expect(await api.agreement('webhook', { docId: waiting.docId, status: 'Completed' })).toMatchObject({ ok: true });
   const done = await api.agreement('state', { id: b.id });
   expect(done.state).toBe('completed');
-  fileIds.push(done.signedFileId);
+  expect(done.signedFileId).toBeTruthy();
   const [copy] = await mailbox(cfg, b.name, (m) => m.subject.includes('החתום'));
   expect(copy.attachments?.[0]?.size).toBeGreaterThan(0);
   const pdf = await api.console('agreementPdf', { id: b.id });

@@ -242,7 +242,7 @@ function world() {
   ctx.logEvent_ = (t) => store.events.push(t);
   ctx.historyAdd_ = (...a) => store.history.push(a);
   ctx.guestEmail_ = (to, lang, subject) => (store.mails.push('guest:' + subject), { ok: true });
-  ctx.DriveApp = { getFileById: () => ({ getBlob: () => ({}) }) };
+  ctx.DriveApp = { getFileById: () => ({ getBlob: () => ({}), getParents: () => { let n = 1; return { hasNext: () => n-- > 0, next: () => ({ getId: () => 'f' }) }; } }) };
   ctx.agreementData_ = () => ({ ok: false, error: 'x' });
   const cache = new Map();
   ctx.CacheService = { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k) }) };
@@ -315,6 +315,7 @@ test('cancelling a booking deletes an open document, queues an unsaved signed co
   const w = world();
   const queued = [];
   w.ctx.agreementListAdd_ = (k, e) => queued.push([k, e]);
+  w.doc('d1', 'Sent');
   w.ctx.agreementOnBookingCancelled_({ ref: '1042', agreement: JSON.stringify({ state: 'waiting', docId: 'd1', since: Date.now() }) });
   assert.deepEqual(w.store.deleted, ['d1']);
   w.ctx.agreementOnBookingCancelled_({ ref: '1042', agreement: JSON.stringify({ state: 'signed_pdf_pending', docId: 'd2', since: Date.now() }) });
@@ -429,7 +430,7 @@ test('a document the bride signed just before it was cancelled is never deleted,
   const w = world();
   const queued = [];
   w.ctx.agreementListAdd_ = (k, e) => queued.push([k, e]);
-  w.ctx.agreementClaimOnce_ = (() => { const seen = new Set(); return (k) => (seen.has(k) ? false : (seen.add(k), true)); })();
+  w.ctx.agreementListRemove_ = (k, id) => queued.push(['removed:' + k, id]);
   w.setState({ state: 'waiting', docId: 'd1' });
   w.doc('d1', 'Completed');
   assert.equal(w.ctx.agreementCancel_('uid1@google.com').ok, true);
@@ -468,4 +469,81 @@ test('a signed agreement is replaced only when it no longer matches the booking'
   w.ctx.agreementData_ = () => ({ ok: true, item: w.ctx.findBooking_('uid1@google.com'), d });
   w.setState({ state: 'completed', docId: 'd1', signedFileId: 'f1', hash: w.ctx.agreementHash_(d) });
   assert.equal(w.ctx.agreementSend_('uid1@google.com', { newAgreement: true }).error, 'already');
+});
+
+// D15: with full Drive access in an anonymous web app, no request may name a Drive file. IDs come from
+// the config or from what the server stored, and a stored one must be in the agreements folder.
+function driveSpy(ctx, folderOf) {
+  const touched = [];
+  ctx.DriveApp = {
+    getFileById: (id) => {
+      touched.push(id);
+      return { getParents: () => { const p = folderOf[id] ? [{ getId: () => folderOf[id] }] : []; let i = 0; return { hasNext: () => i < p.length, next: () => p[i++] }; }, getName: () => 'x.pdf', getBlob: () => ({ getBytes: () => [37, 80, 68, 70] }) };
+    },
+    getFolderById: (id) => { touched.push('folder:' + id); return { createFile: () => ({ getId: () => 'saved-1' }) }; },
+  };
+  ctx.UrlFetchApp = { fetch: (url) => { touched.push('fetch:' + url); return { getResponseCode: () => 204 }; } };
+  ctx.ScriptApp = { getOAuthToken: () => 't' };
+  return touched;
+}
+
+test('D15: a forged Drive file ID in a console call, the webhook or the purge hook never reaches Drive', () => {
+  const w = world();
+  const touched = driveSpy(w.ctx, { 'stored-file-1': 'f' });
+  delete w.ctx.agreementSaveSigned_;
+  // console: the download takes only the booking, never a file ID from the payload
+  w.setState({ state: 'completed', docId: 'd1', signedFileId: 'stored-file-1' });
+  const r = w.ctx.agreementConsoleCall_({ op: 'agreementPdf', id: 'uid1@google.com', args: { fileId: 'forged-file-9999' } });
+  assert.equal(r.ok, true);
+  assert.ok(!touched.includes('forged-file-9999'));
+  // a stored ID outside the agreements folder (a changed property) is refused
+  w.setState({ state: 'completed', docId: 'd1', signedFileId: 'someone-elses-file-1' });
+  assert.equal(w.ctx.agreementConsoleCall_({ op: 'agreementPdf', id: 'uid1@google.com' }).error, 'no_pdf');
+  // the webhook: a body naming a file reaches SignWell's GET only; the copy is created in the config folder
+  w.setState({ state: 'viewed', docId: 'd1' });
+  w.doc('d1', 'Completed');
+  w.ctx.signwellCompletedPdf_ = () => ({ code: 200, bytes: { setName() { return this; } } });
+  w.ctx.agreementApply_({ ...w.store.docs.d1, fileId: 'forged-file-9999', signedFileId: 'forged-file-9999' }, 'document_completed');
+  assert.ok(!touched.some((t) => String(t).includes('forged')), JSON.stringify(touched));
+  assert.ok(touched.includes('folder:f'));
+  // the staging purge ignores any file IDs it is sent and deletes only what the server saved
+  const props = new Map([['agreement:testFiles', JSON.stringify(['stored-file-1'])]]);
+  w.ctx.PropertiesService = { getScriptProperties: () => ({ getProperty: (k) => props.get(k) ?? null, setProperty: (k, v) => props.set(k, v), deleteProperty: (k) => props.delete(k) }) };
+  touched.length = 0;
+  const purged = w.ctx.testAgreement_({ op: 'purge', docIds: [], fileIds: ['forged-file-9999'] });
+  assert.equal(purged.purged.files, 1);
+  assert.ok(!touched.some((t) => String(t).includes('forged')), JSON.stringify(touched));
+});
+
+test('D15: every Drive and Docs call in the agreement takes an ID from the config, from its own copy, or through agreementOwnFile_', () => {
+  const src = fs.readFileSync(path.join(here, 'src', 'Agreement.js'), 'utf8');
+  const calls = [...src.matchAll(/(DriveApp\.get(?:File|Folder)ById|DocumentApp\.openById)\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[2].trim());
+  const allowed = ['c.folderId', 'c.templateId', 'docId', 'String(fileId)', 'agreementConfig_().folderId'];
+  assert.deepEqual(calls.filter((a) => !allowed.includes(a)), []);
+  // docId there is the copy makeCopy just made (agreementPdf_), never an argument
+  assert.match(src, /var docId = copy\.getId\(\);/);
+  // the one place that opens a stored ID is agreementOwnFile_, which checks the folder
+  assert.equal([...src.matchAll(/DriveApp\.getFileById\(String\(fileId\)\)/g)].length, 1);
+  assert.match(src, /function agreementOwnFile_\(fileId\)[\s\S]*?parents\.next\(\)\.getId\(\) === folderId/);
+});
+
+test('a delete is never blind: when SignWell can’t be read, nothing is deleted and the delete waits', () => {
+  const w = world();
+  const queued = [];
+  w.ctx.agreementListAdd_ = (k, e) => queued.push([k, e]);
+  w.ctx.signwellGet_ = () => ({ code: 500 });
+  w.setState({ state: 'waiting', docId: 'd1' });
+  w.doc('d1', 'Sent');
+  assert.equal(w.ctx.agreementCancel_('uid1@google.com').ok, true);
+  assert.deepEqual(w.store.deleted, []);
+  assert.deepEqual(queued[0], ['agreement:pendingDeletes', 'd1']);
+  // a document SignWell no longer has counts as deleted
+  w.ctx.signwellGet_ = () => ({ code: 404 });
+  assert.equal(w.ctx.agreementDeleteDoc_('d1', '1042'), true);
+});
+
+test('a booking without an email still gets an agreement: SignWell’s recipient defaults to the owner', () => {
+  const ctx = load({});
+  ctx.CONFIG.notifyEmail = 'notify@example.com';
+  assert.equal(ctx.agreementConfig_().fallbackEmail, 'notify@example.com');
 });
