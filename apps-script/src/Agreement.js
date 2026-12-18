@@ -398,8 +398,34 @@ function agreementListAdd_(key, entry) {
   }
 }
 
+/** True once per key for a day (CacheService): one save and one alert for a repeated webhook event. */
+function agreementClaimOnce_(key) {
+  var cache = CacheService.getScriptCache();
+  var lock = scriptLock_('agreementOnce');
+  lock.waitLock(10000);
+  try {
+    if (cache.get(key)) return false;
+    cache.put(key, '1', 86400);
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** Deletes a SignWell document, or queues the delete for the morning cleanup. */
 function agreementDeleteDoc_(docId, ref) {
+  // Never delete what the bride has signed: she may have signed since we last heard. Its copy is
+  // queued to be saved instead.
+  try {
+    var now = signwellGet_(docId);
+    if (now.code === 200 && now.json && signwellStateOf_(now.json.status) === 'completing') {
+      agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: ref || '' });
+      agreementAlert_('הסכם ' + (ref || '') + ' נחתם לפני שבוטל; המסמך החתום לא נמחק והעותק יישמר.');
+      return false;
+    }
+  } catch (e) {
+    // Unknown: the delete below may fail too, and then the morning cleanup retries (it GETs first).
+  }
   var r;
   try {
     r = signwellDelete_(docId);
@@ -433,10 +459,11 @@ function agreementSend_(id, args) {
   var hash = agreementHash_(d);
   var issued = { line: d.line, entry: d.stay.entry, exit: d.stay.exit, ext: d.stay.ext, lineHours: d.times, price: d.price, wedding: d.wedding, fix: d.fix };
   var claim = agreementCas_(id, function (a) {
-    var replacing = args.newAgreement === true && a.state === 'completed';
+    // A signed agreement is replaced only when it no longer matches the booking.
+    var replacing = args.newAgreement === true && a.state === 'completed' && a.hash !== hash;
     if (AGREEMENT_CAN_SEND.indexOf(a.state) < 0 && !replacing) return null;
     if (a.state === 'failed' && a.docId) leftover = a.docId;
-    var next = { state: 'sending', since: Date.now(), nonce: nonce, hash: hash, issued: issued, previous: replacing ? { docId: a.docId, signedFileId: a.signedFileId, signedAt: a.signedAt } : a.previous || null };
+    var next = { state: 'sending', since: Date.now(), nonce: nonce, hash: hash, issued: issued, previous: replacing ? { docId: a.docId, signedFileId: a.signedFileId, signedAt: a.signedAt, earlierFiles: ((a.previous && a.previous.earlierFiles) || []).concat(a.previous && a.previous.signedFileId ? [a.previous.signedFileId] : []).slice(-5) } : a.previous || null };
     return next;
   });
   if (!claim.ok) return claim.error === 'not_found' ? claim : { ok: false, error: 'already', agreement: agreementPublic_(claim.agreement || { state: 'none' }) };
@@ -502,10 +529,10 @@ function agreementSend_(id, args) {
 function agreementFail_(id, nonce, reason) {
   agreementCas_(id, function (a) {
     if (a.state !== 'sending' || a.nonce !== nonce) return null;
-    return agreementSet_(a, 'failed', { reason: String(reason).slice(0, 200) });
+    return agreementSet_(a, 'failed', { reason: String(reason).slice(0, 100) });
   });
-  logEvent_('agreement.failed', { id: id, reason: String(reason).slice(0, 200) }, 'console');
-  return { ok: false, error: 'send_failed', reason: String(reason).slice(0, 200) };
+  logEvent_('agreement.failed', { id: id, reason: String(reason).slice(0, 100) }, 'console');
+  return { ok: false, error: 'send_failed', reason: String(reason).slice(0, 100) };
 }
 
 /**
@@ -740,14 +767,24 @@ function agreementApply_(doc, type) {
   var next = signwellStateOf_(doc.status);
   var item = meta.eventId ? findBooking_(String(meta.eventId)) : null;
   var props = item ? eventProps_(item) : null;
-  if (item && meta.ref && String(meta.ref) !== String(props.ref || '') && String(meta.ref) !== String(props.refAlias || '')) item = null;
   var a = item ? agreementOf_(props, Date.now()) : null;
+  // The event ID and the stored document ID identify the booking; the ref is a cross-check only for a
+  // document not yet stored (adoption). An older booking may keep its number inside the request.
+  if (item && !(a && a.docId === docId) && meta.ref) {
+    var refs = [props.ref, props.refAlias, requestOf_(props).ref].map(function (r) {
+      return String(r || '');
+    });
+    if (refs.indexOf(String(meta.ref)) < 0) {
+      item = null;
+      a = null;
+    }
+  }
 
   // Not (or no longer) this booking's document.
   if (!a || (a.docId && a.docId !== docId) || (!a.docId && !(a.state === 'sending' && a.nonce === meta.nonce))) {
     if (next === 'completing') {
       var savedBefore = a && a.previous && a.previous.docId === docId && a.previous.signedFileId;
-      if (!savedBefore) {
+      if (!savedBefore && agreementClaimOnce_('agreement:savedOrphan:' + docId)) {
         var fileId = agreementSaveSigned_(docId, String(meta.ref || ''));
         agreementAlert_('הסכם חתום התקבל להזמנה ' + (meta.ref || '') + ' שכבר אינה פעילה' + (fileId ? '; העותק נשמר.' : '; שמירת העותק נכשלה.'));
       }
@@ -781,6 +818,20 @@ function agreementApply_(doc, type) {
     return;
   }
   if (next === 'completing') {
+    if (a.state === 'cancelled' && a.docId === docId) {
+      // Signed just as the owner cancelled it: keep the signed copy on the record and tell the owner.
+      if (!a.signedFileId && agreementClaimOnce_('agreement:savedOrphan:' + docId)) {
+        var kept = agreementSaveSigned_(docId, String(props.ref || ''));
+        if (kept) agreementCas_(id, function (x) {
+          if (x.docId !== docId || x.signedFileId) return null;
+          x.signedFileId = kept;
+          x.signedAt = new Date().toISOString();
+          return x;
+        });
+        agreementAlert_('הסכם להזמנה ' + (props.ref || '') + ' נחתם בזמן שבוטל' + (kept ? '; העותק החתום נשמר בכרטיס.' : '; שמירת העותק נכשלה.'));
+      }
+      return;
+    }
     agreementComplete_(id, docId, String(props.ref || ''), props);
     return;
   }
@@ -852,14 +903,30 @@ function agreementSaveSigned_(docId, ref) {
 // ---------------------------------------------------------------------------
 // The console's agreement ops (consoleCall_). null for any other op.
 
+/**
+ * consoleOnce_ without the WhatsApp link (it carries the signing URL) in the cached copy: the first
+ * answer has it; a replay has none, and the console offers "resend link".
+ */
+function agreementOnceNoLink_(op, requestId, fn) {
+  var link = '';
+  var r = consoleOnce_(op, requestId, function () {
+    var out = fn();
+    link = (out && out.whatsapp) || '';
+    var copy = Object.assign({}, out);
+    delete copy.whatsapp;
+    return copy;
+  });
+  return link ? Object.assign({}, r, { whatsapp: link }) : r;
+}
+
 function agreementConsoleCall_(body) {
   var id = String(body.id || '');
   var args = body.args || {};
   if (body.op === 'agreementPreview') return agreementPreview_(id, args);
-  if (body.op === 'agreementSend') return consoleOnce_('agreementSend', args.requestId, function () {
+  if (body.op === 'agreementSend') return agreementOnceNoLink_('agreementSend', args.requestId, function () {
     return agreementSend_(id, args);
   });
-  if (body.op === 'agreementResend') return consoleOnce_('agreementResend', args.requestId, function () {
+  if (body.op === 'agreementResend') return agreementOnceNoLink_('agreementResend', args.requestId, function () {
     return agreementResend_(id);
   });
   if (body.op === 'agreementWhatsappSent') return agreementWhatsappSent_(id);
