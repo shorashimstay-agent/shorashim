@@ -508,7 +508,7 @@ function agreementSend_(id, args) {
   }
   var signer = { name: d.name, email: d.email || agreementConfig_().fallbackEmail };
   if (!signer.email) return agreementFail_(id, nonce, 'no_signer_email');
-  var body = signwellCreateBody_(Utilities.base64Encode(pdf.getBytes()), 'הסכם שורשים ' + d.ref + '.pdf', signer, { ref: d.ref, eventId: data.item.iCalUID, nonce: nonce, env: agreementEnv_() }, { expiresDays: agreementConfig_().expiresDays });
+  var body = signwellCreateBody_(Utilities.base64Encode(pdf.getBytes()), 'הסכם שורשים ' + d.ref + '.pdf', signer, { ref: d.ref, event_id: data.item.iCalUID, nonce: nonce, env: agreementEnv_() }, { expiresDays: agreementConfig_().expiresDays });
   var created;
   try {
     created = signwellCreate_(body);
@@ -817,7 +817,9 @@ function agreementApply_(doc, type) {
   var meta = doc.metadata || {};
   var docId = String(doc.id);
   var next = signwellStateOf_(doc.status);
-  var item = meta.eventId ? findBooking_(String(meta.eventId)) : null;
+  // SignWell stores metadata keys in snake_case (eventId comes back as event_id).
+  var eventId = String(meta.event_id || meta.eventId || '');
+  var item = eventId ? findBooking_(eventId) : null;
   var props = item ? eventProps_(item) : null;
   var a = item ? agreementOf_(props, Date.now()) : null;
   // The event ID and the stored document ID identify the booking; the ref is a cross-check only for a
@@ -1043,7 +1045,8 @@ function testAgreement_(body) {
     var g = signwellGet_(String(body.docId || ''));
     var dj = g.json || {};
     var m = dj.metadata || {};
-    var bk = m.eventId ? findBooking_(String(m.eventId)) : null;
+    var ev = String(m.event_id || m.eventId || '');
+    var bk = ev ? findBooking_(ev) : null;
     var ag = bk ? agreementOf_(eventProps_(bk), Date.now()) : null;
     return { ok: true, code: g.code, status: dj.status || '', mapped: signwellStateOf_(dj.status), hasUrl: !!signwellSigningUrl_(dj), env: String(m.env || ''), myEnv: agreementEnv_(), testMode: !!dj.test_mode, myTestMode: signwellConfig_().testMode, booking: !!bk, state: ag ? ag.state : '', sameDoc: !!(ag && ag.docId === String(dj.id || '')) };
   }

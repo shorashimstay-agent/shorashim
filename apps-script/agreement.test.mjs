@@ -191,7 +191,7 @@ test("SignWell's 14 statuses map to our states", () => {
 
 test('the create body: embedded signing, no emails, no reminders, no reassigning, metadata as strings', () => {
   const ctx = load();
-  const b = ctx.signwellCreateBody_('QUJD', 'a.pdf', { name: 'כלה', email: 'b@example.com' }, { ref: 1042, eventId: 'abc@google.com', nonce: 'n', env: 'staging' }, { expiresDays: 30 });
+  const b = ctx.signwellCreateBody_('QUJD', 'a.pdf', { name: 'כלה', email: 'b@example.com' }, { ref: 1042, event_id: 'abc@google.com', nonce: 'n', env: 'staging' }, { expiresDays: 30 });
   assert.equal(b.test_mode, true);
   assert.equal(b.embedded_signing, true);
   assert.equal(b.embedded_signing_notifications, false);
@@ -248,7 +248,7 @@ function world() {
   ctx.CacheService = { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k) }) };
   const state = () => JSON.parse(store.booking.extendedProperties.private.agreement || '{"state":"none"}');
   const setState = (a) => (store.booking.extendedProperties.private.agreement = JSON.stringify({ since: Date.now(), ...a }));
-  const doc = (id, status, meta) => (store.docs[id] = { id, status, test_mode: true, metadata: { ref: '1042', eventId: 'uid1@google.com', env: 'staging', ...meta }, recipients: [{ embedded_signing_url: 'https://www.signwell.com/docs/x' }] });
+  const doc = (id, status, meta) => (store.docs[id] = { id, status, test_mode: true, metadata: { ref: '1042', event_id: 'uid1@google.com', env: 'staging', ...meta }, recipients: [{ embedded_signing_url: 'https://www.signwell.com/docs/x' }] });
   return { ctx, store, state, setState, doc };
 }
 
@@ -307,7 +307,7 @@ test('declined and expired end an open agreement; another environment or booking
   w.ctx.agreementApply_(w.doc('d1', 'Declined'), 'document_declined');
   assert.equal(w.state().state, 'declined');
   w.setState({ state: 'waiting', docId: 'd2' });
-  w.ctx.agreementApply_(w.doc('d2', 'Expired', { eventId: 'other@google.com' }), 'document_expired');
+  w.ctx.agreementApply_(w.doc('d2', 'Expired', { event_id: 'other@google.com' }), 'document_expired');
   assert.equal(w.state().state, 'waiting', 'another booking: not this one');
 });
 
@@ -550,4 +550,17 @@ test('a booking without an email still gets an agreement: SignWell’s recipient
   const ctx = load({});
   ctx.CONFIG.notifyEmail = 'notify@example.com';
   assert.equal(ctx.agreementConfig_().fallbackEmail, 'notify@example.com');
+});
+
+test('SignWell returns metadata keys in snake_case: the booking is found by event_id (and by an older eventId)', () => {
+  const w = world();
+  w.setState({ state: 'waiting', docId: 'd1' });
+  w.ctx.agreementApply_(w.doc('d1', 'Viewed'), 'document_viewed');
+  assert.equal(w.state().state, 'viewed');
+  w.setState({ state: 'waiting', docId: 'd3' });
+  const legacy = w.doc('d3', 'Viewed');
+  legacy.metadata = { ref: '1042', eventId: 'uid1@google.com', env: 'staging' };
+  w.ctx.agreementApply_(legacy, 'document_viewed');
+  assert.equal(w.state().state, 'viewed');
+  assert.deepEqual(w.store.deleted, []);
 });
