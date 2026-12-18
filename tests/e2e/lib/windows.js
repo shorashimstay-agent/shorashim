@@ -18,18 +18,19 @@
 
 /** The windows, in run order of the files. */
 export const WINDOWS = {
-  // K1: base..base+2; K2: base+3..base+5 and a couple night at base+6.
-  'agreement.spec.ts': { offset: [20, 45], span: [0, 8] },
+  // K1: its wedding from base+1 (moved up to 2 days off a Friday or holiday eve, brideDates.js); K2
+  // three days later or more, and its couple night two days after K2's wedding: by base+10.
+  'agreement.spec.ts': { offset: [20, 45], span: [0, 12] },
   // L1: base..base+1; L2: base+10.
   'eventlog.spec.ts': { offset: [60, 90], span: [0, 11] },
   // early(0..3) = base-40..base-10 (O10–O13, each up to +9); slot(0..10) = base..base+50; O16's
   // wedding (slot 10 + 1, moved up to 4 days off a Friday or holiday eve, tests/e2e/lib/brideDates.js)
   // and its check two days later end by base+58.
   'console.spec.ts': { offset: [150, 186], span: [-40, 58] },
-  // slot(0..18) = base..base+90, each up to +4; G14's prep days move up to 2 days within slot 14,
-  // G18's wedding up to 4 days within slots 16–17, and G19's Friday (on or after slot 17 + 1) and its
-  // checks end by base+93; M's quiet phone booking is slot 18 + 4.
-  'booking.spec.ts': { offset: [245, 270], span: [0, 95] },
+  // slot(0..13) = base..base+65, each up to +4; then by day offsets (brideDates.js
+  // bookingScenarioDates): G14 base+70..+79, G18 +80..+91, G19 +92..+100, each moving off Fridays and
+  // holiday eves inside its own days; C1, M and H at +101..+105 (M's quiet phone booking the last).
+  'booking.spec.ts': { offset: [245, 259], span: [0, 106] },
 };
 
 /** At least one free night between any two files' windows. */

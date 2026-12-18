@@ -192,8 +192,9 @@ console (O9); emails sent before that open this page, so it stays covered.
   the first ends) are both accepted; a night before + prep day for D+1 (arriving at 15:00 on D) and a
   couple stay on the night of D are refused. Both approve; cancelling the first frees only its own
   time (a couple leaving on D's morning fits again), not the second bride's hold on D's evening. D and
-  D+1 are ordinary days in slot 14 (`g14Prep`).
-- G19: a Friday wedding (the Friday on or after slot 17 + 1): an older page's `bride_night_day` is
+  D+1 are ordinary days in G14's own region (`bookingScenarioDates` in `tests/e2e/lib/brideDates.js`,
+  which a lint test sweeps for every run date and base: the regions never throw nor meet).
+- G19: a Friday wedding (in its own region after G18's, `bookingScenarioDates`): an older page's `bride_night_day` is
   refused with `errors.stayType === 'friday_package'` (and the live check says `reason:
   'friday_package'`); `bride_friday` holds Thursday 15:00 → Friday 11:00 over the event Thursday →
   Saturday, at the `bride_night_day` test price; a couple arriving Friday at 15:00 is free by

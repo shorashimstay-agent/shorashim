@@ -22,8 +22,8 @@ import {
   webApp,
 } from './lib/backend';
 import { e2e, pricesCsvUrl, runId, runTag, staging as cfg } from './lib/env';
-import { checkPriceList, estimatePrice, fridayRules } from '../../shared/rules.js';
-import { regularBrideDate } from './lib/brideDates.js';
+import { checkPriceList, estimatePrice } from '../../shared/rules.js';
+import { consoleScenarioDates } from './lib/brideDates.js';
 import { parseCsv } from '../../src/lib/csv';
 import { openBooking, recaptchaToken } from './lib/site';
 import { fileBase, stableRef } from './lib/slots';
@@ -653,7 +653,7 @@ test('O16: the price check prices the combined package by its wedding date, and 
   const expected = list && list.ok && typeof list.list.base.bride_combined === 'number' ? `₪${list.list.base.bride_combined.toLocaleString('en-US')}` : 'מחיר בתיאום אישי';
   // The wedding and the date checked two days later are ordinary days (no Friday or holiday eve:
   // the combined package is a regular one; tests/e2e/lib/brideDates.js).
-  const wedding = regularBrideDate(addDays(slot(10), 1), (d) => !fridayRules(addDays(d, 2)));
+  const wedding = consoleScenarioDates(base).o16Wedding;
   const name = guestName('משולב טלפוני');
   const booked = await api.console('block', { args: { kind: 'phone', start: addDays(wedding, -1), end: addDays(wedding, 1), stayType: 'bride_combined', name, phone: randomPhone(), email: '', adults: 2, price: 0 } });
   expect(booked, JSON.stringify(booked)).toMatchObject({ ok: true });

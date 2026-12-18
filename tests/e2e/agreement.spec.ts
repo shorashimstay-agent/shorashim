@@ -6,9 +6,12 @@ import { expect, test } from '@playwright/test';
 import { addDays, bookingEvents, mailbox, randomPhone, waitFor, webApp } from './lib/backend';
 import { e2e, runTag, staging as cfg } from './lib/env';
 import { fileBase } from './lib/slots';
+import { agreementScenarioDates } from './lib/brideDates.js';
 
 const api = webApp(cfg);
 const base = fileBase('agreement.spec.ts');
+/** K1's and K2's weddings and K2's couple night: regular bride packages, off Fridays and holiday eves (brideDates.js). */
+const dates = () => agreementScenarioDates(base);
 
 /**
  * Runs `fn` with a list for the SignWell test documents it makes, and purges them afterwards, pass or
@@ -33,7 +36,8 @@ async function phoneBrideBooking(who: string, stayType: string, start: string, e
 }
 
 test('K1: a bride agreement is previewed, sent with the link by email (never stored in the mailbox), signed, saved and emailed back', () => withPurge(async ({ docIds }) => {
-  const b = await phoneBrideBooking('הסכם כלה', 'bride_night_day', base, addDays(base, 2), e2e.guestA.email);
+  const wedding = dates().k1Wedding;
+  const b = await phoneBrideBooking('הסכם כלה', 'bride_night_day', addDays(wedding, -1), addDays(wedding, 1), e2e.guestA.email);
   const status = await api.console('agreementStatus', { id: b.id });
   expect(status, JSON.stringify(status)).toMatchObject({ ok: true, eligible: true, agreement: { state: 'none' } });
   const preview = await api.console('agreementPreview', { id: b.id });
@@ -76,7 +80,8 @@ test('K1: a bride agreement is previewed, sent with the link by email (never sto
 }));
 
 test('K2: without an email the owner gets a WhatsApp link; cancelling the agreement deletes the document; a couple stay has none', () => withPurge(async ({ docIds }) => {
-  const b = await phoneBrideBooking('הסכם בלי מייל', 'bride_day', addDays(base, 3), addDays(base, 5), '');
+  const wedding = dates().k2Wedding;
+  const b = await phoneBrideBooking('הסכם בלי מייל', 'bride_day', addDays(wedding, -1), addDays(wedding, 1), '');
   const sent = await api.console('agreementSend', { id: b.id, args: { requestId: `${runTag}-a2`.replace(/[^\w-]/g, '') } });
   expect(sent.ok, JSON.stringify(sent)).toBe(true);
   const waiting = await waitFor('the agreement waiting', async () => {
@@ -95,7 +100,8 @@ test('K2: without an email the owner gets a WhatsApp link; cancelling the agreem
   // The webhook that follows our own delete finds the document gone and changes nothing.
   expect((await api.agreement('webhook', { docId: waiting.docId })).ok).toBe(false);
 
-  const couple = await api.console('block', { args: { kind: 'phone', start: addDays(base, 6), end: addDays(base, 7), stayType: 'couple', name: `${runTag} זוג`, phone: randomPhone(), email: '', adults: 2, price: 900 } });
+  const night = dates().coupleNight;
+  const couple = await api.console('block', { args: { kind: 'phone', start: night, end: addDays(night, 1), stayType: 'couple', name: `${runTag} זוג`, phone: randomPhone(), email: '', adults: 2, price: 900 } });
   expect(couple, JSON.stringify(couple)).toMatchObject({ ok: true, result: 'booked' });
   expect((await api.console('agreementStatus', { id: couple.id })).why).toBe('no_agreement_for_type');
 }));

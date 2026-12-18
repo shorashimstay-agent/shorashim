@@ -33,30 +33,31 @@ import {
 import { e2e, pricesCsvUrl, runDate, runId, runTag, staging as cfg } from './lib/env';
 import { parseCsv } from '../../src/lib/csv';
 import { buildPriceList, checkPriceList, estimatePrice, fridayRules, quoteStay } from '../../shared/rules.js';
-import { fridayOnOrAfter, regularBrideDate, regularBrideDays } from './lib/brideDates.js';
+import { bookingScenarioDates, regularBrideDate, regularBrideDays } from './lib/brideDates.js';
 import { decisionFrame, isSelectable, openDecision, isShownBooked, openBooking, pickInBar, recaptchaToken, submitBooking } from './lib/site';
 import { fileBase } from './lib/slots';
 
 const api = webApp(cfg);
 
-// Every scenario gets its own nights, 5 days apart, from this file's window: a day 245–270 days after
-// the run date, fixed per run (tests/e2e/lib/windows.js), so the last slot (18) and its nights stay
-// inside the 365-day booking window (at most day 364). Regular bride packages can't be booked for a
+// Every scenario gets its own nights, 5 days apart, from this file's window: a day 245–259 days after
+// the run date, fixed per run (tests/e2e/lib/windows.js). After slot 13, G14, G18 and G19 have regions
+// of their own that leave room to move off Fridays and holiday eves, and C1, M and H come last
+// (bookingScenarioDates); the last night is base+105, inside the 365-day booking window (day 364). Regular bride packages can't be booked for a
 // Friday or holiday eve: their dates go through tests/e2e/lib/brideDates.js.
 const base = fileBase('booking.spec.ts');
-const LAST_SLOT = 18;
+const LAST_SLOT = 13;
 const slot = (i: number) => {
   if (i > LAST_SLOT) throw new Error(`slot ${i} is past LAST_SLOT; raise it only if it stays within the booking window`);
   return addDays(base, i * 5);
 };
-if (addDays(slot(LAST_SLOT), 4) > addDays(runDate, 365)) throw new Error('the scenario slots run past the booking window');
+if (addDays(base, 106) > addDays(runDate, 365)) throw new Error('the scenario nights run past the booking window');
 
 const guestName = (who: string) => `${runTag} ${who}`;
 
-/** G14's first prep day: two ordinary days in a row in slot 14 (D-1 from slot 14's first night, D+1 by its last). */
-const g14Prep = () => regularBrideDays(addDays(slot(14), 1), 2, 2);
-/** G19's Friday: on or after slot 17 + 1, so its night before is in slot 17. */
-const g19Friday = () => fridayOnOrAfter(addDays(slot(17), 1));
+/** G14's, G18's and G19's dates, and the last scenarios' first night (tests/e2e/lib/brideDates.js). */
+const scenario = () => bookingScenarioDates(base);
+/** C1, M and H: five nights after G19's region. */
+const late = () => scenario().late;
 
 // The site under test is built with the suite's test prices (playwright.config.ts); the suite pins the
 // staging web app to the same prices so both agree (testSetPrices_).
@@ -269,7 +270,7 @@ test('R + E: guest books on the site, owner is emailed and approves from the ema
 
 test('C1: a request from an ad keeps its campaign tag apart, shows it to the owner, and the booking keeps guest data private', async ({ page }) => {
   const name = guestName('קמפיין');
-  const [checkIn, checkOut] = [slot(15), addDays(slot(15), 1)];
+  const [checkIn, checkOut] = [late(), addDays(late(), 1)];
   await openBooking(page);
   const campaign = { source: 'meta', medium: 'paid', campaign: 'כלות אוקטובר', content: 'וידאו' };
   const res = await api.post({ action: 'request', requestId: `e2e-utm-${runTag}`, recaptchaToken: await recaptchaToken(page, cfg.recaptchaSiteKey), stayType: 'couple', checkIn, checkOut, adults: 2, name, phone: randomPhone(), campaign });
@@ -333,8 +334,8 @@ test('D: owner declines from the email; the nights open again and the guest gets
 
 test('H: the guest is emailed a hold reminder with the call number, once', async ({ page }) => {
   const name = guestName('אורחת תזכורת');
-  // Nights 3-4 of slot 15, whose own scenario (C1) uses only its first night.
-  const [checkIn, checkOut] = [addDays(slot(15), 3), addDays(slot(15), 4)];
+  // Night 3 of the last nights (late()), whose own scenario (C1) uses only its first night.
+  const [checkIn, checkOut] = [addDays(late(), 3), addDays(late(), 4)];
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'couple', checkIn, checkOut, adults: 2, name, phone: randomPhone(), email: e2e.guestA.email });
   await test.step('H1: the reminder is due now and goes out', async () => {
@@ -569,7 +570,7 @@ test('G11: the prep day + wedding night package is one night from 08:00 to 12:00
 test('G18: the combined package holds 15:00 the day before to 12:00 the day after, two nights at its own price; a prep day the day before still clashes with it', async ({ page }) => {
   const name = guestName('מסלול משולב');
   // Three ordinary days: a prep day two days before (checked), one the day before (booked), the wedding.
-  const wedding = addDays(regularBrideDays(slot(16), 3, 4), 2);
+  const wedding = scenario().g18Wedding;
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'bride_combined', checkIn: wedding, adults: 3, participants: 5, name, phone: randomPhone() });
   const ev = await onlyRequestEvent(name);
@@ -598,7 +599,7 @@ test('G18: the combined package holds 15:00 the day before to 12:00 the day afte
 });
 
 test('G14: consecutive prep days fit; no 15:00 arrival and no couple on a prep day; cancelling the first frees only its own time', async ({ page }) => {
-  const prep = g14Prep();
+  const prep = scenario().g14Prep;
   // Names that share no word with each other or the package names: the calendar search matches words.
   const first = guestName('ראשונה ברצף');
   const second = guestName('שנייה ברצף');
@@ -627,7 +628,7 @@ test('G14: consecutive prep days fit; no 15:00 arrival and no couple on a prep d
 });
 
 test('G19: a Friday wedding books the Friday package: from Thursday 15:00 to Friday 11:00, at its row\'s price; a couple arrives at 15:00; a regular package is refused', async ({ page }) => {
-  const friday = g19Friday();
+  const friday = scenario().g19Friday;
   const thursday = addDays(friday, -1);
   const name = guestName('כלה בשישי');
   await openBooking(page); // loads reCAPTCHA for the direct requests below
@@ -871,8 +872,8 @@ test('G9: the web app prices requests from the prices it is given, not from its 
 
 test('M: the approved guest gets the booking summary (no price); a half-done approval is finished on retry; the owner can resend; a phone booking can send one', async ({ page }) => {
   const name = guestName('סיכום הזמנה');
-  // Nights 1-2 of slot 15 (C1 has night 0, H has night 3).
-  const [checkIn, checkOut] = [addDays(slot(15), 1), addDays(slot(15), 2)];
+  // Nights 1-2 of the last nights, late() (C1 has night 0, H has night 3).
+  const [checkIn, checkOut] = [addDays(late(), 1), addDays(late(), 2)];
   // The longest note the form takes, all quotes: as one JSON property it would pass Google's 1024
   // characters and be cut; the notes are their own property now.
   const notes = '"'.repeat(450);
@@ -940,7 +941,7 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
   });
   await test.step('M5: a phone booking sends a summary only when the owner ticks it', async () => {
     const phoneName = guestName('סיכום טלפוני');
-    const start = addDays(slot(15), 2);
+    const start = addDays(late(), 2);
     const made = await api.console('block', { args: { requestId: `e2e-phone-sum-${runTag}`, kind: 'phone', start, end: addDays(start, 1), stayType: 'couple', name: phoneName, phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '', sendSummary: true } });
     expect(made).toMatchObject({ ok: true, result: 'booked', invited: true, emailed: true });
     const [mail] = await mailbox(cfg, made.ref, isSummary(made.ref));
@@ -948,8 +949,8 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
     expect(mail.subject).toContain(made.ref);
     expect(mail.text, 'no price in guest messages').not.toMatch(/₪|מחיר/);
     // Without the flag (an unticked box, or an older console page): booked, no summary.
-    // Slot 18's last night: G14's prep days may move within slot 14 (g14Prep), and the second one stays booked.
-    const quiet = await api.console('block', { args: { requestId: `e2e-phone-nosum-${runTag}`, kind: 'phone', start: addDays(slot(18), 4), end: addDays(slot(18), 5), stayType: 'couple', name: guestName('בלי סיכום'), phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '' } });
+    // The last night (H's ends that morning): G14's second prep day stays booked in slots 14–15.
+    const quiet = await api.console('block', { args: { requestId: `e2e-phone-nosum-${runTag}`, kind: 'phone', start: addDays(late(), 4), end: addDays(late(), 5), stayType: 'couple', name: guestName('בלי סיכום'), phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '' } });
     expect(quiet).toMatchObject({ ok: true, result: 'booked', invited: true });
     expect(quiet.emailed).toBeUndefined();
     expect(await mailboxNow(cfg, quiet.ref, isSummary(quiet.ref)), 'not even recorded').toHaveLength(0);
