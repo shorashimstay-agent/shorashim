@@ -37,7 +37,7 @@ function load(globals = {}) {
   return ctx;
 }
 
-test('the hours come from the rules the site and the calendar use, one line each; no Friday lines before P2', () => {
+test('the hours come from the one hours table (stayHours), one line each, the Friday lines included', () => {
   const ctx = load();
   const h = ctx.agreementRulesHours_('2027-04-13');
   const hours = (k) => ({ in: h[k].in, out: h[k].out, inDay: h[k].inDay, outDay: h[k].outDay });
@@ -49,15 +49,17 @@ test('the hours come from the rules the site and the calendar use, one line each
   assert.deepEqual(hours('bride_combined'), { in: ctx.COMBINED_CHECK_IN, out: ctx.WEDDING_NIGHT_CHECK_OUT, inDay: -1, outDay: 1 });
   assert.deepEqual(hours('wedding_night'), { in: ctx.hhmm(ctx.CHECK_IN_MINUTES), out: ctx.WEDDING_NIGHT_CHECK_OUT, inDay: 0, outDay: 1 });
   for (const line of ctx.AGREEMENT_LINES) if (h[line.key]) assert.deepEqual([h[line.key].inDay, h[line.key].outDay], [line.inDay, line.outDay], line.key);
-  assert.equal(h.bride_friday, undefined);
-  assert.equal(h.bride_friday_wedding_night, undefined);
+  for (const line of ctx.AGREEMENT_LINES) assert.ok(h[line.key], `${line.key} has hours`);
+  assert.deepEqual(hours('bride_friday'), { in: '15:00', out: ctx.FRIDAY_CHECK_OUT, inDay: -1, outDay: 0 });
+  assert.deepEqual(hours('bride_friday_wedding_night'), { in: '15:00', out: '12:00', inDay: -1, outDay: 1 });
+  assert.deepEqual(JSON.parse(JSON.stringify(h.bride_night_day)), JSON.parse(JSON.stringify(ctx.stayHours('bride_night_day'))), 'the table itself');
   for (const v of Object.values(h)) assert.match(v.in + ' ' + v.out, /^\d{2}:\d{2} \d{2}:\d{2}$/);
 });
 
-test('the ticked line: the stay type, and the Friday lines only on a Friday wedding with their rows', () => {
+test('the ticked line: the stay type, and the Friday lines on a Friday or holiday-eve wedding', () => {
   const ctx = load();
-  const noFriday = ctx.agreementRulesHours_();
-  const withFriday = { ...noFriday, bride_friday: { in: '15:00', out: '11:00' }, bride_friday_wedding_night: { in: '15:00', out: '12:00' } };
+  const withFriday = ctx.agreementRulesHours_();
+  const { bride_friday: _a, bride_friday_wedding_night: _b, ...noFriday } = withFriday;
   const friday = '2027-04-16';
   const tuesday = '2027-04-13';
   assert.equal(ctx.weekdayOf_(friday), 5);
@@ -67,7 +69,16 @@ test('the ticked line: the stay type, and the Friday lines only on a Friday wedd
   assert.equal(ctx.agreementLineFor_('bride_day_wedding_night', friday, withFriday), 'bride_friday_wedding_night');
   assert.equal(ctx.agreementLineFor_('bride_combined', friday, withFriday), 'bride_friday_wedding_night');
   assert.equal(ctx.agreementLineFor_('wedding_night', friday, withFriday), 'wedding_night');
-  assert.equal(ctx.agreementLineFor_('bride_day', friday, noFriday), 'bride_day', 'before P2 the rules have no Friday lines');
+  assert.equal(ctx.agreementLineFor_('bride_day', friday, noFriday), 'bride_day', 'without the Friday rows, the stay type\'s own line');
+  // The Friday packages tick their own lines.
+  assert.equal(ctx.agreementLineFor_('bride_friday', friday, withFriday), 'bride_friday');
+  assert.equal(ctx.agreementLineFor_('bride_friday_wedding_night', friday, withFriday), 'bride_friday_wedding_night');
+  // A holiday eve (the eve of Pesach, a Wednesday) follows the Friday rules; an ordinary Wednesday does not.
+  const eve = '2027-04-21';
+  assert.equal(ctx.weekdayOf_(eve), 3);
+  assert.equal(ctx.agreementLineFor_('bride_night_day', eve, withFriday), 'bride_friday');
+  assert.equal(ctx.agreementLineFor_('bride_combined', eve, withFriday), 'bride_friday_wedding_night');
+  assert.equal(ctx.agreementLineFor_('bride_night_day', '2027-04-14', withFriday), 'bride_night_day');
   assert.equal(ctx.agreementLineFor_('couple', tuesday, withFriday), null);
 });
 
@@ -150,7 +161,7 @@ test('every placeholder is filled, exactly one box is ticked, and only the bride
   assert.equal(f['entry.date'], '12/04/2027');
   assert.equal(f['entry.time'], ctx.NIGHT_BEFORE_CHECK_IN);
   assert.equal(f['bride_day.in'], ctx.PREP_START, 'unticked lines carry the rules hours');
-  assert.equal(f['bride_friday.in'], '—', 'a line without hours prints a dash');
+  assert.equal(f['bride_friday.in'], '15:00', 'the Friday lines carry their hours too');
   assert.equal(f.email, 'bride@example.com');
   assert.equal(ctx.agreementFields_(sampleData(ctx, { email: '' })).email, '—', 'the fallback signer address is never printed');
   assert.equal(f['ext.line'], '');
@@ -346,9 +357,10 @@ test('agreementData_: a corrected time is printed, and the same corrections give
   assert.equal(plain.d.line, 'bride_night_day');
   assert.equal(plain.d.stay.exit.time, ctx.PREP_END);
   assert.equal(plain.d.extras, 'קישוט');
-  const fixed = ctx.agreementData_('uid1@google.com', { entryTime: '15:00' });
-  assert.equal(fixed.d.stay.entry.time, '15:00');
-  assert.equal(fixed.d.times.in, '15:00', 'the ticked line prints the corrected time too');
+  // The package arrives at 15:00 (P2); the owner corrects it to 16:00.
+  const fixed = ctx.agreementData_('uid1@google.com', { entryTime: '16:00' });
+  assert.equal(fixed.d.stay.entry.time, '16:00');
+  assert.equal(fixed.d.times.in, '16:00', 'the ticked line prints the corrected time too');
   assert.equal(fixed.d.times.out, ctx.PREP_END, 'the other end is untouched');
   assert.notEqual(ctx.agreementHash_(fixed.d), ctx.agreementHash_(plain.d));
   assert.equal(ctx.agreementHash_(ctx.agreementData_('uid1@google.com', fixed.d.fix).d), ctx.agreementHash_(fixed.d), 'the status check recomputes with the issued corrections');
