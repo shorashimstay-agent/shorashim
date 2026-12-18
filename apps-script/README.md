@@ -231,7 +231,9 @@ against the code and the committed exports in `shared/fixtures/gt/` (`shared/gt-
   and the internal Docs too, `sheets/` excepted) is hashed, and a change is reported once.
 - **Email:** new and resolved differences, changes, new and deleted facts, Docs that could not be read,
   and a failure lasting two runs (and its end). The first run is a baseline (one email). A reminder on
-  Sundays while differences are open. A failed listing is never read as deletions.
+  Sundays while differences are open. Any failure (a Drive error, an empty guest-facing folder or
+  Docs with no facts, the mail quota, a state too large to store) keeps the state, so it is never read
+  as deletions; the first good run after a failed first run is still the baseline.
 - **State:** the Script Property `gtCheckState` (under 8 KB), written once per run after the email;
   `gtCheckRunningUntil` is the run's lease (the booking locks are never taken). The console's bot tab
   shows "בדיקת מקור אמת" with the open differences (`overview` → `health.gtCheck`).
