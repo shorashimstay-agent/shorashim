@@ -47,7 +47,7 @@ var AGREEMENT_LABELS = {
   completed: 'נחתם',
   failed: 'נכשל',
   cancelled: 'בוטל',
-  declined: 'הכלה סירבה',
+  declined: 'המזמין/ה סירב/ה לחתום',
   expired: 'פג תוקף',
 };
 
@@ -57,7 +57,8 @@ function agreementConfig_() {
     templateId: String(c.templateId || ''),
     folderId: String(c.folderId || ''),
     signatureName: String(c.signatureName || 'שרי מרון'),
-    signatureFont: String(c.signatureFont || 'Amatic SC'),
+    signatureFont: String(c.signatureFont || 'Gveret Levin'),
+    signatureSize: Number(c.signatureSize) || 22,
     // SignWell needs a recipient address; with send_email off it writes to nobody, so the owner's will do.
     fallbackEmail: String(c.fallbackEmail || CONFIG.notifyEmail || CONFIG.ownerEmail || ''),
     expiresDays: Number(c.expiresDays) || 30,
@@ -634,7 +635,7 @@ function agreementPdf_(d) {
     Object.keys(fields).forEach(function (name) {
       body.replaceText('\\[\\[' + name.replace(/[.]/g, '\\.') + '\\]\\]', String(fields[name]).replace(/[\\$]/g, '\\$&'));
     });
-    agreementSignatureFont_(body, c.signatureName, c.signatureFont);
+    agreementSignatureFont_(body, c.signatureName, c.signatureFont, c.signatureSize);
     var problem = agreementFillProblem_(body.getText());
     if (problem) throw new Error(problem);
     doc.saveAndClose();
@@ -645,11 +646,13 @@ function agreementPdf_(d) {
 }
 
 /** The signature name in the handwriting font, wherever the template prints it. */
-function agreementSignatureFont_(body, name, font) {
+function agreementSignatureFont_(body, name, font, size) {
   var pattern = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   var found = body.findText(pattern);
   while (found) {
-    found.getElement().asText().setFontFamily(found.getStartOffset(), found.getEndOffsetInclusive(), font);
+    var t = found.getElement().asText();
+    t.setFontFamily(found.getStartOffset(), found.getEndOffsetInclusive(), font);
+    t.setFontSize(found.getStartOffset(), found.getEndOffsetInclusive(), size || 22);
     found = body.findText(pattern, found);
   }
 }
@@ -925,7 +928,7 @@ function agreementComplete_(id, docId, ref, props) {
   if (file) {
     guestEmail_(email, 'he', 'ההסכם החתום שלך מול שורשים', ['שלום ' + (req.name || '') + ',', 'תודה! מצורף העתק ההסכם החתום.', '', 'נתראה בקרוב,', 'שורשים'], { attachments: [file.getBlob()] });
   }
-  agreementAlert_('הסכם להזמנה ' + ref + ' נחתם' + (email ? ' והעותק נשלח לכלה במייל.' : '; לכלה אין מייל: אפשר להוריד את העותק מכרטיס ההזמנה ולשלוח בוואטסאפ.'));
+  agreementAlert_('הסכם להזמנה ' + ref + ' נחתם' + (email ? ' והעותק נשלח למזמין/ה במייל.' : '; למזמין/ה אין מייל: אפשר להוריד את העותק מכרטיס ההזמנה ולשלוח בוואטסאפ.'));
 }
 
 /** Saves SignWell's signed PDF (with its audit page) in the private folder; its file ID, or ''. */

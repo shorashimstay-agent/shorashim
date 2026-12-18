@@ -205,7 +205,7 @@ Setting up an environment (once, staging first):
 3. Deploy. The agreement needs the `drive` and `documents` scopes: after the first deploy with them,
    the owner runs `setup` in the Apps Script editor (staging, then production).
 
-Optional `agreement` keys: `signatureName` (default "שרי מרון"), `signatureFont` (default Amatic SC),
+Optional `agreement` keys: `signatureName` (default "שרי מרון"), `signatureFont` (default Gveret Levin), `signatureSize` (default 22),
 `fallbackEmail` (SignWell's recipient when the booking has no email; never printed, never written to; default the owner's notify address), `expiresDays`
 (default 30).
 
