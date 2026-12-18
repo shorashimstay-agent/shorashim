@@ -389,7 +389,7 @@ test('the status op: a live agreement is checked under its issued corrections; o
 test('a send whose document the webhook adopted and moved on first is the send’s success, with its invite and a WhatsApp link', () => {
   const w = world();
   w.ctx.signwellConfigured_ = () => true;
-  w.ctx.agreementConfig_ = () => ({ templateId: 't', folderId: 'f', fallbackEmail: 'x@example.com', expiresDays: 30, signatureName: 'שרי מרון', signatureFont: 'Amatic SC' });
+  w.ctx.agreementConfig_ = () => ({ templateId: 't', folderId: 'f', fallbackEmail: 'x@example.com', expiresDays: 30, signatureName: 'שרי מרון', signatureFont: 'Gveret Levin', signatureSize: 22 });
   const d = { name: 'כלה', phone: '0501234567', email: '', approved: '2026-12-11', wedding: '2027-04-13', price: 2650, extras: '', line: 'bride_night_day', times: { in: '17:30', out: '16:00' }, fix: {}, ref: '1042',
     stay: { entry: { date: '2027-04-12', time: '17:30' }, exit: { date: '2027-04-13', time: '16:00' }, ext: null } };
   w.ctx.agreementData_ = () => ({ ok: true, item: w.ctx.findBooking_('uid1@google.com'), d });
@@ -591,4 +591,15 @@ test('agreementData_ on a Friday and a holiday eve: older regular bookings print
   // The older night before + prep day on a Friday leaves at 16:00, as booked, not at the Friday 11:00.
   ctx.findBooking_ = () => booking('bride_night_day', '2027-04-16');
   assert.equal(ctx.agreementData_('uid1@google.com', {}).d.stay.exit.time, '16:00');
+});
+
+test('the template speaks to the guest without gender (המזמין/ה) and names the guest at their signature', () => {
+  const src = fs.readFileSync(path.join(here, 'agreement_template.py'), 'utf8');
+  assert.doesNotMatch(src, /המזמינה|על ידה |מטעמה|\("הכלה"\)/);
+  assert.match(src, /חתימת המזמין\/ה \(\[\[name\]\]\):/);
+  // the guest's name field is the one filled from the booking
+  const ctx = load();
+  assert.ok('name' in ctx.agreementFields_({ name: 'א', phone: '1', email: '', approved: '2026-12-18', wedding: '2027-04-13', price: 1, extras: '', line: 'bride_day', times: { in: '08:00', out: '16:00' }, hours: {}, stay: { entry: { date: '2027-04-13', time: '08:00' }, exit: { date: '2027-04-13', time: '16:00' }, ext: null }, signatureName: 'שרי מרון', signedOn: '2026-12-18' }));
+  assert.equal(ctx.agreementConfig_().signatureFont, 'Gveret Levin');
+  assert.equal(ctx.agreementConfig_().signatureSize, 22);
 });
