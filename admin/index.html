@@ -2139,12 +2139,13 @@
     if (g.preview) return html + agreementPreviewBlock(g) ;
     var acts = [];
     var canSend = ['none', 'failed', 'cancelled', 'declined', 'expired'].indexOf(st.state) >= 0;
-    if (canSend && g.eligible && g.needWedding) {
+    var renewable = st.state === 'completed' && st.outOfDate;
+    if ((canSend || renewable) && g.eligible && g.needWedding) {
       // A wedding night of more than one night: the owner names the wedding date first.
       html += '<label for="agr-wedding0">תאריך החתונה</label><input id="agr-wedding0" type="date" value="' + esc(g.wedding || '') + '">';
-      acts.push('<button type="button" class="btn" data-agr="wedding-go"' + busy + '>המשך לשליחת הסכם</button>');
+      acts.push('<button type="button" class="btn" data-agr="wedding-go"' + (renewable ? ' data-new="1"' : '') + busy + '>' + (renewable ? 'המשך לשליחת הסכם חדש' : 'המשך לשליחת הסכם') + '</button>');
     } else if (canSend) acts.push(g.eligible ? '<button type="button" class="btn" data-agr="preview"' + busy + '>שליחת הסכם לחתימה</button>' : '');
-    if (st.state === 'completed' && st.outOfDate) acts.push('<button type="button" class="btn" data-agr="preview-new"' + busy + '>שליחת הסכם חדש</button>');
+    if (renewable && !g.needWedding) acts.push('<button type="button" class="btn" data-agr="preview-new"' + busy + '>שליחת הסכם חדש</button>');
     if (st.state === 'waiting' || st.state === 'viewed') {
       acts.push('<button type="button" class="btn quiet" data-agr="resend"' + busy + '>קישור חתימה מחדש</button>');
       acts.push('<button type="button" class="btn quiet" data-agr="cancel"' + busy + '>ביטול ההסכם</button>');
@@ -2209,12 +2210,12 @@
     if (!el || !state.agr) return;
     var g = state.agr;
     var what = el.getAttribute('data-agr');
-    if (what === 'wa') { call('agreementWhatsappSent', { id: g.id }).then(function () { if (state.card) loadAgreement(state.card); }, function () {}); return; }
+    if (what === 'wa') { call('agreementWhatsappSent', { id: g.id }).then(function () { agrReload(g); }, function () {}); return; }
     if (el.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
     if (what === 'wedding-go') {
       var w0 = $('agr-wedding0') && $('agr-wedding0').value;
       if (!w0) { g.msg = agrError('wedding_date_needed'); g.msgBad = true; showAgreement(); return; }
-      g.wedding = w0; g.fix = null; g.base = null; g.previewedFix = null; agrPreview(false); return;
+      g.wedding = w0; g.fix = null; g.base = null; g.previewedFix = null; agrPreview(el.getAttribute('data-new') === '1'); return;
     }
     if (what === 'preview' || what === 'preview-new') { g.fix = null; g.base = null; g.previewedFix = null; agrPreview(what === 'preview-new'); return; }
     if (what === 'back') { g.preview = null; g.fix = null; g.base = null; g.previewedFix = null; showAgreement(); return; }
@@ -2230,7 +2231,13 @@
       if (fix.entryTime !== prev.entryTime || fix.exitTime !== prev.exitTime) { g.fix = fix; agrPreview(g.newAgreement); return; }
       agrRun('agreementSend', { requestId: requestId(), wedding: g.wedding || undefined, entryTime: fix.entryTime, exitTime: fix.exitTime, newAgreement: g.newAgreement || undefined }, function (res, g) {
         g.preview = null;
-        if (res.ok) { g.msg = res.state === 'waiting' ? (res.invite === 'emailed' ? 'ההסכם נשלח והקישור נשלח במייל.' : 'ההסכם נוצר. שלחו את הקישור בוואטסאפ.') : 'ההסכם נוצר וממתין לאישור SignWell. רעננו בעוד דקה.'; g.wa = res.whatsapp || ''; agrReload(g); }
+        if (res.ok) {
+          g.msg = res.state === 'sending' ? 'ההסכם נוצר וממתין לאישור SignWell. רעננו בעוד דקה.'
+            : res.invite === 'emailed' ? 'ההסכם נשלח והקישור נשלח במייל.'
+            : res.whatsapp ? 'ההסכם נוצר. שלחו את הקישור בוואטסאפ.'
+            : 'ההסכם נוצר. אם הקישור לא נשלח, השתמשו ב"קישור חתימה מחדש".';
+          g.wa = res.whatsapp || ''; agrReload(g);
+        }
         else { g.msg = agrError(res.error) + (res.reason ? ' ' + res.reason : ''); g.msgBad = true; }
       });
       return;
@@ -3079,7 +3086,11 @@
       if (focusSel) renderCard();
       else renderCardKeepFocus();
       loadHistory(state.card);
-      loadAgreement(state.card);
+      // A payment answer reloads the card too: an open agreement preview or a running action stays.
+      if (!(state.agr && state.agr.id === state.card.id && (state.agr.preview || state.agr.busy))) {
+        if (state.agr && state.agr.id === state.card.id) state.agrKeep = { id: state.agr.id, msg: state.agr.msg, msgBad: state.agr.msgBad, wa: state.agr.wa };
+        loadAgreement(state.card);
+      }
       if (typeof focusSel === 'function') focusSel();
       else if (focusSel) focusFirst(focusSel);
       if (!showSaved(state.card)) checkPayPending(state.card, false);
