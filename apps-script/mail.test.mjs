@@ -103,6 +103,9 @@ const FETCH_ALLOWED = [
   // The bride agreement: SignWell's API, and deleting the filled draft for good (Drive v3).
   ['SignWell.js', /^SIGNWELL_API \+ path/, 'signwellCall_'],
   ['Agreement.js', /^'https:\/\/www\.googleapis\.com\/drive\/v3\/files\/'/, 'agreementDeleteForever_'],
+  // The ground-truth check: Drive v3 reads (list, export), and the registry the site publishes.
+  ['GtCheck.js', /^url\b/, 'gtDrive_'],
+  ['GtCheck.js', /^url\b/, 'gtLoadMap_'],
 ];
 
 /** What in these sources could invite or notify around calendarRequest_/calendarCall_ ([] when nothing). */

@@ -209,6 +209,35 @@ Optional `agreement` keys: `signatureName` (default "שרי מרון"), `signatu
 `fallbackEmail` (SignWell's recipient when the booking has no email; never printed, never written to; default the owner's notify address), `expiresDays`
 (default 30).
 
+## Ground-truth check (daily)
+
+`src/GtCheck.js` compares the owner's ground-truth folder (Google Docs; the business rules) with the
+code every morning at 07:00 Israel time, and emails the owner (`notifyEmail`, else `ownerEmail`) only
+when something is new. The registry of which code states which fact is `shared/gt-map.js`, uploaded
+here beside `rules.js` (`export ` stripped) and published by the site as `/gt-map.json`; CI checks it
+against the code and the committed exports in `shared/fixtures/gt/` (`shared/gt-map.test.mjs`).
+
+- **Configuration** (booking config, never the repo): `gtFolderId` (the folder's root),
+  `gtGuestFolderId` (its guest-facing folder, the one the bot reads) and `gtMapUrl` (production:
+  `https://shorashimstay.com/gt-map.json`; unset on staging, which uses its deployed copy). Dark until
+  both folder IDs are set. The trigger installs itself from the snapshot timer within 6 hours of the
+  first configured deploy, and `setup` creates it too; no new scope (Drive is read as the owner with
+  the existing `drive` scope), so no owner `setup` run is needed.
+- **What it compares:** each guest-facing fact's numbers (times, percentages, dates, integers) with the
+  registry's values; the registry's constants with this backend's deployed `rules.js` (a backend behind
+  `main` shows as a difference); the package-hours table with `STAY_HOURS`; registered facts missing
+  from the folder and facts the registry doesn't know; and, when the bot reported in the last hour,
+  whether it has synced a guest-facing edit older than 26 hours. Every fact, table and Doc (the README
+  and the internal Docs too, `sheets/` excepted) is hashed, and a change is reported once.
+- **Email:** new and resolved differences, changes, new and deleted facts, Docs that could not be read,
+  and a failure lasting two runs (and its end). The first run is a baseline (one email). A reminder on
+  Sundays while differences are open. A failed listing is never read as deletions.
+- **State:** the Script Property `gtCheckState` (under 8 KB), written once per run after the email;
+  `gtCheckRunningUntil` is the run's lease (the booking locks are never taken). The console's bot tab
+  shows "בדיקת מקור אמת" with the open differences (`overview` → `health.gtCheck`).
+- **Staging:** the signed `testGtCheck` hook runs it now (`reset: true` clears the state first); the
+  staging config's folder IDs point at a fixture folder of the staging account (`tests/e2e/gtcheck.spec.ts`).
+
 ## Event log (Firestore)
 
 The backend keeps a record of what it did in Firestore: requests, decisions, console actions,

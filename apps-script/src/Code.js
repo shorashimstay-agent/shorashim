@@ -127,6 +127,10 @@ function doPost(e) {
     if (body.action === 'testEventLog' && validTestSig_(body)) {
       return json_(testEventLog_(body.op, body.count));
     }
+    // Staging only: the ground-truth check, run now (GtCheck.js); reset clears its state first.
+    if (body.action === 'testGtCheck' && validTestSig_(body)) {
+      return json_(testGtCheck_(body));
+    }
     return json_({ ok: false, error: 'bad_request' });
   } catch (err) {
     console.error(err && err.stack ? err.stack : err);
@@ -814,6 +818,12 @@ function onSnapshotTimer() {
     } catch (err) {
       console.error('price email failed', err);
     }
+    // The ground-truth check's daily trigger, once it is configured (GtCheck.js; cached for 6 hours).
+    try {
+      ensureGtCheck_();
+    } catch (err) {
+      console.error('gt check trigger failed', err);
+    }
     var reason;
     try {
       reason = mirrorsNeedRefresh_();
@@ -879,6 +889,8 @@ function setup() {
   ScriptApp.newTrigger('onSnapshotTimer').timeBased().everyMinutes(minutes).create();
   // The WhatsApp bot's watch: emails the owner when the bot goes quiet (BotStatus.js).
   ScriptApp.newTrigger('botWatch').timeBased().everyMinutes(15).create();
+  // The ground-truth folder's daily check at 07:00, once it is configured (GtCheck.js).
+  if (gtCheckConfigured_()) gtCheckTrigger_();
   console.log('3/5 calendar triggers: ' + calendarTriggers + ' of 3; timer every ' + minutes + ' minutes');
 
   // The prices spreadsheet: locale and time zone, the updates table, the published tab, warning-only
@@ -1618,6 +1630,8 @@ function consoleOverview_() {
       pricesVersion: overviewPrices.version,
       // The WhatsApp bot's last status report (BotStatus.js), or null before the first one.
       bot: botStatusForConsole_(),
+      // The ground-truth folder's daily check (GtCheck.js): open differences and the last run, or null.
+      gtCheck: gtCheckForConsole_(),
       triggers: ScriptApp.getProjectTriggers().map(function (tr) {
         return tr.getHandlerFunction();
       }),
