@@ -931,3 +931,45 @@ test('the edit form: a Friday package moved to an ordinary day becomes its regul
   await expect(second.locator('#edit-result')).toContainText('השינויים נשמרו');
   expect(calls.filter((c) => c.op === 'updateBooking')[1].args.changes).toMatchObject({ stayType: 'bride_night_day', checkIn: '2027-03-12', name: 'ישנה בדיקה ב' });
 });
+
+test('the edit form remembers the package: a prep day moved to a Friday and back is a prep day again; an older regular Friday booking shows its own type; a Friday refusal is worded', async ({ page }) => {
+  const prepOnly = brideCard({
+    id: 'bk-7', ref: '1017', name: 'בוקר בדיקה', stayType: 'bride_day', stayLabel: 'יום כלה', edit: { ...brideCard().edit, stayType: 'bride_day', name: 'בוקר בדיקה' },
+    request: { ...BRIDE_REQ, stayType: 'bride_day', nights: 0, name: 'בוקר בדיקה', ref: '1017' },
+  });
+  const oldFriday = brideCard({
+    id: 'bk-8', ref: '1018', name: 'שישי ישנה', stayType: 'bride_day', stayLabel: 'יום כלה', checkIn: '2027-03-12', start: '2027-03-11', end: '2027-03-13',
+    edit: { ...brideCard().edit, stayType: 'bride_day', checkIn: '2027-03-12', name: 'שישי ישנה' },
+    request: { ...BRIDE_REQ, stayType: 'bride_day', checkIn: '2027-03-12', checkOut: '2027-03-13', start: '2027-03-11', end: '2027-03-13', nights: 0, name: 'שישי ישנה', ref: '1018' }, range: { start: '2027-03-11', end: '2027-03-13' },
+  });
+  const calls = await fakeConsole(page, { found: [prepOnly, oldFriday], update: [{ answer: { ok: true, ref: '1017', hash: 'h5' } }, { answer: { ok: false, error: 'invalid', fields: { stayType: 'friday_package' } } }] });
+  const card = await openCard(page, 'בוקר', /בוקר בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  const before = form.getByLabel('לילה לפני החתונה (בחבילה)');
+  await form.getByLabel('תאריך החתונה').fill('2027-03-12');
+  await expect(before).toBeChecked();
+  await expect(before).toBeDisabled();
+  await form.getByLabel('תאריך החתונה').fill('2027-03-16');
+  await expect(before, 'back off Friday: the prep day alone again, not the night before + prep day').not.toBeChecked();
+  await expect(before).toBeEnabled();
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
+  expect(calls.filter((c) => c.op === 'updateBooking')[0].args.changes).toMatchObject({ stayType: 'bride_day', checkIn: '2027-03-16' });
+  // An older prep day stored on a Friday: its own type (the box as stored) until the date changes, and back.
+  const second = await openCard(page, 'שישי ישנה', /שישי ישנה/);
+  await second.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const f2 = second.getByRole('group', { name: 'עריכת ההזמנה' });
+  const box = f2.getByLabel('לילה לפני החתונה (בחבילה)');
+  await expect(box).not.toBeChecked();
+  await expect(box).toBeEnabled();
+  await f2.getByLabel('תאריך החתונה').fill('2027-03-19');
+  await expect(box).toBeChecked();
+  await expect(box).toBeDisabled();
+  await f2.getByLabel('תאריך החתונה').fill('2027-03-12');
+  await expect(box, 'back on its stored date: the stored type again').not.toBeChecked();
+  // A refusal for the package's date (from a server that says so): the Friday wording, not a generic one.
+  await f2.getByLabel('שם').fill('שישי ישנה ב');
+  await f2.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(f2.getByRole('alert')).toContainText('בחתונה ביום שישי או בערב חג הלינה בלילה שלפני היא חלק מהמסלול');
+});
