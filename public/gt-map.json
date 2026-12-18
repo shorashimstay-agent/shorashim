@@ -1,0 +1,926 @@
+{
+  "version": "38bd6bed",
+  "roots": [
+    "STAY_HOURS",
+    "MAX_DAY_PARTICIPANTS",
+    "CANCEL_FREE_DAYS",
+    "CANCEL_QUARTER_DAYS",
+    "CANCEL_HALF_DAYS",
+    "CANCEL_QUARTER_PERCENT",
+    "STATUTORY_WINDOW_DAYS",
+    "STATUTORY_MIN_DAYS",
+    "STATUTORY_RATE",
+    "STATUTORY_CAP",
+    "HOLD_HOURS",
+    "MAX_NIGHTS"
+  ],
+  "facts": {
+    "G-HRS-01": {
+      "values": [
+        "15:00",
+        "11:00"
+      ],
+      "consts": [
+        {
+          "path": "STAY_HOURS.couple.in",
+          "token": "15:00"
+        },
+        {
+          "path": "STAY_HOURS.couple.out",
+          "token": "11:00"
+        }
+      ],
+      "texts": [
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "כניסה 15:00 · יציאה 11:00"
+          ]
+        },
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "צ'ק-אין החל מהשעה 15:00, וצ'ק-אאוט עד השעה 11:00",
+            "Check-in from 15:00, check-out by 11:00"
+          ]
+        },
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "checkIn: '15:00'",
+            "checkOut: '11:00'",
+            "הכניסה היא החל מהשעה 15:00, והיציאה היא עד השעה 11:00"
+          ]
+        },
+        {
+          "file": "admin/index.html",
+          "phrases": [
+            " · 15:00</dd>",
+            " · 11:00</dd>"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "faq",
+        "terms",
+        "console",
+        "bot"
+      ]
+    },
+    "G-HRS-02": {
+      "values": [
+        "15:00",
+        "12:00"
+      ],
+      "consts": [
+        {
+          "path": "STAY_HOURS.wedding_night.in",
+          "token": "15:00"
+        },
+        {
+          "path": "STAY_HOURS.wedding_night.out",
+          "token": "12:00"
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-HRS-03": {
+      "values": [
+        "08:00",
+        "16:00"
+      ],
+      "consts": [
+        {
+          "path": "STAY_HOURS.bride_day.in",
+          "token": "08:00"
+        },
+        {
+          "path": "STAY_HOURS.bride_day.out",
+          "token": "16:00"
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-HRS-04": {
+      "values": [
+        "15:00",
+        "16:00"
+      ],
+      "consts": [
+        {
+          "path": "STAY_HOURS.bride_night_day.in",
+          "token": "15:00"
+        },
+        {
+          "path": "STAY_HOURS.bride_night_day.out",
+          "token": "16:00"
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-HRS-05": {
+      "values": [
+        "08:00",
+        "12:00"
+      ],
+      "consts": [
+        {
+          "path": "STAY_HOURS.bride_day_wedding_night.in",
+          "token": "08:00"
+        },
+        {
+          "path": "STAY_HOURS.bride_day_wedding_night.out",
+          "token": "12:00"
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-HRS-06": {
+      "values": [
+        "15:00",
+        "12:00"
+      ],
+      "consts": [
+        {
+          "path": "STAY_HOURS.bride_combined.in",
+          "token": "15:00"
+        },
+        {
+          "path": "STAY_HOURS.bride_combined.out",
+          "token": "12:00"
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-HRS-07": {
+      "values": [
+        "15:00",
+        "11:00",
+        "12:00"
+      ],
+      "consts": [
+        {
+          "path": "STAY_HOURS.bride_friday.in",
+          "token": "15:00"
+        },
+        {
+          "path": "STAY_HOURS.bride_friday.out",
+          "token": "11:00"
+        },
+        {
+          "path": "STAY_HOURS.bride_friday_wedding_night.in",
+          "token": "15:00"
+        },
+        {
+          "path": "STAY_HOURS.bride_friday_wedding_night.out",
+          "token": "12:00"
+        }
+      ],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "ואין מסלול של יום כלה בלבד"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-HRS-08": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "חתונה ביום שישי או בערב חג"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "bot"
+      ]
+    },
+    "G-HRS-09": {
+      "values": [
+        "5"
+      ],
+      "consts": [
+        {
+          "path": "MAX_DAY_PARTICIPANTS",
+          "token": "5"
+        }
+      ],
+      "texts": [
+        {
+          "file": "apps-script/agreement_template.py",
+          "phrases": [
+            "עד חמישה אנשים בו־זמנית"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-CXL-01": {
+      "values": [
+        "30",
+        "15",
+        "29",
+        "25%",
+        "8",
+        "14",
+        "50%",
+        "7",
+        "100%"
+      ],
+      "consts": [
+        {
+          "path": "CANCEL_FREE_DAYS",
+          "token": "30"
+        },
+        {
+          "path": "CANCEL_FREE_DAYS",
+          "token": "29",
+          "plus": -1
+        },
+        {
+          "path": "CANCEL_QUARTER_DAYS",
+          "token": "15",
+          "plus": 1
+        },
+        {
+          "path": "CANCEL_QUARTER_DAYS",
+          "token": "14"
+        },
+        {
+          "path": "CANCEL_HALF_DAYS",
+          "token": "8",
+          "plus": 1
+        },
+        {
+          "path": "CANCEL_HALF_DAYS",
+          "token": "7"
+        },
+        {
+          "path": "CANCEL_QUARTER_PERCENT",
+          "token": "25%"
+        }
+      ],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "ביטול 30 ימים או יותר לפני יום תחילת האירוח – ללא חיוב",
+            "בין 15 ל-29 ימים עד יום תחילת האירוח – 25%",
+            "בין 8 ל-14 ימים עד יום תחילת האירוח – 50%",
+            "ביטול 7 ימים או פחות לפני יום תחילת האירוח, או אי-הגעה – 100%"
+          ]
+        },
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "ביטול 30 ימים או יותר לפני יום תחילת האירוח: ללא חיוב",
+            "בין 15 ל־29 ימים: 25%",
+            "בין 8 ל־14 ימים: 50%",
+            "ביטול 7 ימים או פחות לפני יום תחילת האירוח, או אי־הגעה: 100%"
+          ]
+        },
+        {
+          "file": "apps-script/agreement_template.py",
+          "phrases": [
+            "30 ימים קלנדריים טרם מועד הכניסה: ללא חיוב",
+            "יותר מ־14 ופחות מ־30 ימים קלנדריים טרם מועד הכניסה: 25%",
+            "יותר מ־7 ועד 14 ימים קלנדריים: 50%",
+            "7 ימים קלנדריים או פחות, או אי־הגעה: 100%"
+          ]
+        },
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "Cancel 30 days or more before the day the stay begins – free of charge",
+            "Cancel with 15 to 29 days to go before the day the stay begins – 25%",
+            "Cancel with 8 to 14 days to go before the day the stay begins – 50%",
+            "Cancel 7 days or fewer before the day the stay begins, or not arriving – 100%"
+          ]
+        },
+        {
+          "file": "admin/index.html",
+          "phrases": [
+            "נותרו 30 ימים או יותר",
+            "25% ממחיר ההזמנה: נותרו 15 עד 29 ימים",
+            "50% ממחיר ההזמנה: נותרו 8 עד 14 ימים",
+            "100% ממחיר ההזמנה: נותרו 7 ימים או פחות"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "console",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-CXL-02": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "הימים נספרים כימים קלנדריים"
+          ]
+        },
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "הימים נספרים כימים קלנדריים"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "console",
+        "bot"
+      ]
+    },
+    "G-CXL-03": {
+      "values": [
+        "14",
+        "7",
+        "5%",
+        "100"
+      ],
+      "consts": [
+        {
+          "path": "STATUTORY_WINDOW_DAYS",
+          "token": "14"
+        },
+        {
+          "path": "STATUTORY_MIN_DAYS",
+          "token": "7"
+        },
+        {
+          "path": "STATUTORY_RATE",
+          "token": "5%"
+        },
+        {
+          "path": "STATUTORY_CAP",
+          "token": "100"
+        }
+      ],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "אם תבטלו תוך 14 ימים מיום אישור ההזמנה, ובתנאי שנותרו לפחות 7 ימים שאינם ימי מנוחה",
+            "דמי הביטול יהיו 5% ממחיר ההזמנה או 100 ₪, הנמוך מביניהם"
+          ]
+        },
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "5% ממחיר ההזמנה או 100 ₪, הנמוך מביניהם"
+          ]
+        },
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "if you cancel within 14 days of the booking confirmation, and at least 7 days that are not rest days remain",
+            "the fee is 5% of the booking price or ILS 100"
+          ]
+        },
+        {
+          "file": "admin/index.html",
+          "phrases": [
+            "לפי החוק: 5% או 100 ₪, הנמוך מביניהם (בוטלה תוך 14 ימים מהאישור, ונותרו לפחות 7 ימים"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "console",
+        "bot"
+      ]
+    },
+    "G-CXL-04": {
+      "values": [
+        "14"
+      ],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "בהודעה של לפחות 14 ימים לפני תחילת האירוח",
+            "once, without a change fee, with at least 14 days notice"
+          ]
+        },
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "שינוי מועד אחד ללא דמי שינוי בהודעה של לפחות 14 ימים"
+          ]
+        },
+        {
+          "file": "apps-script/agreement_template.py",
+          "phrases": [
+            "שינוי מועד אחד ללא דמי שינוי, לפחות 14 ימים קלנדריים מראש"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-CXL-05": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "תקבלו לבחירתכם החזר מלא או שינוי מועד"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "agreement",
+        "bot"
+      ]
+    },
+    "G-CXL-06": {
+      "values": [
+        "14"
+      ],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "החזר כספי יבוצע תוך 14 ימים",
+            "עזיבה מוקדמת אינה מזכה בהחזר",
+            "Refunds are made within 14 days"
+          ]
+        }
+      ],
+      "consumers": [
+        "terms",
+        "bot"
+      ]
+    },
+    "G-HSE-01": {
+      "values": [],
+      "textOnly": true,
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "האירוח מיועד למבוגרים בלבד",
+            "עד שלושה מבוגרים",
+            "Up to three adults"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "bot"
+      ]
+    },
+    "G-HSE-02": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "האירוח הוא ללא בעלי חיים"
+          ]
+        },
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "לא ניתן להביא חיות מחמד"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "faq",
+        "terms",
+        "bot"
+      ]
+    },
+    "G-HSE-03": {
+      "values": [
+        "71",
+        "80"
+      ],
+      "texts": [
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "המייסדים 71",
+            "כ־80 מטרים"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "faq",
+        "bot"
+      ]
+    },
+    "G-HSE-04": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/components/BridalPage.tsx",
+          "phrases": [
+            "הסוויטה במפלס הקרקע והעלייה לגג במדרגות"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "accessibility",
+        "bot"
+      ]
+    },
+    "G-PRK-01": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "מקום חניה אחד להזמנה בתוך המשק",
+            "One parking space per booking on the farm"
+          ]
+        },
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "יש מקום חניה פרטי אחד להזמנה"
+          ]
+        },
+        {
+          "file": "src/components/BridalPage.tsx",
+          "phrases": [
+            "יש מקום חניה פרטי אחד בתוך המשק"
+          ]
+        }
+      ],
+      "forbidden": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "מתאימה גם לרכב ההסעות",
+            "לרכבי המלווים"
+          ]
+        },
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "מתאימה גם לרכב ההסעות",
+            "לרכבי המלווים"
+          ]
+        },
+        {
+          "file": "src/components/BridalPage.tsx",
+          "phrases": [
+            "מתאימה גם לרכב ההסעות",
+            "לרכבי המלווים"
+          ]
+        },
+        {
+          "file": "src/components/StaySection.tsx",
+          "phrases": [
+            "מתאימה גם לרכב ההסעות",
+            "לרכבי המלווים"
+          ]
+        },
+        {
+          "file": "src/components/AtAGlance.tsx",
+          "phrases": [
+            "מתאימה גם לרכב ההסעות",
+            "לרכבי המלווים"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "faq",
+        "terms",
+        "bot"
+      ]
+    },
+    "G-HSE-05": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "מכונת קפה"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    },
+    "G-HSE-06": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "מצעי כותנה"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    },
+    "G-HSE-07": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "העישון מותר בחצר ובמרפסת הגג בלבד"
+          ]
+        }
+      ],
+      "consumers": [
+        "terms",
+        "bot"
+      ]
+    },
+    "G-HSE-08": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "במסגרת מסלולי הכלה ובתיאום מראש"
+          ]
+        }
+      ],
+      "consumers": [
+        "terms",
+        "bot"
+      ]
+    },
+    "G-HSE-09": {
+      "values": [],
+      "botOnly": true
+    },
+    "G-HSE-10": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "בימי שישי ושבת אפשר לבקש עזיבה מאוחרת יותר בתיאום מראש, בכפוף להגעת האורחים הבאים"
+          ]
+        }
+      ],
+      "consumers": [
+        "faq",
+        "bot"
+      ]
+    },
+    "G-HSE-11": {
+      "values": [
+        "101"
+      ],
+      "botOnly": true
+    },
+    "G-PRC-01": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "המחיר הסופי נקבע באישור ההזמנה"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    },
+    "G-PRC-02": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "ללילה ה׳–ש׳"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    },
+    "G-PRC-03": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "אורח שלישי: תוספת"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    },
+    "G-PRC-04": {
+      "values": [],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    },
+    "G-PRC-05": {
+      "values": [],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    },
+    "G-PRC-07": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "האתר אינו גובה תשלום ואינו מבקש פרטי כרטיס אשראי"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "bot"
+      ]
+    },
+    "G-BKG-01": {
+      "values": [
+        "24"
+      ],
+      "consts": [
+        {
+          "path": "HOLD_HOURS",
+          "token": "24"
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "bot"
+      ]
+    },
+    "G-BKG-02": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "התאריך נשמר רק לאחר אישור מפורש שלנו ושלכם"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "bot"
+      ]
+    },
+    "G-BKG-03": {
+      "values": [
+        "24"
+      ],
+      "consts": [
+        {
+          "path": "HOLD_HOURS",
+          "token": "24"
+        }
+      ],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    },
+    "G-BKG-04": {
+      "values": [],
+      "texts": [
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "סיכום הזמנה בדוא\"ל וזימון ליומן"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "terms",
+        "bot"
+      ]
+    },
+    "G-BKG-05": {
+      "values": [
+        "14"
+      ],
+      "consts": [
+        {
+          "path": "MAX_NIGHTS",
+          "token": "14"
+        }
+      ],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    },
+    "G-BKG-06": {
+      "values": [
+        "051",
+        "500",
+        "6613"
+      ],
+      "texts": [
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "phoneFormatted: '051-500-6613'"
+          ]
+        }
+      ],
+      "consumers": [
+        "site",
+        "bot"
+      ]
+    }
+  },
+  "tables": {
+    "package-hours": {
+      "compare": "STAY_HOURS",
+      "consumers": [
+        "rules.js STAY_HOURS",
+        "site",
+        "agreement",
+        "bot availability"
+      ]
+    }
+  }
+}

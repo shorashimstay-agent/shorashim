@@ -13,6 +13,7 @@
     "clean": "rm -rf dist src/assets/images/optimized src/data/generatedImages.ts public/og-image.jpg",
     "prelint": "npm run images",
     "lint": "tsc --noEmit",
+    "gt-map": "node scripts/gt-map.mjs",
     "test": "node --test shared/*.test.mjs apps-script/*.test.mjs tests/lint/*.test.mjs",
     "test:e2e": "bash scripts/e2e.sh",
     "test:smoke": "E2E_TARGET=smoke playwright test --project=smoke",

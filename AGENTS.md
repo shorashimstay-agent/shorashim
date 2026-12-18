@@ -38,7 +38,9 @@ files.
 - **Business rules are the owner's decisions.** Prices, hours, cancellation terms, the number of
   guests and participants, parking and every other policy are kept in the owner's ground-truth
   folder. Don't change them in page text on your own; ask. Keep the texts that state them as they are
-  when you restyle a page.
+  when you restyle a page. `npm test` checks those texts in every file, the design files included: a
+  failure that says "business text: ask the owner before changing it" means put the text back and
+  tell her that change needs the owner.
 
 - **The booking form** (`src/components/BookingSection.tsx`) is layout only. Its behaviour comes
   from `useBookingForm()` and the pieces in `src/booking/parts.tsx`. Restyle and rearrange them
@@ -119,6 +121,12 @@ These instructions apply to this project and its subdirectories.
 - Discover the lists within the selected space before choosing a task destination. If the user's request does not identify a list and multiple lists are plausible, ask which list to use.
 - Use the API helper and usage instructions specified in the local configuration. Never print API keys or save them in project files.
 - Create or update tasks when the user requests it. Do not create test tasks to verify authentication.
+
+## The ground-truth registry
+
+- `shared/gt-map.js` records where the code states each fact of the owner's ground-truth folder. A
+  change to a fact's consumer (a phrase, a constant in `shared/rules.js`) updates `GT_MAP` in the same
+  pull request, then `npm run gt-map` regenerates `public/gt-map.json`; `npm test` fails until both match.
 
 ## Local tools
 

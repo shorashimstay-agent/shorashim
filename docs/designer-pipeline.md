@@ -34,6 +34,11 @@ desktop instead of front-2. She says "push to git"; everything else happens on i
 
 ## When she changes policy text
 
+The unit tests (`shared/gt-map.test.mjs`) check the business texts in every file, hers included,
+against the owner's ground-truth registry (`shared/gt-map.js`): a failure names the fact, the file and
+"business text: ask the owner before changing it", and the push does not ship until the text is back
+or the owner changes the registry with it.
+
 The packages, prices wording and cancellation policy live in `src/data/booking.ts`, an owner file.
 A change she wants there comes to the owner as a request; make it together with the matching
 change to the terms in `src/legal/content.ts` (front-2's rule still holds: her policy wins, and the

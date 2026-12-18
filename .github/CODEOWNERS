@@ -8,6 +8,9 @@
 # Backend, its shared rules, and the owner's console
 /apps-script/ @shorashimstay-agent @am-consulting-code-agent
 /shared/ @shorashimstay-agent @am-consulting-code-agent
+# The ground-truth registry and the copy the live site publishes for the backend's daily check
+/shared/gt-map.js @shorashimstay-agent @am-consulting-code-agent
+/public/gt-map.json @shorashimstay-agent @am-consulting-code-agent
 /admin/ @shorashimstay-agent @am-consulting-code-agent
 
 # The booking engine: behaviour, API, reCAPTCHA, prices, packages and the policy text
