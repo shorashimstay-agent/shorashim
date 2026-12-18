@@ -367,18 +367,19 @@ test('every stay type has its own dates in the messages, from the hours table; n
     if (ctx.STAY_TYPES[type].wedding) assert.equal(lines[1], 'תאריך החתונה: ' + w, type + ': ' + text);
     // A package says when the guest arrives (or prepares) and when she leaves, at the table's hours.
     assert.ok(lines.some((l) => /^(הגעה|התארגנות): /.test(l)), type + ': no arrival line: ' + text);
-    if (type !== 'wedding_night') assert.ok(lines.some((l) => /^(הגעה|התארגנות): /.test(l) && l.includes('מ-' + h.in)), type + ': arrival hour: ' + text);
+    assert.ok(lines.some((l) => /^(הגעה|התארגנות): /.test(l) && l.includes('מ-' + h.in)), type + ': arrival hour: ' + text);
     assert.ok(text.includes('עד ' + h.out), type + ': departure hour: ' + text);
     for (const old of ['06:00', '15:30', '17:30', '13:00']) assert.ok(!text.includes(old), type + ': no ' + old + ': ' + text);
   }
 });
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-test('a standalone wedding night\'s messages say after the event and 12:00', () => {
+test('a standalone wedding night\'s messages say 15:00 on the wedding day, the suite held from then, and 12:00', () => {
   const ctx = load();
   ctx.heDate_ = (d) => d;
   const lines = [...ctx.stayLines_({ stayType: 'wedding_night', checkIn: '2026-11-20', checkOut: '2026-11-21', adults: 2 })];
-  assert.ok(lines.includes('הגעה: 2026-11-20 לאחר האירוע, בתיאום'));
+  assert.ok(lines.includes('הגעה: 2026-11-20 מ-15:00 (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר)'), lines.join('\n'));
+  assert.ok(!lines.some((l) => /לאחר האירוע|בתיאום/.test(l)));
   assert.ok(lines.includes('עזיבה: 2026-11-21 עד 12:00'));
 });
 

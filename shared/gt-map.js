@@ -54,7 +54,24 @@ export var GT_MAP = {
     'G-HRS-02': {
       values: ['15:00', '12:00'],
       consts: [{ path: 'STAY_HOURS.wedding_night.in', token: '15:00' }, { path: 'STAY_HOURS.wedding_night.out', token: '12:00' }],
-      consumers: ['site', 'terms', 'agreement', 'bot'],
+      // The suite is held from 15:00 on the wedding day even for a late arrival (D70): never "after the event, by arrangement".
+      texts: [
+        { file: GT_BOOKING, phrases: ['כניסה מ־${WEDDING_NIGHT_CHECK_IN} ביום החתונה (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר) · יציאה למחרת עד ${WEDDING_NIGHT_CHECK_OUT}'] },
+        { file: 'src/components/BookingSection.tsx', phrases: ['כניסה מ־{WEDDING_NIGHT_CHECK_IN} ביום החתונה (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר) · יציאה למחרת עד {WEDDING_NIGHT_CHECK_OUT}'] },
+        { file: GT_DATA, phrases: ['כניסה מ־${WEDDING_NIGHT_CHECK_IN} ביום החתונה, והסוויטה שמורה לכם גם אם תגיעו מאוחר יותר'] },
+        { file: GT_TERMS, phrases: ['ליל כלולות: כניסה מ-${WEDDING_NIGHT_CHECK_IN} ביום החתונה (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר), יציאה למחרת עד ${WEDDING_NIGHT_CHECK_OUT}', 'Wedding night: check-in from ${WEDDING_NIGHT_CHECK_IN} on the wedding day (the suite is held for you from then, even if you arrive later), check-out by ${WEDDING_NIGHT_CHECK_OUT} the next day'] },
+        { file: GT_CONSOLE, phrases: ["' מ-' + h.in + ' (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר) · יציאה '"] },
+        { file: 'apps-script/src/Code.js', phrases: ["' מ-' + h.in + ' (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר)'"] },
+      ],
+      forbidden: [
+        { file: GT_BOOKING, phrases: ['לאחר האירוע בתיאום', 'אחרי האירוע בתיאום', 'לאחר האירוע, בתיאום', 'אחרי האירוע, בתיאום', 'כניסה לאחר האירוע'] },
+        { file: 'src/components/BookingSection.tsx', phrases: ['לאחר האירוע בתיאום', 'אחרי האירוע בתיאום', 'לאחר האירוע, בתיאום', 'אחרי האירוע, בתיאום', 'כניסה לאחר האירוע'] },
+        { file: GT_DATA, phrases: ['לאחר האירוע בתיאום', 'אחרי האירוע בתיאום', 'לאחר האירוע, בתיאום', 'אחרי האירוע, בתיאום', 'כניסה לאחר האירוע'] },
+        { file: GT_TERMS, phrases: [...['לאחר האירוע בתיאום', 'אחרי האירוע בתיאום', 'לאחר האירוע, בתיאום', 'אחרי האירוע, בתיאום', 'כניסה לאחר האירוע'], 'after the event by arrangement'] },
+        { file: GT_CONSOLE, phrases: ['לאחר האירוע בתיאום', 'אחרי האירוע בתיאום', 'לאחר האירוע, בתיאום', 'אחרי האירוע, בתיאום', 'כניסה לאחר האירוע'] },
+        { file: 'apps-script/src/Code.js', phrases: ['לאחר האירוע בתיאום', 'אחרי האירוע בתיאום', 'לאחר האירוע, בתיאום', 'אחרי האירוע, בתיאום', 'כניסה לאחר האירוע'] },
+      ],
+      consumers: ['site', 'terms', 'console', 'summary email', 'agreement', 'bot'],
     },
     'G-HRS-03': {
       values: ['08:00', '16:00'],

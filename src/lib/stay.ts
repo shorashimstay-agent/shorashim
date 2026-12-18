@@ -15,6 +15,7 @@ import {
   PREP_START,
   REGULAR_PACKAGE_OF,
   STAY_TYPES,
+  WEDDING_NIGHT_CHECK_IN,
   WEDDING_NIGHT_CHECK_OUT,
   addDays,
   daysBetween,
@@ -37,7 +38,7 @@ import { getPrices } from './prices';
 
 export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined' | 'bride_friday' | 'bride_friday_wedding_night';
 
-export { COMBINED_CHECK_IN, MAX_ADULTS, PREP_END, FRIDAY_CHECK_OUT, WEDDING_NIGHT_CHECK_OUT, DAY_PARTICIPANT_TYPES, MAX_DAY_PARTICIPANTS, MAX_NIGHTS, NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_START, STAY_TYPES, addDays, daysBetween, findAlternatives, footprintFits, fridayRules, nightsOf, nightsSpan, parseSpans, spanIsFree, stayFootprint, stayHours, stayRange, staySpan, stayTypeAllowed, validateRequest };
+export { COMBINED_CHECK_IN, MAX_ADULTS, PREP_END, FRIDAY_CHECK_OUT, WEDDING_NIGHT_CHECK_IN, WEDDING_NIGHT_CHECK_OUT, DAY_PARTICIPANT_TYPES, MAX_DAY_PARTICIPANTS, MAX_NIGHTS, NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_START, STAY_TYPES, addDays, daysBetween, findAlternatives, footprintFits, fridayRules, nightsOf, nightsSpan, parseSpans, spanIsFree, stayFootprint, stayHours, stayRange, staySpan, stayTypeAllowed, validateRequest };
 
 export type { Span } from './availabilityData';
 export { spansOfNights } from './availabilityData';

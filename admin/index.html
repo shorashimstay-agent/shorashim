@@ -3702,7 +3702,7 @@
     var h = stayHours(type);
     if (!h) return '';
     if (type === 'bride_day') return 'התארגנות ' + heFull(d) + ' ' + h.in + '–' + h.out;
-    if (type === 'wedding_night') return 'הגעה ' + heFull(d) + ' אחרי האירוע, בתיאום · יציאה ' + heFull(addDays(d, 1)) + ' עד ' + h.out;
+    if (type === 'wedding_night') return 'הגעה ' + heFull(d) + ' מ-' + h.in + ' (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר) · יציאה ' + heFull(addDays(d, 1)) + ' עד ' + h.out;
     if (!WEDDING[type]) return '';
     return 'הגעה ' + heFull(addDays(d, h.inDay)) + ' ' + h.in + ' · יציאה ' + heFull(addDays(d, h.outDay)) + (h.outDay > 0 ? ' עד ' : ' ') + h.out;
   }
