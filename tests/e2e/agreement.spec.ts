@@ -1,5 +1,5 @@
 // The bride agreement (apps-script/src/Agreement.js) against the staging backend and SignWell's test
-// mode (documents that bind nobody and cost nothing). Scenario IDs: tests/e2e/PLAN.md §4 (A).
+// mode (documents that bind nobody and cost nothing). Scenario IDs: tests/e2e/PLAN.md §4 (K).
 // SignWell's own signing page is not automated: the suite forces a document's status through the
 // staging test hook, which runs the webhook's path (GET the document, act on its status).
 import { expect, test } from '@playwright/test';
@@ -31,7 +31,7 @@ async function phoneBrideBooking(who: string, stayType: string, start: string, e
   return { id: r.id as string, name };
 }
 
-test('A1: a bride agreement is previewed, sent with the link by email (never stored in the mailbox), signed, saved and emailed back', () => withPurge(async ({ docIds, fileIds }) => {
+test('K1: a bride agreement is previewed, sent with the link by email (never stored in the mailbox), signed, saved and emailed back', () => withPurge(async ({ docIds, fileIds }) => {
   const b = await phoneBrideBooking('הסכם כלה', 'bride_night_day', base, addDays(base, 2), e2e.guestA.email);
   const status = await api.console('agreementStatus', { id: b.id });
   expect(status, JSON.stringify(status)).toMatchObject({ ok: true, eligible: true, agreement: { state: 'none' } });
@@ -69,12 +69,12 @@ test('A1: a bride agreement is previewed, sent with the link by email (never sto
   expect(await mailbox(cfg, b.name, (m) => m.subject.includes('החתום'))).toHaveLength(1);
 
   // Cancelling the booking keeps the signed agreement.
-  const cancelled = await api.console('cancelBooking', { id: b.id, args: { by: 'guest', notify: false, reason: `${runTag} A1`, requestId: `${runTag}-a1c`.replace(/[^\w-]/g, '') } });
+  const cancelled = await api.console('cancelBooking', { id: b.id, args: { by: 'guest', notify: false, reason: `${runTag} K1`, requestId: `${runTag}-a1c`.replace(/[^\w-]/g, '') } });
   expect(cancelled.ok, JSON.stringify(cancelled)).toBe(true);
   expect((await bookingEvents(cfg, b.name)).length).toBe(0);
 }));
 
-test('A2: without an email the owner gets a WhatsApp link; cancelling the agreement deletes the document; a couple stay has none', () => withPurge(async ({ docIds }) => {
+test('K2: without an email the owner gets a WhatsApp link; cancelling the agreement deletes the document; a couple stay has none', () => withPurge(async ({ docIds }) => {
   const b = await phoneBrideBooking('הסכם בלי מייל', 'bride_day', addDays(base, 3), addDays(base, 5), '');
   const sent = await api.console('agreementSend', { id: b.id, args: { requestId: `${runTag}-a2`.replace(/[^\w-]/g, '') } });
   expect(sent.ok, JSON.stringify(sent)).toBe(true);
