@@ -32,17 +32,19 @@ import {
 } from './lib/backend';
 import { e2e, pricesCsvUrl, runDate, runId, runTag, staging as cfg } from './lib/env';
 import { parseCsv } from '../../src/lib/csv';
-import { buildPriceList, checkPriceList, estimatePrice, quoteStay } from '../../shared/rules.js';
+import { buildPriceList, checkPriceList, estimatePrice, fridayRules, quoteStay } from '../../shared/rules.js';
+import { fridayOnOrAfter, regularBrideDate, regularBrideDays } from './lib/brideDates.js';
 import { decisionFrame, isSelectable, openDecision, isShownBooked, openBooking, pickInBar, recaptchaToken, submitBooking } from './lib/site';
 import { fileBase } from './lib/slots';
 
 const api = webApp(cfg);
 
-// Every scenario gets its own nights, 5 days apart, from this file's window: a day 245–280 days after
-// the run date, fixed per run (tests/e2e/lib/windows.js), so the last slot (16) and its nights stay
-// inside the 365-day booking window (at most day 364).
+// Every scenario gets its own nights, 5 days apart, from this file's window: a day 245–270 days after
+// the run date, fixed per run (tests/e2e/lib/windows.js), so the last slot (18) and its nights stay
+// inside the 365-day booking window (at most day 364). Regular bride packages can't be booked for a
+// Friday or holiday eve: their dates go through tests/e2e/lib/brideDates.js.
 const base = fileBase('booking.spec.ts');
-const LAST_SLOT = 16;
+const LAST_SLOT = 18;
 const slot = (i: number) => {
   if (i > LAST_SLOT) throw new Error(`slot ${i} is past LAST_SLOT; raise it only if it stays within the booking window`);
   return addDays(base, i * 5);
@@ -50,6 +52,11 @@ const slot = (i: number) => {
 if (addDays(slot(LAST_SLOT), 4) > addDays(runDate, 365)) throw new Error('the scenario slots run past the booking window');
 
 const guestName = (who: string) => `${runTag} ${who}`;
+
+/** G14's first prep day: two ordinary days in a row in slot 14 (D-1 from slot 14's first night, D+1 by its last). */
+const g14Prep = () => regularBrideDays(addDays(slot(14), 1), 2, 2);
+/** G19's Friday: on or after slot 17 + 1, so its night before is in slot 17. */
+const g19Friday = () => fridayOnOrAfter(addDays(slot(17), 1));
 
 // The site under test is built with the suite's test prices (playwright.config.ts); the suite pins the
 // staging web app to the same prices so both agree (testSetPrices_).
@@ -129,9 +136,14 @@ test('A + G1: a manual block shows in the web app, the snapshot and the date pic
     await waitFor('web app blocks the manual block', () => blocked(blockNights), 180_000);
     await snapshotShows(blockNights, true);
   });
-  await test.step('A2: the snapshot is fresh', async () => {
+  await test.step('A2: the snapshot is fresh, with the busy time (cleaning included) and the occupied time', async () => {
     const s = await snapshot(cfg);
     expect(Date.now() - Date.parse(s.generatedAt)).toBeLessThan(15 * 60_000);
+    // The closing: its nights from 15:00 to 11:00 as occupied, with 3 hours of cleaning as busy.
+    expect(s.occupied).toContain(`${start}T15:00/${end}T11:00`);
+    expect(s.busy).toContain(`${start}T15:00/${end}T14:00`);
+    const live = await api.availability();
+    expect(live.occupied).toContainEqual({ start: `${start}T15:00`, end: `${end}T11:00` });
   });
   await test.step('A1: the date picker shows those nights as taken and refuses them', async () => {
     await openBooking(page);
@@ -509,7 +521,7 @@ test('G7: a hold older than 24h stops blocking, is marked expired, and can still
 
 test('G8: a bride-day request holds the night before and the wedding night, with its day participants', async ({ page }) => {
   const name = guestName('יום כלה');
-  const wedding = addDays(slot(8), 1);
+  const wedding = regularBrideDate(addDays(slot(8), 1));
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'bride_day', checkIn: wedding, adults: 2, participants: 4, name, phone: randomPhone() });
   const ev = await onlyRequestEvent(name);
@@ -519,9 +531,10 @@ test('G8: a bride-day request holds the night before and the wedding night, with
   expect(await api.decide('decline', ev.iCalUID)).toMatchObject({ ok: true });
 });
 
-test('G11: the prep day + wedding night package is one night from 08:00, keeps the night before free of guests, at its own price, through approval and cancellation', async ({ page }) => {
+test('G11: the prep day + wedding night package is one night from 08:00 to 12:00, keeps the night before free of guests, at its own price, through approval and cancellation', async ({ page }) => {
   const name = guestName('התארגנות וליל כלולות');
-  const wedding = addDays(slot(11), 1);
+  // The wedding and the day before (a prep day there is checked) are ordinary days.
+  const wedding = addDays(regularBrideDays(slot(11), 2), 1);
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'bride_day_wedding_night', checkIn: wedding, adults: 3, participants: 5, name, phone: randomPhone() });
   const ev = await onlyRequestEvent(name);
@@ -531,8 +544,9 @@ test('G11: the prep day + wedding night package is one night from 08:00, keeps t
     ref, stayType: 'bride_day_wedding_night', checkIn: wedding, checkOut: addDays(wedding, 1), nights: 1, adults: 3, participants: 5,
     estimate: pricesFile.base.bride_day_wedding_night,
   });
-  expect(ev.description).toContain('עד 13:00 (למחרת החתונה, לילה אחד)');
-  expect(ev.description).toContain('מ-08:00 (יום החתונה');
+  expect(ev.description).toContain('עד 12:00 (למחרת החתונה, לילה אחד)');
+  expect(ev.description).toContain('מ-08:00 (יום החתונה)');
+  expect(ev.description).not.toContain('06:00');
   expect(ev.description).toContain('הלילה שלפני חסום ללינה (לא נספר כלילה)');
   // No couple can take the night before (its morning is the 08:00 start) or the wedding night.
   expect(await blocked([addDays(wedding, -1), wedding])).toBe(true);
@@ -552,9 +566,10 @@ test('G11: the prep day + wedding night package is one night from 08:00, keeps t
   expect(await api.check(addDays(wedding, -1), addDays(wedding, 1))).toMatchObject({ ok: true, free: true, conflicts: [] });
 });
 
-test('G18: the combined package holds 15:30 the day before to 13:00 the day after, two nights at its own price; a prep day the day before clashes with it', async ({ page }) => {
+test('G18: the combined package holds 15:00 the day before to 12:00 the day after, two nights at its own price; a prep day the day before still clashes with it', async ({ page }) => {
   const name = guestName('מסלול משולב');
-  const wedding = addDays(slot(16), 2);
+  // Three ordinary days: a prep day two days before (checked), one the day before (booked), the wedding.
+  const wedding = addDays(regularBrideDays(slot(16), 3, 4), 2);
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'bride_combined', checkIn: wedding, adults: 3, participants: 5, name, phone: randomPhone() });
   const ev = await onlyRequestEvent(name);
@@ -563,11 +578,12 @@ test('G18: the combined package holds 15:30 the day before to 13:00 the day afte
     ref, stayType: 'bride_combined', checkIn: wedding, checkOut: addDays(wedding, 1), nights: 2, adults: 3, participants: 5,
     estimate: pricesFile.base.bride_combined,
   });
-  expect(ev.description).toContain('מ-15:30 (יום לפני החתונה)');
-  expect(ev.description).toContain('עד 13:00 (למחרת החתונה, שני לילות)');
+  expect(ev.description).toContain('מ-15:00 (יום לפני החתונה)');
+  expect(ev.description).toContain('עד 12:00 (למחרת החתונה, שני לילות)');
   expect(await blocked([addDays(wedding, -1), wedding])).toBe(true);
-  // Against the stored package, by its span: a couple on the night before and a prep day the day
-  // before clash; a prep day two days before and a couple from the day after fit.
+  // Against the stored package, by its footprint: a couple on the night before and a prep day the day
+  // before clash; a prep day two days before and a couple from the day after (15:00, after the 12:00
+  // departure and its cleaning) fit.
   expect(await api.check(addDays(wedding, -1), wedding, { stayType: 'couple', checkIn: addDays(wedding, -1), checkOut: wedding })).toMatchObject({ ok: true, free: false });
   expect(await api.check(addDays(wedding, -2), wedding, { stayType: 'bride_day', checkIn: addDays(wedding, -1) })).toMatchObject({ ok: true, free: false });
   expect(await api.check(addDays(wedding, -3), addDays(wedding, -1), { stayType: 'bride_day', checkIn: addDays(wedding, -2) })).toMatchObject({ ok: true, free: true });
@@ -581,30 +597,74 @@ test('G18: the combined package holds 15:30 the day before to 13:00 the day afte
   expect(await api.decide('decline', prep.iCalUID)).toMatchObject({ ok: true });
 });
 
-test('G14: after a prep day, another bride checks in at 17:30 for the next day, and no couple stays that evening', async ({ page }) => {
-  const prep = addDays(slot(14), 1);
+test('G14: consecutive prep days fit; no 15:00 arrival and no couple on a prep day; cancelling the first frees only its own time', async ({ page }) => {
+  const prep = g14Prep();
   // Names that share no word with each other or the package names: the calendar search matches words.
   const first = guestName('ראשונה ברצף');
   const second = guestName('שנייה ברצף');
   await openBooking(page); // loads reCAPTCHA for the direct requests below
   expect(await postRequest(page, { stayType: 'bride_day', checkIn: prep, checkOut: '', adults: 2, participants: 3, name: first, phone: randomPhone() })).toMatchObject({ ok: true });
-  // A couple on the prep day's evening clashes with its 16:00 end; the server refuses it by its span.
+  // A couple on the prep day's evening clashes with its guests and the rest of its day; the server refuses it.
   const couple = await postRequest(page, { stayType: 'couple', checkIn: prep, checkOut: addDays(prep, 1), adults: 2, name: guestName('זוג אחרי יום כלה'), phone: randomPhone() });
   expect(couple).toMatchObject({ ok: false, error: 'unavailable', nights: [prep] });
-  // The next bride's night before + prep day starts at 17:30, after it.
-  expect(await api.check(prep, addDays(prep, 2), { stayType: 'bride_night_day', checkIn: addDays(prep, 1) })).toMatchObject({ ok: true, free: true });
-  expect(await postRequest(page, { stayType: 'bride_night_day', checkIn: addDays(prep, 1), checkOut: '', adults: 2, participants: 4, name: second, phone: randomPhone() })).toMatchObject({ ok: true });
+  // The next bride's night before + prep day would arrive at 15:00, during the prep day: refused.
+  expect(await api.check(prep, addDays(prep, 2), { stayType: 'bride_night_day', checkIn: addDays(prep, 1) })).toMatchObject({ ok: true, free: false });
+  // A prep day the next morning fits: its hold starts at 16:00, when the first one ends.
+  expect(await api.check(prep, addDays(prep, 2), { stayType: 'bride_day', checkIn: addDays(prep, 1) })).toMatchObject({ ok: true, free: true });
+  expect(await postRequest(page, { stayType: 'bride_day', checkIn: addDays(prep, 1), checkOut: '', adults: 2, participants: 4, name: second, phone: randomPhone() })).toMatchObject({ ok: true });
   // Both pending: approving the first still finds no clash with the second.
   const a = await onlyRequestEvent(first);
   const b = await onlyRequestEvent(second);
   expect(await api.decide('approve', a.iCalUID)).toMatchObject({ ok: true, result: 'approved' });
   expect(await api.decide('approve', b.iCalUID)).toMatchObject({ ok: true, result: 'approved' });
-  // Cancelling the first frees only its own time: the second bride's 17:30 night is still taken.
+  // Cancelling the first frees only its own time: a couple leaving on its morning fits again, but the
+  // prep day's evening is still the second bride's hold.
   const booked = await waitFor('the approved prep day', async () => (await bookingEvents(cfg, first))[0], 60_000, 3_000);
   const cancelled = await api.console('cancelBooking', { id: booked.iCalUID, args: { requestId: `${runTag}-g14`.replace(/[^\w-]/g, ''), by: 'us', notify: false, reason: '' } });
   expect(cancelled, JSON.stringify(cancelled)).toMatchObject({ ok: true, result: 'cancelled' });
   expect(await api.check(addDays(prep, -1), prep, { stayType: 'couple', checkIn: addDays(prep, -1), checkOut: prep })).toMatchObject({ ok: true, free: true });
   expect(await api.check(prep, addDays(prep, 1), { stayType: 'couple', checkIn: prep, checkOut: addDays(prep, 1) })).toMatchObject({ ok: true, free: false, conflicts: [prep] });
+});
+
+test('G19: a Friday wedding books the Friday package: from Thursday 15:00 to Friday 11:00, at its row\'s price; a couple arrives at 15:00; a regular package is refused', async ({ page }) => {
+  const friday = g19Friday();
+  const thursday = addDays(friday, -1);
+  const name = guestName('כלה בשישי');
+  await openBooking(page); // loads reCAPTCHA for the direct requests below
+  // An older page's regular package for a Friday wedding: refused by its type, nothing stored.
+  const regular = await postRequest(page, { stayType: 'bride_night_day', checkIn: friday, checkOut: '', adults: 2, participants: 3, name: guestName('רגיל בשישי'), phone: randomPhone() });
+  expect(regular).toMatchObject({ ok: false, error: 'invalid' });
+  expect(regular.fields?.stayType).toBe('friday_package');
+  // The live check says the same for a regular package, with no nights to blame.
+  expect(await api.check(thursday, addDays(friday, 1), { stayType: 'bride_night_day', checkIn: friday })).toMatchObject({ ok: true, free: false, reason: 'friday_package', conflicts: [] });
+  const res = await api.post({ action: 'request', requestId: `e2e-fri-${runTag}`, recaptchaToken: await recaptchaToken(page, cfg.recaptchaSiteKey), stayType: 'bride_friday', checkIn: friday, checkOut: '', adults: 2, participants: 4, name, phone: randomPhone(), email: e2e.guestA.email });
+  expect(res).toMatchObject({ ok: true });
+  const ref: string = res.ref;
+  const ev = await onlyRequestEvent(name);
+  expect([ev.start.date, ev.end.date]).toEqual([thursday, addDays(friday, 1)]);
+  expect(JSON.parse(ev.extendedProperties!.shared!.request)).toMatchObject({
+    ref, stayType: 'bride_friday', checkIn: friday, nights: 1, participants: 4, estimate: pricesFile.base.bride_night_day,
+  });
+  expect(ev.description).toContain('מ-15:00 (יום לפני החתונה)');
+  expect(ev.description).toContain('עד 11:00 (יום החתונה)');
+  // It holds Thursday 15:00 to Friday 11:00: a couple arriving on Friday at 15:00 fits; a prep day on
+  // Thursday (until 16:00) does not; the nights older pages see: only Thursday's.
+  expect(await api.check(friday, addDays(friday, 1), { stayType: 'couple', checkIn: friday, checkOut: addDays(friday, 1) })).toMatchObject({ ok: true, free: true });
+  expect(await api.check(addDays(thursday, -1), friday, { stayType: 'bride_day', checkIn: thursday })).toMatchObject({ ok: true, free: false });
+  expect(await blocked([thursday])).toBe(true);
+  expect(await free([friday])).toBe(true);
+  // Approved, the guest's summary gives 15:00 and 11:00, and no price.
+  const decided = await api.console('decide', { id: ev.iCalUID, decision: 'approve', args: {} });
+  expect(decided, `summary outcome: ${decided.emailError ?? 'sent'}`).toMatchObject({ ok: true, result: 'approved', emailed: true });
+  const [mail] = await mailbox(cfg, ref, isSummary(ref), 1);
+  expect(mail.text).toContain('לילה לפני + התארגנות בשישי');
+  expect(mail.text).toContain('מ-15:00');
+  expect(mail.text).toContain('עד 11:00');
+  expect(mail.text, 'no price in guest messages').not.toMatch(/₪|מחיר/);
+  const booked = await waitFor('the approved Friday booking', async () => (await bookingEvents(cfg, name))[0], 60_000, 3_000);
+  const cancelled = await api.console('cancelBooking', { id: booked.iCalUID, args: { requestId: `${runTag}-g19`.replace(/[^\w-]/g, ''), by: 'us', notify: false, reason: '' } });
+  expect(cancelled, JSON.stringify(cancelled)).toMatchObject({ ok: true, result: 'cancelled' });
+  expect(fridayRules(friday)).toBe(true);
 });
 
 test('G12: the live check answers from the calendars and refuses bad ranges', async () => {
@@ -625,7 +685,7 @@ test('G13: taken dates the page still shows as free are caught by the live check
   try {
     // The page's own availability is stale: the snapshot is unreachable and the web app's list is
     // answered as empty. Only the live check reaches the real calendars.
-    await page.route((url) => url.hostname === 'docs.google.com' && url.searchParams.get('range') === 'A1:D2', (route) => route.abort());
+    await page.route((url) => url.hostname === 'docs.google.com' && url.searchParams.get('range') === 'A1:F2', (route) => route.abort());
     await page.route((url) => url.searchParams.get('action') === 'availability', (route) =>
       route.fulfill({ json: { ok: true, from: israelToday(), to: addDays(israelToday(), 366), blocked: [] } })
     );
@@ -888,7 +948,8 @@ test('M: the approved guest gets the booking summary (no price); a half-done app
     expect(mail.subject).toContain(made.ref);
     expect(mail.text, 'no price in guest messages').not.toMatch(/₪|מחיר/);
     // Without the flag (an unticked box, or an older console page): booked, no summary.
-    const quiet = await api.console('block', { args: { requestId: `e2e-phone-nosum-${runTag}`, kind: 'phone', start: addDays(slot(14), 3), end: addDays(slot(14), 4), stayType: 'couple', name: guestName('בלי סיכום'), phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '' } });
+    // Slot 18's last night: G14's prep days may move within slot 14 (g14Prep), and the second one stays booked.
+    const quiet = await api.console('block', { args: { requestId: `e2e-phone-nosum-${runTag}`, kind: 'phone', start: addDays(slot(18), 4), end: addDays(slot(18), 5), stayType: 'couple', name: guestName('בלי סיכום'), phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 900, note: '' } });
     expect(quiet).toMatchObject({ ok: true, result: 'booked', invited: true });
     expect(quiet.emailed).toBeUndefined();
     expect(await mailboxNow(cfg, quiet.ref, isSummary(quiet.ref)), 'not even recorded').toHaveLength(0);
@@ -1007,7 +1068,8 @@ test('Q: the internal note goes from request to booking, never to the guest; the
 
 test('U (P5 plan scenario E): a booking edited under its number: nights after a bride package, services, discount and manual price, a taken night refused, a manual WhatsApp booking, the summaries and the history', async () => {
   // Nights 2-4 of slots 5, 7, 8 and 9 (their own scenarios use nights 0-1). A bride package's extra
-  // night ends at 13:00 on the next slot's first day, before that slot's 15:00 check-in.
+  // night ends at 12:00 on the next slot's first day, cleaned by that slot's 15:00 check-in. Its
+  // wedding moves off a Friday or holiday eve (brideDates.js), into the next slot's first nights at most.
   const card = async (ref: string) => (await api.console('getBooking', { args: { ref } })).booking;
   const target = (b: any, patch: Record<string, unknown> = {}) => ({
     ...b.edit, extras: b.pricing?.extras ?? [], discountPct: b.pricing?.discountPct ?? 0, manualPrice: b.pricing?.manualPrice ?? null, ...patch,
@@ -1023,7 +1085,7 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
 
   await test.step('U1 (z8r3fe7ecm): a one-night bride package + a free night + a manual service: the same number, the event extended, the night blocked, the summary', async () => {
     const name = guestName('עריכה כלה');
-    const wedding = addDays(slot(5), 3);
+    const wedding = regularBrideDate(addDays(slot(5), 3));
     const made = await api.console('block', { args: { requestId: `e2e-u1-${runTag}`, kind: 'phone', origin: 'phone', start: addDays(wedding, -1), end: addDays(wedding, 1), weddingDate: wedding, stayType: 'bride_day_wedding_night', name, phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 2750, note: '' } });
     expect(made).toMatchObject({ ok: true, result: 'booked' });
     const r = await save(made.ref, { extraNights: 1, extras: [{ label: 'ארוחת בוקר', price: 300 }] }, { sendSummary: true });
@@ -1039,7 +1101,7 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
     expect(b.priceNow).toBe(2750 + b.pricing.addedNights + 300);
     // The staging backend records guest emails instead of sending them (apps-script/src/Mail.js).
     const [mail] = await mailbox(cfg, made.ref, isSummary(made.ref));
-    expect(mail.text).toContain(`עזיבה: ${heDate(addDays(wedding, 2))} עד 13:00 (2 לילות)`);
+    expect(mail.text).toContain(`עזיבה: ${heDate(addDays(wedding, 2))} עד 12:00 (2 לילות)`);
     expect(mail.text, 'no price and no services in guest messages').not.toMatch(/₪|מחיר|ארוחת בוקר/);
   });
 
@@ -1074,7 +1136,7 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
 
   await test.step('U3: a night before + prep day with a night after becomes the combined package', async () => {
     const name = guestName('עריכה משולב');
-    const wedding = addDays(slot(8), 3);
+    const wedding = regularBrideDate(addDays(slot(8), 3));
     const made = await api.console('block', { args: { requestId: `e2e-u3-${runTag}`, kind: 'phone', start: addDays(wedding, -1), end: addDays(wedding, 1), weddingDate: wedding, stayType: 'bride_night_day', name, phone: randomPhone(), email: '', adults: 2, price: 2650, note: '' } });
     expect(made).toMatchObject({ ok: true });
     const b = await card(made.ref);
@@ -1084,7 +1146,7 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
     expect(await save(made.ref, patch)).toMatchObject({ ok: true });
     expect(await card(made.ref)).toMatchObject({ stayType: 'bride_combined', nights: 2 });
     const [ev] = await bookingEvents(cfg, name);
-    expect(ev.description).toContain('מ-15:30');
+    expect(ev.description).toContain('מ-15:00 (יום לפני החתונה)');
   });
 
   await test.step('U4 (z8r3fec8mx): a manual WhatsApp booking with a discount: its number, its summary, an overlapping one refused; then name, notes, dates and price edited and summarised twice, in order in the history', async () => {

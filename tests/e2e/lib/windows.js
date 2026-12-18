@@ -23,10 +23,13 @@ export const WINDOWS = {
   // L1: base..base+1; L2: base+10.
   'eventlog.spec.ts': { offset: [60, 90], span: [0, 11] },
   // early(0..3) = base-40..base-10 (O10–O13, each up to +9); slot(0..10) = base..base+50; O16's
-  // wedding (slot 10 + 1) and its check two days later end at base+54.
-  'console.spec.ts': { offset: [150, 190], span: [-40, 54] },
-  // slot(0..16) = base..base+80, each up to +4 (G18's check of the day after its wedding).
-  'booking.spec.ts': { offset: [245, 280], span: [0, 85] },
+  // wedding (slot 10 + 1, moved up to 4 days off a Friday or holiday eve, tests/e2e/lib/brideDates.js)
+  // and its check two days later end by base+58.
+  'console.spec.ts': { offset: [150, 186], span: [-40, 58] },
+  // slot(0..18) = base..base+90, each up to +4; G14's prep days move up to 2 days within slot 14,
+  // G18's wedding up to 4 days within slots 16–17, and G19's Friday (on or after slot 17 + 1) and its
+  // checks end by base+93; M's quiet phone booking is slot 18 + 4.
+  'booking.spec.ts': { offset: [245, 270], span: [0, 95] },
 };
 
 /** At least one free night between any two files' windows. */

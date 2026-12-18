@@ -65,7 +65,7 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
       const key = body.id || body.args.ref;
       return route.fulfill({ json: { ok: true, booking: cards.get(key) ?? (opts.found ?? []).find((x: any) => (body.id ? x.id === body.id : x.ref === body.args.ref)) } });
     }
-    if (body.op === 'checkEdit') return route.fulfill({ json: opts.check ?? { ok: true, valid: true, conflicts: [], rows: [['מספר הזמנה', '1010'], ['עזיבה', '11.03.2027 עד 13:00 (2 לילות)']] } });
+    if (body.op === 'checkEdit') return route.fulfill({ json: opts.check ?? { ok: true, valid: true, conflicts: [], rows: [['מספר הזמנה', '1010'], ['עזיבה', '11.03.2027 עד 12:00 (2 לילות)']] } });
     if (body.op === 'updateBooking') {
       const next = updates.shift() ?? { answer: { ok: true, ref: '1010', hash: 'h2', whatsapp: 'https://wa.me/972501234567?text=x' } };
       if (next.card) {
@@ -525,13 +525,13 @@ test('a discount and a manual price separately; a manual total asks what to do a
   expect(saves[1].args.requestId).not.toBe(saves[0].args.requestId);
 });
 
-test('the edit is refused plainly: taken nights, the combined arrival, a stale card (reload), a stay that only Google Calendar can change', async ({ page }) => {
+test('the edit is refused plainly: taken nights, a new clash, a stale card (reload), a stay that only Google Calendar can change', async ({ page }) => {
   await fakeConsole(page, {
     found: [brideCard(), coupleCard({ id: 'bk-4', ref: '1013', name: 'נמתח בדיקה', stayShape: 'stretched_before' })],
     check: { ok: true, valid: true, conflicts: ['2027-03-10'], rows: [] },
     update: [
       { answer: { ok: false, error: 'unavailable', nights: ['2027-03-10'] } },
-      { answer: { ok: false, error: 'unavailable', nights: ['2027-03-08'], reason: 'combined_arrival' } },
+      { answer: { ok: false, error: 'unavailable', nights: ['2027-03-08'] } },
       { answer: { ok: false, error: 'stale' } },
     ],
   });
@@ -544,13 +544,14 @@ test('the edit is refused plainly: taken nights, the combined arrival, a stale c
   await expect(form.getByRole('alert')).toContainText('אי אפשר לשמור: 10.03.2027 כבר תפוס. לא נשמר דבר.');
   await form.getByLabel('לילות נוספים אחרי ליל החתונה').fill('0');
   await form.getByLabel('לילה לפני החתונה (בחבילה)').check();
-  // Adding the night before to a prep day + wedding night: no 17:30 arrival is moved, so no such note.
-  await expect(form).not.toContainText('במקום 17:30');
+  // Adding the night before: every package with the night before arrives at 15:00, so no note about an arrival hour.
+  await expect(form).not.toContainText('החבילה המשולבת מגיעה');
   // The combined package has no list price here: an agreed price is never dropped.
   await expect(form).toContainText('למסלול החדש אין מחיר במחירון');
   await form.getByRole('button', { name: /להשאיר את המחיר הקודם/ }).click();
   await form.getByRole('button', { name: 'שמירת השינויים' }).click();
-  await expect(form.getByRole('alert')).toContainText('החבילה המשולבת לא יכולה להתחיל אחרי יום התארגנות; להזמין לילת כלולות בנפרד');
+  await expect(form.getByRole('alert')).toContainText('אי אפשר לשמור: 08.03.2027 כבר תפוס. לא נשמר דבר.');
+  await expect(form.getByRole('alert')).not.toContainText('החבילה המשולבת');
   await form.getByLabel('שם').fill('כלה בדיקה ב');
   await form.getByRole('button', { name: 'שמירת השינויים' }).click();
   await expect(form.getByRole('alert')).toContainText('ההזמנה השתנתה בינתיים');
@@ -873,4 +874,59 @@ test('a discount that is not a whole number is a field error, not a missing pric
   await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
   await expect(card.getByLabel('פירוט המחיר')).toContainText('10% (לא חל: מחיר ידני)');
   expect(calls.find((c) => c.op === 'updateBooking')!.args).toMatchObject({ final: 1800, changes: { discountPct: 10, manualPrice: 1800 } });
+});
+
+// P2: on a Friday or holiday eve the night before is part of every bride package (ClickUp z8r3feb5cv).
+test('the edit form on a Friday wedding: the night before is checked and fixed, and the Friday package is sent', async ({ page }) => {
+  const calls = await fakeConsole(page, { found: [brideCard()], update: [{ answer: { ok: true, ref: '1010', hash: 'h2' } }] });
+  const card = await openCard(page, 'כלה', /כלה בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  const before = form.getByLabel('לילה לפני החתונה (בחבילה)');
+  await expect(before).not.toBeChecked();
+  await expect(before).toBeEnabled();
+  // The wedding moves to Friday 12.3.2027: the package becomes the Friday one with the wedding night.
+  await form.getByLabel('תאריך החתונה').fill('2027-03-12');
+  await expect(before).toBeChecked();
+  await expect(before).toBeDisabled();
+  await expect(form.locator('#ef-friday-hint')).toHaveText('בשישי ובערב חג הלילה שלפני הוא חלק מהמסלול');
+  // Without the wedding night: the Friday package, priced as the night before + prep day.
+  await form.getByLabel('ליל החתונה (לילה אחרי ההתארגנות)').uncheck();
+  await expect(before).toBeChecked();
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
+  const save = calls.find((c) => c.op === 'updateBooking')!;
+  expect(save.args.changes).toMatchObject({ stayType: 'bride_friday', checkIn: '2027-03-12', extraNights: 0 });
+  expect(calls.some((c) => c.op === 'checkEdit' && c.args.changes.stayType === 'bride_friday'), 'the live check asked for the Friday package').toBe(true);
+});
+
+test('the edit form: a Friday package moved to an ordinary day becomes its regular counterpart; an older regular Friday booking keeps its type', async ({ page }) => {
+  const friday = brideCard({
+    id: 'bk-5', ref: '1015', name: 'שישי בדיקה', stayType: 'bride_friday', stayLabel: 'לילה לפני + התארגנות בשישי', checkIn: '2027-03-12', start: '2027-03-11', end: '2027-03-13',
+    edit: { ...brideCard().edit, stayType: 'bride_friday', checkIn: '2027-03-12', name: 'שישי בדיקה' },
+    request: { ...BRIDE_REQ, stayType: 'bride_friday', checkIn: '2027-03-12', checkOut: '2027-03-13', start: '2027-03-11', end: '2027-03-13', name: 'שישי בדיקה', ref: '1015' }, range: { start: '2027-03-11', end: '2027-03-13' },
+  });
+  const old = brideCard({
+    id: 'bk-6', ref: '1016', name: 'ישנה בדיקה', stayType: 'bride_night_day', stayLabel: 'לילה לפני + יום כלה', checkIn: '2027-03-12', start: '2027-03-11', end: '2027-03-13',
+    edit: { ...brideCard().edit, stayType: 'bride_night_day', checkIn: '2027-03-12', name: 'ישנה בדיקה' },
+    request: { ...BRIDE_REQ, stayType: 'bride_night_day', checkIn: '2027-03-12', checkOut: '2027-03-13', start: '2027-03-11', end: '2027-03-13', name: 'ישנה בדיקה', ref: '1016' }, range: { start: '2027-03-11', end: '2027-03-13' },
+  });
+  const calls = await fakeConsole(page, { found: [friday, old], update: [{ answer: { ok: true, ref: '1015', hash: 'h3' } }, { answer: { ok: true, ref: '1016', hash: 'h4' } }] });
+  const card = await openCard(page, 'שישי', /שישי בדיקה/);
+  await card.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const form = card.getByRole('group', { name: 'עריכת ההזמנה' });
+  await form.getByLabel('תאריך החתונה').fill('2027-03-16');
+  await expect(form.getByLabel('לילה לפני החתונה (בחבילה)')).toBeEnabled();
+  await expect(form.getByLabel('לילה לפני החתונה (בחבילה)')).toBeChecked();
+  await form.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
+  expect(calls.filter((c) => c.op === 'updateBooking')[0].args.changes).toMatchObject({ stayType: 'bride_night_day', checkIn: '2027-03-16' });
+  // An older regular package on a Friday: a name fix sends its own type.
+  const second = await openCard(page, 'ישנה', /ישנה בדיקה/);
+  await second.getByRole('button', { name: 'עריכת ההזמנה' }).click();
+  const f2 = second.getByRole('group', { name: 'עריכת ההזמנה' });
+  await f2.getByLabel('שם').fill('ישנה בדיקה ב');
+  await f2.getByRole('button', { name: 'שמירת השינויים' }).click();
+  await expect(second.locator('#edit-result')).toContainText('השינויים נשמרו');
+  expect(calls.filter((c) => c.op === 'updateBooking')[1].args.changes).toMatchObject({ stayType: 'bride_night_day', checkIn: '2027-03-12', name: 'ישנה בדיקה ב' });
 });
