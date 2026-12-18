@@ -844,6 +844,7 @@ function agreementApply_(doc, type) {
         agreementAlert_('הסכם חתום התקבל להזמנה ' + (meta.ref || '') + ' שכבר אינה פעילה' + (fileId ? '; העותק נשמר.' : '; שמירת העותק נכשלה.'));
       }
     } else if (['Draft', 'Created', 'Sent', 'Pending'].indexOf(doc.status) >= 0) {
+      logEvent_('agreement.orphan_deleted', { ref: String(meta.ref || ''), status: doc.status, type: type, why: !item ? 'no_booking' : !a ? 'ref_mismatch' : a.docId ? 'other_doc' : 'nonce:' + (a.state === 'sending' ? 'mismatch' : a.state) }, 'system');
       agreementDeleteDoc_(docId, String(meta.ref || ''));
     }
     return;
