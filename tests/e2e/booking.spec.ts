@@ -522,6 +522,8 @@ test('G7: a hold older than 24h stops blocking, is marked expired, and can still
 
 test('G8: a bride-day request holds the night before and the wedding night, with its day participants', async ({ page }) => {
   const name = guestName('יום כלה');
+  // Moved off a Friday or holiday eve (brideDates.js), it may reach slot 8's night 2, which U3 uses. Safe only because the file runs
+  // in order (workers: 1, not fullyParallel): this scenario declines its request before U runs. Reordering or parallel runs would need regions of their own.
   const wedding = regularBrideDate(addDays(slot(8), 1));
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'bride_day', checkIn: wedding, adults: 2, participants: 4, name, phone: randomPhone() });
@@ -535,6 +537,8 @@ test('G8: a bride-day request holds the night before and the wedding night, with
 test('G11: the prep day + wedding night package is one night from 08:00 to 12:00, keeps the night before free of guests, at its own price, through approval and cancellation', async ({ page }) => {
   const name = guestName('התארגנות וליל כלולות');
   // The wedding and the day before (a prep day there is checked) are ordinary days.
+  // Moved off a Friday or holiday eve (brideDates.js), it may reach slot 12's first nights (G12, G17) and slot 11's nights 3–4 (Q). Safe only because the file runs
+  // in order (workers: 1, not fullyParallel): this scenario cancels its booking before G12, G17 and Q run. Reordering or parallel runs would need regions of their own.
   const wedding = addDays(regularBrideDays(slot(11), 2), 1);
   await openBooking(page);
   const ref = await submitBooking(page, { stayType: 'bride_day_wedding_night', checkIn: wedding, adults: 3, participants: 5, name, phone: randomPhone() });
@@ -1086,6 +1090,8 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
 
   await test.step('U1 (z8r3fe7ecm): a one-night bride package + a free night + a manual service: the same number, the event extended, the night blocked, the summary', async () => {
     const name = guestName('עריכה כלה');
+    // Moved off a Friday or holiday eve (brideDates.js), it may reach slot 6's first two nights with its extra night (G6's night). Safe only because the file runs
+    // in order (workers: 1, not fullyParallel): G6 declines its request before U runs; PAY's night (slot 6 + 2) starts at 15:00, after the extra night's 12:00 departure and cleaning. Reordering or parallel runs would need regions of their own.
     const wedding = regularBrideDate(addDays(slot(5), 3));
     const made = await api.console('block', { args: { requestId: `e2e-u1-${runTag}`, kind: 'phone', origin: 'phone', start: addDays(wedding, -1), end: addDays(wedding, 1), weddingDate: wedding, stayType: 'bride_day_wedding_night', name, phone: randomPhone(), email: e2e.guestA.email, adults: 2, price: 2750, note: '' } });
     expect(made).toMatchObject({ ok: true, result: 'booked' });
@@ -1137,6 +1143,8 @@ test('U (P5 plan scenario E): a booking edited under its number: nights after a 
 
   await test.step('U3: a night before + prep day with a night after becomes the combined package', async () => {
     const name = guestName('עריכה משולב');
+    // Moved off a Friday or holiday eve (brideDates.js), it may reach slot 9's first night. Safe only because the file runs
+    // in order (workers: 1, not fullyParallel): G4 writes nothing there and U4 (slot 9's nights 2–4) comes after it in this test. Reordering or parallel runs would need regions of their own.
     const wedding = regularBrideDate(addDays(slot(8), 3));
     const made = await api.console('block', { args: { requestId: `e2e-u3-${runTag}`, kind: 'phone', start: addDays(wedding, -1), end: addDays(wedding, 1), weddingDate: wedding, stayType: 'bride_night_day', name, phone: randomPhone(), email: '', adults: 2, price: 2650, note: '' } });
     expect(made).toMatchObject({ ok: true });
