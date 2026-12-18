@@ -172,6 +172,33 @@ A page for the owner, made for the phone, at **https://shorashimstay.com/admin**
   Staging has its own random password (`consolePassword` in `booking-config.staging.json`), which
   only the test suite uses.
 
+## Bride agreement (SignWell)
+
+The owner sends a bride booking its agreement from the booking card in the console ("שליחת הסכם
+לחתימה"): a preview shows the package line, the entry and exit and the price, and the entry and exit
+times can be corrected first. The backend (`src/Agreement.js`) fills a Google Doc template from the
+booking and the hour rules (`shared/rules.js`), signs it for Shorashim, exports a PDF and hands it to
+SignWell (`src/SignWell.js`), which only collects the bride's signature: it sends no emails and no
+reminders. The bride gets the link from us, by email or the console's WhatsApp button. SignWell's
+webhook (`doPost ?action=signwell`) reports viewed, signed, declined and expired; the signed copy is
+saved in the private agreements folder, emailed to the bride and downloadable from the card.
+
+Setting up an environment (once, staging first):
+
+1. `python3 apps-script/agreement_template.py --env staging` creates the private folder and the
+   template Doc as the environment's script account, and records `agreement.templateId` and
+   `agreement.folderId` in its booking config.
+2. `python3 apps-script/signwell_setup.py --env staging` registers the environment's SignWell API
+   application and webhook (key file: `SHORASHIM_SIGNWELL_KEY` in `.env`) and records
+   `signwell = { apiKey, appId, hookId, testMode }`. Staging stays in SignWell's test mode;
+   production is written with `testMode: false`, and `deploy.py` refuses production otherwise.
+3. Deploy. The agreement needs the `drive` and `documents` scopes: after the first deploy with them,
+   the owner runs `setup` in the Apps Script editor (staging, then production).
+
+Optional `agreement` keys: `signatureName` (default "שרי מרון"), `signatureFont` (default Amatic SC),
+`fallbackEmail` (SignWell's recipient when the booking has no email; never printed), `expiresDays`
+(default 30).
+
 ## Event log (Firestore)
 
 The backend keeps a record of what it did in Firestore: requests, decisions, console actions,

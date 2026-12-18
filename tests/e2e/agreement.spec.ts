@@ -95,5 +95,6 @@ test('K2: without an email the owner gets a WhatsApp link; cancelling the agreem
   expect((await api.agreement('webhook', { docId: waiting.docId })).ok).toBe(false);
 
   const couple = await api.console('block', { args: { kind: 'phone', start: addDays(base, 6), end: addDays(base, 7), stayType: 'couple', name: `${runTag} זוג`, phone: randomPhone(), email: '', adults: 2, price: 900 } });
+  expect(couple, JSON.stringify(couple)).toMatchObject({ ok: true, result: 'booked' });
   expect((await api.console('agreementStatus', { id: couple.id })).why).toBe('no_agreement_for_type');
 }));
