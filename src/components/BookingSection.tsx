@@ -4,7 +4,7 @@ import { BRAND_DATA } from '../data/shorashimData';
 import { STAY_PACKAGES, PRICE_NOTE } from '../data/booking';
 import { useBookingForm } from '../booking/useBookingForm';
 import { Announcer, DatePicker, FieldError, Honeypot, SendConsent, SentHeading, described } from '../booking/parts';
-import { COMBINED_CHECK_IN, FRIDAY_CHECK_OUT, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_END, PREP_START, WEDDING_NIGHT_CHECK_OUT, addDays, daysBetween, estimatePrice, formatHebrewDate, fromISODate, fridayRules, type StayType } from '../lib/stay';
+import { COMBINED_CHECK_IN, FRIDAY_CHECK_OUT, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_END, PREP_START, WEDDING_NIGHT_CHECK_IN, WEDDING_NIGHT_CHECK_OUT, addDays, daysBetween, estimatePrice, formatHebrewDate, fromISODate, fridayRules, type StayType } from '../lib/stay';
 import PolicyDetails from './PolicyDetails';
 import PriceStatus from './PriceStatus';
 
@@ -151,7 +151,7 @@ export default function BookingSection({ stayType, onStayTypeChange }: BookingSe
                       <span className="block text-sm mt-1">הגיעי כבר בערב שלפני, לוני בשורשים והתעוררי במקום שבו תתארגני לחתונה. בבוקר תוגש ארוחת בוקר זכרונית.</span>
                       <span className="block text-sm mt-2">עד {MAX_DAY_PARTICIPANTS} משתתפים בהתארגנות · עד {MAX_ADULTS} מבוגרים ללינה</span>
                     </>}
-                    {p.id === 'wedding_night' && <span className="block text-sm mt-1 leading-relaxed">הגעה אחרי האירוע בתיאום · יציאה ב־{WEDDING_NIGHT_CHECK_OUT} · שובר לארוחת בוקר זכרונית</span>}
+                    {p.id === 'wedding_night' && <span className="block text-sm mt-1 leading-relaxed">כניסה מ־{WEDDING_NIGHT_CHECK_IN} ביום החתונה (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר) · יציאה למחרת עד {WEDDING_NIGHT_CHECK_OUT} · שובר לארוחת בוקר זכרונית</span>}
                     {p.id === 'bride_day_wedding_night' && <>
                       <span className="block text-sm mt-1">התארגני בשורשים עם ארוחת בוקר זכרונית, ואחרי החגיגה חזרו לכאן יחד לליל הכלולות.</span>
                       <span className="block text-sm mt-2">עד {MAX_DAY_PARTICIPANTS} משתתפים בהתארגנות · עד {MAX_ADULTS} מבוגרים ללינה</span>

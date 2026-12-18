@@ -1,5 +1,5 @@
 import type { PriceList } from '../lib/prices';
-import { COMBINED_CHECK_IN, FRIDAY_CHECK_OUT, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, PREP_END, PREP_START, WEDDING_NIGHT_CHECK_OUT } from '../../shared/rules.js';
+import { COMBINED_CHECK_IN, FRIDAY_CHECK_OUT, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, PREP_END, PREP_START, WEDDING_NIGHT_CHECK_IN, WEDDING_NIGHT_CHECK_OUT } from '../../shared/rules.js';
 export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined' | 'bride_friday' | 'bride_friday_wedding_night';
 export interface StayPackage {
   id: StayType;
@@ -14,7 +14,7 @@ export const STAY_PACKAGES: Record<StayType, StayPackage> = {
   couple: { id: 'couple', title: 'חופשה זוגית', description: 'סוויטה לחופשה שקטה', hours: 'כניסה 15:00 · יציאה 11:00', capacity: 'עד 3 מבוגרים ללינה' },
   bride_day: { id: 'bride_day', title: 'יום כלה — התארגנות', description: 'בוקר ההתארגנות ללא לינה', hours: `${PREP_START}–${PREP_END} ביום ההתארגנות`, capacity: `עד ${MAX_DAY_PARTICIPANTS} משתתפים כולל הכלה, מלוות ואנשי מקצוע` },
   bride_night_day: { id: 'bride_night_day', title: 'לילה לפני + יום כלה', description: 'לינה ערב קודם ובוקר ההתארגנות', hours: `הגעה ${NIGHT_BEFORE_CHECK_IN} ביום שלפני · יציאה ${PREP_END} ביום האירוע`, capacity: `עד ${MAX_ADULTS} ללינה · עד ${MAX_DAY_PARTICIPANTS} משתתפים ביום כולל הכלה ואנשי מקצוע` },
-  wedding_night: { id: 'wedding_night', title: 'ליל כלולות', description: 'לילה זוגי לאחר האירוע', hours: `הגעה לאחר האירוע בתיאום · יציאה ${WEDDING_NIGHT_CHECK_OUT}`, capacity: 'לינה לזוג' },
+  wedding_night: { id: 'wedding_night', title: 'ליל כלולות', description: 'לילה זוגי ביום החתונה', hours: `כניסה מ־${WEDDING_NIGHT_CHECK_IN} ביום החתונה (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר) · יציאה למחרת עד ${WEDDING_NIGHT_CHECK_OUT}`, capacity: 'לינה לזוג' },
   bride_day_wedding_night: { id: 'bride_day_wedding_night', title: 'יום התארגנות + ליל כלולות', description: 'התארגנות ביום החתונה וחזרה ללינה אחרי האירוע, לילה אחד', hours: `הגעה ${PREP_START} ביום החתונה · יציאה עד ${WEDDING_NIGHT_CHECK_OUT} למחרת החתונה`, capacity: `עד ${MAX_ADULTS} ללינה · עד ${MAX_DAY_PARTICIPANTS} משתתפים ביום כולל הכלה ואנשי מקצוע` },
   bride_combined: { id: 'bride_combined', title: 'המסלול המשולב', description: 'לילה לפני החתונה, יום התארגנות וליל כלולות, שני לילות. כולל ארוחת בוקר זכרונית ביום ההתארגנות', hours: `הגעה ${COMBINED_CHECK_IN} ביום שלפני החתונה · יציאה עד ${WEDDING_NIGHT_CHECK_OUT} למחרת החתונה`, capacity: `עד ${MAX_ADULTS} ללינה · עד ${MAX_DAY_PARTICIPANTS} משתתפים ביום כולל הכלה ואנשי מקצוע` },
   // A wedding on a Friday or a holiday eve: the night before is part of the package (shared/rules.js, fridayRules).

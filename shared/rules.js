@@ -86,6 +86,8 @@ export var PREP_START = STAY_HOURS.bride_day.in;
 export var PREP_END = STAY_HOURS.bride_day.out;
 export var NIGHT_BEFORE_CHECK_IN = STAY_HOURS.bride_night_day.in;
 export var COMBINED_CHECK_IN = STAY_HOURS.bride_combined.in;
+// The wedding night: the suite is held from its check-in hour on the wedding day, even for a late arrival.
+export var WEDDING_NIGHT_CHECK_IN = STAY_HOURS.wedding_night.in;
 export var WEDDING_NIGHT_CHECK_OUT = STAY_HOURS.wedding_night.out;
 export var FRIDAY_CHECK_OUT = STAY_HOURS.bride_friday.out;
 // After every departure the house is cleaned for this long, and no guest may arrive meanwhile.
@@ -1686,8 +1688,8 @@ export var STATUTORY_CAP = 100;
  * date): staySpan's start. A wedding-type stay's event starts the night before the wedding, so its
  * stay starts on the next day's hours: a bride day and a prep day + wedding night at PREP_START on the
  * wedding day; the packages with the night before at their arrival on the first night.
- * A wedding night's arrival is "after the event, by arrangement", so its check-in hour, the earliest
- * it can be, stands in for it.
+ * A wedding night starts at its check-in hour on the wedding day: the suite is held from then, even
+ * when the couple arrive later (G-HRS-02).
  * @param {StayType} stayType @param {string} start @returns {string}
  */
 export function stayStartsAt(stayType, start) {

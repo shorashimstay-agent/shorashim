@@ -1,5 +1,5 @@
 {
-  "version": "38bd6bed",
+  "version": "c6a69fe2",
   "roots": [
     "STAY_HOURS",
     "MAX_DAY_PARTICIPANTS",
@@ -83,9 +83,113 @@
           "token": "12:00"
         }
       ],
+      "texts": [
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "כניסה מ־${WEDDING_NIGHT_CHECK_IN} ביום החתונה (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר) · יציאה למחרת עד ${WEDDING_NIGHT_CHECK_OUT}"
+          ]
+        },
+        {
+          "file": "src/components/BookingSection.tsx",
+          "phrases": [
+            "כניסה מ־{WEDDING_NIGHT_CHECK_IN} ביום החתונה (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר) · יציאה למחרת עד {WEDDING_NIGHT_CHECK_OUT}"
+          ]
+        },
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "כניסה מ־${WEDDING_NIGHT_CHECK_IN} ביום החתונה, והסוויטה שמורה לכם גם אם תגיעו מאוחר יותר"
+          ]
+        },
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "ליל כלולות: כניסה מ-${WEDDING_NIGHT_CHECK_IN} ביום החתונה (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר), יציאה למחרת עד ${WEDDING_NIGHT_CHECK_OUT}",
+            "Wedding night: check-in from ${WEDDING_NIGHT_CHECK_IN} on the wedding day (the suite is held for you from then, even if you arrive later), check-out by ${WEDDING_NIGHT_CHECK_OUT} the next day"
+          ]
+        },
+        {
+          "file": "admin/index.html",
+          "phrases": [
+            "' מ-' + h.in + ' (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר) · יציאה '"
+          ]
+        },
+        {
+          "file": "apps-script/src/Code.js",
+          "phrases": [
+            "' מ-' + h.in + ' (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר)'"
+          ]
+        }
+      ],
+      "forbidden": [
+        {
+          "file": "src/data/booking.ts",
+          "phrases": [
+            "לאחר האירוע בתיאום",
+            "אחרי האירוע בתיאום",
+            "לאחר האירוע, בתיאום",
+            "אחרי האירוע, בתיאום",
+            "כניסה לאחר האירוע"
+          ]
+        },
+        {
+          "file": "src/components/BookingSection.tsx",
+          "phrases": [
+            "לאחר האירוע בתיאום",
+            "אחרי האירוע בתיאום",
+            "לאחר האירוע, בתיאום",
+            "אחרי האירוע, בתיאום",
+            "כניסה לאחר האירוע"
+          ]
+        },
+        {
+          "file": "src/data/shorashimData.ts",
+          "phrases": [
+            "לאחר האירוע בתיאום",
+            "אחרי האירוע בתיאום",
+            "לאחר האירוע, בתיאום",
+            "אחרי האירוע, בתיאום",
+            "כניסה לאחר האירוע"
+          ]
+        },
+        {
+          "file": "src/legal/content.ts",
+          "phrases": [
+            "לאחר האירוע בתיאום",
+            "אחרי האירוע בתיאום",
+            "לאחר האירוע, בתיאום",
+            "אחרי האירוע, בתיאום",
+            "כניסה לאחר האירוע",
+            "after the event by arrangement"
+          ]
+        },
+        {
+          "file": "admin/index.html",
+          "phrases": [
+            "לאחר האירוע בתיאום",
+            "אחרי האירוע בתיאום",
+            "לאחר האירוע, בתיאום",
+            "אחרי האירוע, בתיאום",
+            "כניסה לאחר האירוע"
+          ]
+        },
+        {
+          "file": "apps-script/src/Code.js",
+          "phrases": [
+            "לאחר האירוע בתיאום",
+            "אחרי האירוע בתיאום",
+            "לאחר האירוע, בתיאום",
+            "אחרי האירוע, בתיאום",
+            "כניסה לאחר האירוע"
+          ]
+        }
+      ],
       "consumers": [
         "site",
         "terms",
+        "console",
+        "summary email",
         "agreement",
         "bot"
       ]

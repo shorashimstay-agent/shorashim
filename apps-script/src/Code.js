@@ -2491,7 +2491,8 @@ function stayLines_(req, range) {
       lines.push(stretchedOut || 'עזיבה: ' + leave + ' (' + (h.outDay > 0 ? 'למחרת החתונה, ' + (own === 2 ? 'שני לילות' : nightsWord(own)) : 'יום החתונה') + ')');
     }
   } else if (req.stayType === 'wedding_night') {
-    lines.push('הגעה: ' + heDate_(req.checkIn) + ' לאחר האירוע, בתיאום');
+    // The suite is held from the check-in hour on the wedding day, even for a late arrival (G-HRS-02).
+    lines.push('הגעה: ' + heDate_(req.checkIn) + ' מ-' + h.in + ' (הסוויטה שמורה לכם מהשעה הזו גם אם תגיעו מאוחר יותר)');
     lines.push('עזיבה: ' + heDate_(req.checkOut) + ' עד ' + h.out);
   } else {
     var nights = daysBetween(req.checkIn, req.checkOut);

@@ -2,7 +2,7 @@ import { GENERATED_IMAGES } from './generatedImages';
 import { Amenity, BridePackage, FaqItem, GalleryItem, LocalPlace } from '../types';
 import { CANCELLATION_POLICY, STAY_PACKAGES } from './booking';
 import { WHATSAPP_NUMBER } from '../../shared/contact.js';
-import { WEDDING_NIGHT_CHECK_OUT } from '../../shared/rules.js';
+import { WEDDING_NIGHT_CHECK_IN, WEDDING_NIGHT_CHECK_OUT } from '../../shared/rules.js';
 
 export const BRAND_DATA = {
   name: 'שורשים',
@@ -80,7 +80,7 @@ export const BRIDE_PACKAGES: BridePackage[] = [
     id: 'wedding_night',
     title: 'ליל כלולות — הנחיתה המושלמת',
     subtitle: 'לסיים את ערב החתונה במקום שקט, אינטימי ורומנטי במיוחד',
-    description: `כניסה לאחר האירוע | יציאה מאוחרת ב־${WEDDING_NIGHT_CHECK_OUT} למחרת. זוגי בלבד.`,
+    description: `כניסה מ־${WEDDING_NIGHT_CHECK_IN} ביום החתונה, והסוויטה שמורה לכם גם אם תגיעו מאוחר יותר | יציאה מאוחרת ב־${WEDDING_NIGHT_CHECK_OUT} למחרת. זוגי בלבד.`,
     recommendedFor: 'זוגות טריים שרוצים לסיים את יום החתונה במרחב פרטי, שקט ואיכותי',
     highlights: [
       'שובר לארוחת בוקר זכרונית',
