@@ -1037,6 +1037,15 @@ function testAgreement_(body) {
     var a = agreementOf_(eventProps_(item), Date.now());
     return { ok: true, state: a.state, invite: a.invite || '', hasDoc: !!a.docId, hasHash: !!a.hash, issued: a.issued || null, signedFileId: a.signedFileId || '', docId: a.docId || '' };
   }
+  if (body.op === 'inspect') {
+    // What the webhook's checks see for a document: status, link, metadata against this environment.
+    var g = signwellGet_(String(body.docId || ''));
+    var dj = g.json || {};
+    var m = dj.metadata || {};
+    var bk = m.eventId ? findBooking_(String(m.eventId)) : null;
+    var ag = bk ? agreementOf_(eventProps_(bk), Date.now()) : null;
+    return { ok: true, code: g.code, status: dj.status || '', mapped: signwellStateOf_(dj.status), hasUrl: !!signwellSigningUrl_(dj), env: String(m.env || ''), myEnv: agreementEnv_(), testMode: !!dj.test_mode, myTestMode: signwellConfig_().testMode, booking: !!bk, state: ag ? ag.state : '', sameDoc: !!(ag && ag.docId === String(dj.id || '')) };
+  }
   if (body.op === 'webhook') {
     // As SignWell's webhook would, after its hash check: GET the document (with the forced status) and act.
     var docId = String(body.docId || '');
