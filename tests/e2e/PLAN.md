@@ -294,6 +294,18 @@ key and fill the buffer.
   the closing may log meanwhile, so the checks are on the `test.fill` events, not exact totals.
   Cleanup deletes the `test.fill` events.
 
+**T — The ground-truth folder's daily check** (`gtcheck.spec.ts`, `apps-script/src/GtCheck.js`). The
+staging config's `gtFolderId` and `gtGuestFolderId` point at a fixture folder of the staging account (no
+`gtMapUrl`: staging compares with its deployed registry). Before the test, the folder's four guest-facing
+Docs are rewritten from the committed exports (`shared/fixtures/gt/`, Drive converting the Markdown), with
+exactly one unit altered: the package-hours table's `bride_day` row leaves at 17:00 (the fact's text is
+unchanged). The staging-only, signed `testGtCheck` hook runs the check now (`reset` clears its state; it
+answers `busy` while the daily trigger holds the lease, and the spec retries) and takes no folder or file ID.
+- T1: a reset run is a baseline: one recorded email naming `package-hours · STAY_HOURS.bride_day.out ·
+  17:00 → 16:00`, and that difference's key among the open ones (the key, not a total, is asserted); a
+  second run sends no email and finds nothing new; the console's overview lists the key under
+  `health.gtCheck`.
+
 **C — Cleanup** (runs even when tests fail)
 - Delete every `E2E-` event from the staging calendars, with `sendUpdates=none` (staging never
   invites anyone, so there is nothing to tell).

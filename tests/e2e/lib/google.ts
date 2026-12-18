@@ -203,6 +203,48 @@ export class GoogleAccount {
   setValues(sheetId: string, range: string, values: unknown[][]): Promise<unknown> {
     return this.api('PUT', `${SHEETS}/${sheetId}/values/${encodeURIComponent(range)}`, { query: { valueInputOption: 'USER_ENTERED' }, body: { values } });
   }
+
+  // ---- Drive (the ground-truth check's fixture folder, gtcheck.spec.ts)
+
+  /** A folder's Google Docs, not trashed: id and name. */
+  async folderDocs(folderId: string): Promise<{ id: string; name: string }[]> {
+    const r = await this.api<{ files?: { id: string; name: string }[] }>('GET', `${DRIVE}/files`, {
+      query: { q: `'${folderId}' in parents and trashed = false and mimeType = '${GOOGLE_DOC}'`, fields: 'files(id,name)', pageSize: 100 },
+    });
+    return r.files ?? [];
+  }
+
+  /**
+   * Writes Markdown into a Google Doc, which Drive converts as it does an upload: over the Doc `fileId`
+   * when given, else into a new Doc named `name` in the folder. Answers the Doc's id.
+   */
+  async writeDocMarkdown(folderId: string, name: string, markdown: string, fileId?: string): Promise<string> {
+    if (fileId) {
+      await this.upload('PATCH', `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=media`, 'text/markdown; charset=UTF-8', markdown);
+      return fileId;
+    }
+    const boundary = `gt${Date.now().toString(36)}`;
+    const metadata = JSON.stringify({ name, parents: [folderId], mimeType: GOOGLE_DOC });
+    const body = [`--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', metadata, `--${boundary}`, 'Content-Type: text/markdown; charset=UTF-8', '', markdown, `--${boundary}--`, ''].join('\r\n');
+    const created = await this.upload('POST', `${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id`, `multipart/related; boundary=${boundary}`, body);
+    return (created as { id: string }).id;
+  }
+
+  /** A raw upload (Drive's media and multipart uploads), with the same retries as api(). */
+  private upload(method: string, url: string, contentType: string, body: string): Promise<unknown> {
+    return timed(`google ${method} drive upload`, async () => {
+      for (let attempt = 1; ; attempt++) {
+        const res = await fetch(url, { method, headers: { Authorization: `Bearer ${await this.token()}`, 'Content-Type': contentType }, body });
+        const text = await res.text();
+        if ((res.status === 429 || res.status >= 500) && attempt < 4) {
+          await settle(1500 * attempt, `Google ${res.status}, retry`);
+          continue;
+        }
+        if (!res.ok) throw new Error(`${this.label}: ${method} drive upload -> ${res.status} ${text.slice(0, 300)}`);
+        return text ? JSON.parse(text) : {};
+      }
+    });
+  }
 }
 
 export interface CalendarEvent {
@@ -231,6 +273,9 @@ export interface GmailMessage {
 const CAL = 'https://www.googleapis.com/calendar/v3';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
+const DRIVE = 'https://www.googleapis.com/drive/v3';
+const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+const GOOGLE_DOC = 'application/vnd.google-apps.document';
 
 /**
  * Polls `fn` until it returns a truthy value, or fails with `what` after `timeoutMs`. Every 1.5 s

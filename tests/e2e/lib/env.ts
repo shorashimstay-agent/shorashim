@@ -35,6 +35,9 @@ export interface BackendConfig {
   consolePassword?: string;
   /** The event log's Firestore project and its writer service account (apps-script/src/EventLog.js). */
   firestore?: { projectId: string; clientEmail: string; privateKeyId: string; privateKey: string };
+  /** The ground-truth check's folders (apps-script/src/GtCheck.js); on staging, a fixture folder of the staging account. */
+  gtFolderId?: string;
+  gtGuestFolderId?: string;
 }
 
 interface E2EConfig {

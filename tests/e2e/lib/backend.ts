@@ -234,6 +234,12 @@ export const webApp = (cfg: BackendConfig) => ({
     return call(cfg, { body: { action: 'testEventLog', op, count, ...testSig(cfg, 'testEventLog') } }, (j) => 'status' in j || j.ok === false);
   },
   /**
+   * Staging only: the ground-truth folder's check, run now (GtCheck.js testGtCheck_); `reset` clears its
+   * state first, so the run is a new baseline. Answers { busy: true } while another run holds the lease.
+   */
+  gtCheck: (reset = false) =>
+    call(cfg, { body: { action: 'testGtCheck', reset, ...testSig(cfg, 'testGtCheck') } }, (j) => 'ok' in j),
+  /**
    * Staging only: the emails the backend recorded instead of sending (apps-script/src/Mail.js) whose
    * recipient, subject or text contains `q` (a ref, or the run's tag), oldest first.
    */
