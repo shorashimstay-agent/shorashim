@@ -12,7 +12,8 @@ folder until it is deleted by hand.
 The text is the owner's agreement word for word, except: the credit-card details block is gone, the
 damages section has no card content, and the package section is one checkbox line per package
 (owner decisions of 17-18.12.2026, docs/private/bride-agreement-plan.md). `[[name]]` are our fields;
-`{{...}}` are SignWell's text tags, written in white in their own left-to-right paragraphs.
+`{{...}}` is SignWell's signature tag, written in white in its own left-to-right paragraph inside the
+signature table.
 """
 import argparse
 import json
@@ -27,6 +28,7 @@ DRIVE = "https://www.googleapis.com/drive/v3/files"
 # its text), tag (a SignWell tag: white, left to right), gap.
 TEMPLATE = [
     ("title", "הסכם הזמנת סוויטה להתארגנות כלה וללינה"),
+    ("p", "שנערך ונחתם ביום [[signature.date]]"),
     ("p", "שורשים · משק פויזנר, המייסדים 71, זכרון יעקב · 051-5006613 · 55-857203-8"),
     ("h", "פרטי ההזמנה"),
     ("p", 'שם המזמין/ה: [[name]]    טלפון: [[phone]]'),
@@ -63,16 +65,23 @@ TEMPLATE = [
     ("p", "✓ 7 ימים קלנדריים או פחות, או אי־הגעה: 100%."),
     ("p", "אפשר לבטל בטלפון או בדוא״ל הרשומים בהסכם, או בכל דרך הקבועה בדין. אפשר לבקש שינוי מועד אחד ללא דמי שינוי, לפחות 14 ימים קלנדריים מראש, בכפוף לזמינות ולאישור המחיר המעודכן בכתב. אם החתונה נדחתה אך הסוויטה עדיין זמינה במועד המקורי, יחולו תנאי השינוי והביטול הרגילים, אלא אם הוסכם אחרת בכתב."),
     ("p", "במקרה של כוח עליון (מלחמה, מגיפה, הוראה מחייבת של רשות מוסמכת מונעת את האירוח וכו') טרם מועד האירוח המונע שימוש בסוויטה ו/או אם שורשים מבטלת את ההזמנה, המזמין/ה יוכל/תוכל לבחור בהחזר מלא או במועד חלופי, בכפוף לזמינות."),
-    ("h", "אישור ההסכם"),
-    ("p", "שורשים והמזמין/ה מאשרים שקראו את ההסכם, הבינו את תנאיו והם מסכימים להם ולפרטי ההזמנה, לרבות מסלול האירוח שנבחר."),
-    ("gap", ""),
-    ("p", "חתימת שורשים: [[signature]]    תאריך: [[signature.date]]"),
-    ("gap", ""),
-    ("p", "חתימת המזמין/ה ([[name]]):"),
-    ("tag", "{{signature:1:y}}"),
-    ("p", "תאריך:"),
-    ("tag", "{{date:1:y::::::y:dd/mm/yyyy}}"),
 ]
+
+# The approval and the signatures: one table, so it never splits across pages. Its first row (merged)
+# holds the approval; then one column per signee, the same for both: who signs, the signature above a
+# horizontal line, and the signer's name under it, with an empty narrow column between them so each
+# has its own line. Nested in a right-to-left cell, the columns run right to left: Shorashim is column
+# 0, on the right, and the guest column 2, on the left. The guest's signature cell holds SignWell's tag, white and left to right; Shorashim's
+# holds [[signature]], which Agreement.js fills with the signature name in the handwriting font.
+APPROVAL = ("אישור ההסכם", "שורשים והמזמין/ה מאשרים שקראו את ההסכם, הבינו את תנאיו והם מסכימים להם ולפרטי ההזמנה, לרבות מסלול האירוח שנבחר.")
+
+SIGNATURE_TABLE = [
+    ("head", ["שורשים", "", "המזמין/ה"]),
+    ("sign", ["[[signature]]", "", "{{signature:1:y}}"]),
+    ("name", ["[[signature.name]]", "", "[[name]]"]),
+]
+COLUMNS = 3
+SIGNEE_COLUMNS = (0, 2)
 
 
 def build_requests():
@@ -89,15 +98,10 @@ def build_requests():
         text += line + "\n"
         spans.append((start, 1 + len(text), kind, bold_end))
     reqs = [{"insertText": {"location": {"index": 1}, "text": text}}]
-    # The approval section and both signatures stay together on one page (no lone date line on a page).
-    together_from = next(i for i, (kind, line) in enumerate(TEMPLATE) if kind == "h" and line == "אישור ההסכם")
-    for n, (start, end, kind, bold_end) in enumerate(spans):
+    for start, end, kind, bold_end in spans:
         ltr = kind == "tag"
         style = {"direction": "LEFT_TO_RIGHT" if ltr else "RIGHT_TO_LEFT", "alignment": "START", "spaceBelow": {"magnitude": 4, "unit": "PT"}}
         fields = "direction,alignment,spaceBelow"
-        if n >= together_from:
-            style.update({"keepWithNext": n < len(spans) - 1, "keepLinesTogether": True})
-            fields += ",keepWithNext,keepLinesTogether"
         reqs.append({"updateParagraphStyle": {"range": {"startIndex": start, "endIndex": end}, "paragraphStyle": style, "fields": fields}})
         style = {"weightedFontFamily": {"fontFamily": "Arial"}, "fontSize": {"magnitude": 10.5, "unit": "PT"}}
         fields = "weightedFontFamily,fontSize"
@@ -120,6 +124,90 @@ def build_requests():
     return reqs
 
 
+NONE = {"color": {"color": {"rgbColor": {"red": 1, "green": 1, "blue": 1}}}, "width": {"magnitude": 0, "unit": "PT"}, "dashStyle": "SOLID"}
+LINE = {"color": {"color": {"rgbColor": {"red": 0, "green": 0, "blue": 0}}}, "width": {"magnitude": 1, "unit": "PT"}, "dashStyle": "SOLID"}
+
+
+def _tables(document):
+    """The outer table (the last table of the body) and the signee table nested in its one cell."""
+    outer = next(el for el in reversed(document["body"]["content"]) if "table" in el)
+    cell = outer["table"]["tableRows"][0]["tableCells"][0]
+    inner = next((el for el in cell["content"] if "table" in el), None)
+    return outer, cell, inner
+
+
+def _no_borders(t_start, rows, columns, padding):
+    return {"updateTableCellStyle": {"tableRange": {"tableCellLocation": {"tableStartLocation": {"index": t_start}, "rowIndex": 0, "columnIndex": 0}, "rowSpan": rows, "columnSpan": columns},
+            "tableCellStyle": {"borderTop": NONE, "borderBottom": NONE, "borderLeft": NONE, "borderRight": NONE, "contentAlignment": "BOTTOM",
+                               "paddingLeft": {"magnitude": padding, "unit": "PT"}, "paddingRight": {"magnitude": padding, "unit": "PT"}},
+            "fields": "borderTop,borderBottom,borderLeft,borderRight,contentAlignment,paddingLeft,paddingRight"}}
+
+
+def signee_requests(document):
+    """Requests that fill and style the signee table (nested in the outer one)."""
+    _, _, inner = _tables(document)
+    t_start = inner["startIndex"]
+    rows = inner["table"]["tableRows"]
+    cells = []
+    for r, (kind, texts) in enumerate(SIGNATURE_TABLE):
+        for c, text in enumerate(texts):
+            if text:
+                cells.append((rows[r]["tableCells"][c]["content"][0]["startIndex"], kind, text))
+    reqs = []
+    # Text from the last cell back, so earlier indexes stay valid.
+    for index, kind, text in sorted(cells, reverse=True):
+        reqs.append({"insertText": {"location": {"index": index}, "text": text}})
+        end = index + len(text)
+        tag = text.startswith("{{")
+        reqs.append({"updateParagraphStyle": {"range": {"startIndex": index, "endIndex": end + 1}, "paragraphStyle": {"direction": "LEFT_TO_RIGHT" if tag else "RIGHT_TO_LEFT", "alignment": "CENTER"}, "fields": "direction,alignment"}})
+        style = {"weightedFontFamily": {"fontFamily": "Arial"}, "fontSize": {"magnitude": 11 if kind == "head" else 10.5, "unit": "PT"}, "bold": kind == "head"}
+        fields = "weightedFontFamily,fontSize,bold"
+        if tag:
+            style["foregroundColor"] = {"color": {"rgbColor": {"red": 1, "green": 1, "blue": 1}}}
+            style["fontSize"] = {"magnitude": 14, "unit": "PT"}
+            fields += ",foregroundColor"
+        reqs.append({"updateTextStyle": {"range": {"startIndex": index, "endIndex": end}, "textStyle": style, "fields": fields}})
+    reqs.append(_no_borders(t_start, len(SIGNATURE_TABLE), COLUMNS, 4))
+    # Each signee's own horizontal line: the bottom border of their signature cell.
+    sign_row = next(r for r, (kind, _) in enumerate(SIGNATURE_TABLE) if kind == "sign")
+    for c in SIGNEE_COLUMNS:
+        reqs.append({"updateTableCellStyle": {"tableRange": {"tableCellLocation": {"tableStartLocation": {"index": t_start}, "rowIndex": sign_row, "columnIndex": c}, "rowSpan": 1, "columnSpan": 1},
+                     "tableCellStyle": {"borderBottom": LINE}, "fields": "borderBottom"}})
+    reqs.append({"updateTableRowStyle": {"tableStartLocation": {"index": t_start}, "rowIndices": [sign_row], "tableRowStyle": {"minRowHeight": {"magnitude": 56, "unit": "PT"}}, "fields": "minRowHeight"}})
+    # Two equal signee columns, a narrow gap between them.
+    for c, width in ((0, 195), (1, 60), (2, 195)):
+        reqs.append({"updateTableColumnProperties": {"tableStartLocation": {"index": t_start}, "columnIndices": [c], "tableColumnProperties": {"widthType": "FIXED_WIDTH", "width": {"magnitude": width, "unit": "PT"}}, "fields": "widthType,width"}})
+    return reqs
+
+
+def write_template(batch, get):
+    """Writes the template into an empty document: `batch(requests)` posts a batchUpdate, `get()`
+    reads the document back (table cell indexes are known only after a table is inserted).
+
+    The approval and the signatures sit in one borderless 1x1 table whose row may not overflow across
+    pages, so the section never splits; the signee table is nested in that cell."""
+    batch(build_requests())
+    end = get()["body"]["content"][-1]["endIndex"] - 1
+    batch([{"insertTable": {"rows": 1, "columns": 1, "location": {"index": end}}}])
+    outer, cell, _ = _tables(get())
+    at = cell["content"][0]["startIndex"]
+    title, sentence = APPROVAL
+    text = title + "\n" + sentence
+    batch([
+        {"insertText": {"location": {"index": at}, "text": text}},
+        {"updateParagraphStyle": {"range": {"startIndex": at, "endIndex": at + len(text) + 1}, "paragraphStyle": {"direction": "RIGHT_TO_LEFT", "alignment": "START", "spaceBelow": {"magnitude": 4, "unit": "PT"}}, "fields": "direction,alignment,spaceBelow"}},
+        {"updateTextStyle": {"range": {"startIndex": at, "endIndex": at + len(text)}, "textStyle": {"weightedFontFamily": {"fontFamily": "Arial"}, "fontSize": {"magnitude": 10.5, "unit": "PT"}}, "fields": "weightedFontFamily,fontSize"}},
+        {"updateTextStyle": {"range": {"startIndex": at, "endIndex": at + len(title)}, "textStyle": {"bold": True, "fontSize": {"magnitude": 12, "unit": "PT"}}, "fields": "bold,fontSize"}},
+        _no_borders(outer["startIndex"], 1, 1, 0),
+        {"updateTableRowStyle": {"tableStartLocation": {"index": outer["startIndex"]}, "rowIndices": [0], "tableRowStyle": {"preventOverflow": True}, "fields": "preventOverflow"}},
+    ])
+    # The signee table, after the approval sentence inside the cell.
+    _, cell, _ = _tables(get())
+    last = cell["content"][-1]["endIndex"] - 1
+    batch([{"insertTable": {"rows": len(SIGNATURE_TABLE), "columns": COLUMNS, "location": {"index": last}}}])
+    batch(signee_requests(get()))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--env", required=True, choices=list(ENVS))
@@ -139,9 +227,18 @@ def main():
     if not r.ok:
         sys.exit(f"template: {r.status_code} {r.text[:300]}")
     doc = r.json()["id"]
-    r = s.post(f"{DOCS}/{doc}:batchUpdate", json={"requests": build_requests()})
-    if not r.ok:
-        sys.exit(f"write: {r.status_code} {r.text[:500]}")
+    def batch(requests):
+        r = s.post(f"{DOCS}/{doc}:batchUpdate", json={"requests": requests})
+        if not r.ok:
+            sys.exit(f"write: {r.status_code} {r.text[:500]}")
+
+    def get():
+        r = s.get(f"{DOCS}/{doc}")
+        if not r.ok:
+            sys.exit(f"read: {r.status_code} {r.text[:300]}")
+        return r.json()
+
+    write_template(batch, get)
     agreement.update({"templateId": doc, "folderId": folder})
     cfg["agreement"] = agreement
     save(config_path, cfg)

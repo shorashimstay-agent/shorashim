@@ -153,12 +153,14 @@ test('every placeholder is filled, exactly one box is ticked, and only the bride
   assert.equal(f.email, 'bride@example.com');
   assert.equal(ctx.agreementFields_(sampleData(ctx, { email: '' })).email, '—', 'the fallback signer address is never printed');
   assert.equal(f['ext.line'], '');
-  const tags = ' {{signature:1:y}} {{date:1:y::::::y:dd/mm/yyyy}} ';
+  // One tag, the guest's signature: the agreement's date is at its top.
+  const tags = ' {{signature:1:y}} ';
   assert.equal(ctx.agreementFillProblem_('☒ ☐ ☐' + tags), '');
   assert.match(ctx.agreementFillProblem_('☒ [[name]]' + tags), /^placeholder_left/);
   assert.equal(ctx.agreementFillProblem_('☒ ☒' + tags), 'boxes:2');
-  assert.equal(ctx.agreementFillProblem_('☒ {{signature:1:y}}'), 'tags');
-  assert.equal(ctx.agreementFillProblem_('☒' + tags + '{{text:1:y}}'), 'tags');
+  assert.equal(ctx.agreementFillProblem_('☒'), 'tags');
+  assert.equal(ctx.agreementFillProblem_('☒' + tags + '{{date:1:y::::::y:dd/mm/yyyy}}'), 'tags');
+  assert.equal(f['signature.name'], 'שרי מרון', 'the name under Shorashim\'s line');
 });
 
 test('the hash changes with what the agreement says, not with the signing day', () => {
@@ -596,7 +598,12 @@ test('agreementData_ on a Friday and a holiday eve: older regular bookings print
 test('the template speaks to the guest without gender (המזמין/ה) and names the guest at their signature', () => {
   const src = fs.readFileSync(path.join(here, 'agreement_template.py'), 'utf8');
   assert.doesNotMatch(src, /המזמינה|על ידה |מטעמה|\("הכלה"\)/);
-  assert.match(src, /חתימת המזמין\/ה \(\[\[name\]\]\):/);
+  // the date at the top; one symmetric column per signee: who, the signature over a line, the name
+  assert.match(src, /"שנערך ונחתם ביום \[\[signature\.date\]\]"/);
+  assert.match(src, /\("head", \["שורשים", "", "המזמין\/ה"\]\)/);
+  assert.match(src, /\("sign", \["\[\[signature\]\]", "", "\{\{signature:1:y\}\}"\]\)/);
+  assert.match(src, /\("name", \["\[\[signature\.name\]\]", "", "\[\[name\]\]"\]\)/);
+  assert.doesNotMatch(src, /date:1:y/);
   // the guest's name field is the one filled from the booking
   const ctx = load();
   assert.ok('name' in ctx.agreementFields_({ name: 'א', phone: '1', email: '', approved: '2026-12-18', wedding: '2027-04-13', price: 1, extras: '', line: 'bride_day', times: { in: '08:00', out: '16:00' }, hours: {}, stay: { entry: { date: '2027-04-13', time: '08:00' }, exit: { date: '2027-04-13', time: '16:00' }, ext: null }, signatureName: 'שרי מרון', signedOn: '2026-12-18' }));

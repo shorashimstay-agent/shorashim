@@ -178,6 +178,7 @@ function agreementFields_(d) {
     'ext.out_date': d.stay.ext ? agreementDate_(d.stay.ext.out) : '',
     'ext.line': d.stay.ext ? 'האירוח כולל לילות נוספים: מ־' + agreementDate_(d.stay.ext.in) + ' ועד ' + agreementDate_(d.stay.ext.out) + ', כמפורט במועדי הכניסה והיציאה לעיל.' : '',
     signature: d.signatureName,
+    'signature.name': d.signatureName,
     'signature.date': agreementDate_(d.signedOn),
   };
   AGREEMENT_LINES.forEach(function (line) {
@@ -195,8 +196,9 @@ function agreementFillProblem_(text) {
   var left = /\[\[[^\]]*\]\]/.exec(text);
   if (left) return 'placeholder_left:' + left[0];
   var tags = String(text).match(/\{\{[^}]*\}\}/g) || [];
-  var ok = ['{{signature:1:y}}', '{{date:1:y::::::y:dd/mm/yyyy}}'];
-  if (tags.length !== 2 || tags.some(function (t) { return ok.indexOf(t) < 0; }) || tags[0] === tags[1]) return 'tags';
+  // One tag: the guest's signature. The agreement's date is at its top ("שנערך ונחתם ביום …"); SignWell's
+  // audit page records when each side signed.
+  if (tags.length !== 1 || tags[0] !== '{{signature:1:y}}') return 'tags';
   var ticked = (String(text).match(/☒/g) || []).length;
   if (ticked !== 1) return 'boxes:' + ticked;
   return '';
@@ -632,10 +634,12 @@ function agreementPdf_(d) {
   try {
     var doc = DocumentApp.openById(docId);
     var body = doc.getBody();
+    // Shorashim's signature first: only that place gets the handwriting font (the name under the line is plain).
+    agreementSignHere_(body, c.signatureName, c.signatureFont, c.signatureSize);
     Object.keys(fields).forEach(function (name) {
+      if (name === 'signature') return;
       body.replaceText('\\[\\[' + name.replace(/[.]/g, '\\.') + '\\]\\]', String(fields[name]).replace(/[\\$]/g, '\\$&'));
     });
-    agreementSignatureFont_(body, c.signatureName, c.signatureFont, c.signatureSize);
     var problem = agreementFillProblem_(body.getText());
     if (problem) throw new Error(problem);
     doc.saveAndClose();
@@ -645,16 +649,16 @@ function agreementPdf_(d) {
   }
 }
 
-/** The signature name in the handwriting font, wherever the template prints it. */
-function agreementSignatureFont_(body, name, font, size) {
-  var pattern = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  var found = body.findText(pattern);
-  while (found) {
-    var t = found.getElement().asText();
-    t.setFontFamily(found.getStartOffset(), found.getEndOffsetInclusive(), font);
-    t.setFontSize(found.getStartOffset(), found.getEndOffsetInclusive(), size || 22);
-    found = body.findText(pattern, found);
-  }
+/** Writes the signature name in the handwriting font where the template has [[signature]], and only there. */
+function agreementSignHere_(body, name, font, size) {
+  var found = body.findText('\\[\\[signature\\]\\]');
+  if (!found) return;
+  var t = found.getElement().asText();
+  var at = found.getStartOffset();
+  t.deleteText(at, found.getEndOffsetInclusive());
+  t.insertText(at, name);
+  t.setFontFamily(at, at + name.length - 1, font);
+  t.setFontSize(at, at + name.length - 1, size || 22);
 }
 
 /** Deletes a Drive file for good (not to the trash: it holds guest details). Never throws; true when gone. */
