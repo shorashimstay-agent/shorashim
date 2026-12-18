@@ -18,13 +18,18 @@ const BRIDE_DAY_ROW = '| bride\\_day | 0 | 08:00 | 0 | 16:00 |';
 const LATE_BRIDE_DAY_ROW = '| bride\\_day | 0 | 08:00 | 0 | 17:00 |';
 const EXPECTED = Object.freeze({ unit: 'package-hours', consumer: 'STAY_HOURS.bride_day.out', expected: '17:00', actual: '16:00' });
 const SUBJECT = 'מקור אמת:';
+// Each run waits at most this long for the lease (a daily run holds it at most 5 minutes); T1 makes
+// two runs and waits a minute for the email, so its timeout covers all of it.
+const RUN_WAIT_MS = 6 * 60_000;
+const T1_TIMEOUT_MS = 2 * RUN_WAIT_MS + 3 * 60_000;
+test.describe.configure({ timeout: T1_TIMEOUT_MS });
 
 /** Runs the check now, retrying while another run (the daily trigger) holds the lease. */
 async function runCheck(reset: boolean) {
   return waitFor(`the ground-truth check${reset ? ' (reset)' : ''}`, async () => {
     const answer = await api.gtCheck(reset);
     return answer.busy ? null : answer;
-  }, 6 * 60_000, 15_000);
+  }, RUN_WAIT_MS, 15_000);
 }
 
 test.beforeAll(async () => {
