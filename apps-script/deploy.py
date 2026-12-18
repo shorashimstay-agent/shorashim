@@ -19,7 +19,8 @@ adding OAuth scopes: the owner authorizes them by running `setup` in the editor,
 is the new version released, so the live web app never runs with unauthorized scopes.
 
 The booking rules come from shared/rules.js, the same module the website imports; the `export `
-keyword is stripped on the way up so Apps Script sees plain globals.
+keyword is stripped on the way up so Apps Script sees plain globals. shared/gt-map.js (the
+ground-truth registry) goes up the same way.
 
 IDs and secrets live in each environment's booking config, a local file outside this public repo
 (SHORASHIM_PROD_CONFIG / SHORASHIM_STAGING_CONFIG in the project's git-ignored .env; .env.example
@@ -82,6 +83,8 @@ CONFIG_KEYS = (
     "calendars", "hmacSecret", "ownerEmail", "notifyEmail", "webAppUrl", "recaptchaSecret", "adminSheetId",
     "availabilitySheetId", "testHooks", "pricesSheetId", "pricesPublishedGid", "consolePasswordHash", "recaptchaMinScore", "firestore",
     "botStatusSecret", "botBridgeSecret", "signwell", "agreement",
+    # The ground-truth folder's daily check (src/GtCheck.js): dark until both folder IDs are set.
+    "gtFolderId", "gtGuestFolderId", "gtMapUrl",
 )
 
 
@@ -123,6 +126,8 @@ def apps_script_source(module_text):
 def project_files(cfg):
     files = [{"name": "appsscript", "type": "JSON", "source": (HERE / "appsscript.json").read_text()}]
     files.append({"name": "rules", "type": "SERVER_JS", "source": apps_script_source((SHARED / "rules.js").read_text())})
+    # The ground-truth registry, as the daily check's fallback when the site's /gt-map.json is not usable.
+    files.append({"name": "gtmap", "type": "SERVER_JS", "source": apps_script_source((SHARED / "gt-map.js").read_text())})
     for path in sorted((HERE / "src").iterdir()):
         kind = {".js": "SERVER_JS", ".html": "HTML"}.get(path.suffix)
         if kind:
