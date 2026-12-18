@@ -727,6 +727,22 @@
       (stale ? '<div class="row" id="bot-gt-warning"><span class="pill bad">הבוט לא סנכרן את מקור האמת יותר מ־48 שעות</span></div>' :
         failed ? '<div class="row" id="bot-gt-warning"><span class="pill bad">הסנכרון האחרון של מקור האמת נכשל; הבוט ממשיך עם הגרסה הקודמת</span></div>' : '');
   }
+  // The ground-truth folder's daily check (apps-script/src/GtCheck.js): open differences between the
+  // folder and the code, and when it last ran. Nothing until the check is configured.
+  function gtCheckRows() {
+    var g = state.data.health && state.data.health.gtCheck;
+    if (!g || typeof g !== 'object') return '';
+    var open = Array.isArray(g.open) ? g.open.filter(function (o) { return o && typeof o === 'object'; }) : [];
+    var count = open.length + (Number(g.more) || 0);
+    var ran = typeof g.lastRunAt === 'string' ? Date.parse(g.lastRunAt) : NaN;
+    var text = !isFinite(ran) ? 'טרם נבדק' : count + ' פערים · נבדק ' + botTime(ran) + (g.ok === false ? ' · הבדיקה האחרונה נכשלה' : '');
+    var tone = !isFinite(ran) ? 'plain' : count || g.ok === false ? 'bad' : 'ok';
+    return '<div class="row" id="gt-check"><span>בדיקת מקור אמת</span><span class="pill ' + tone + '">' + esc(text) + '</span></div>' +
+      open.slice(0, 12).map(function (o) {
+        return '<div class="row gt-check-item"><span>' + esc(o.text) + '</span><span class="muted">' + esc(o.since) + '</span></div>';
+      }).join('') +
+      (count > 12 ? '<div class="row gt-check-item"><span class="muted">ועוד ' + esc(count - 12) + '</span></div>' : '');
+  }
   function renderBotPanel() {
     var bot = state.data.health && state.data.health.bot;
     var h = botHealth(bot);
@@ -737,7 +753,7 @@
       return '<a class="btn quiet" href="https://wa.me/' + WHATSAPP_NUMBER + '?text=' + encodeURIComponent(c[1]) + '" target="_blank" rel="noopener">' + esc(c[0]) + '</a>';
     }).join(' ') + '</div><p class="muted" style="margin-top:6px">הכפתורים פותחים וואטסאפ עם הפקודה; יש לשלוח מאחד ממספרי הבעלים.</p>';
     if (!s) {
-      $('bot-panel').innerHTML = '<h3>הבוט</h3><p class="muted">לא התקבל דיווח מהבוט.</p>' + buttons;
+      $('bot-panel').innerHTML = '<h3>הבוט</h3><p class="muted">לא התקבל דיווח מהבוט.</p>' + gtCheckRows() + buttons;
       return;
     }
     var c = (s.counts && typeof s.counts === 'object') ? s.counts : {};
@@ -754,7 +770,7 @@
       (typeof s.leftUnread === 'number' ? '<div class="row"><span>שיחות שנשארו לא נקראות עבורך</span><span>' + esc(s.leftUnread) + '</span></div>' : '') +
       // ASSIST (bot decision R15): suggestions waiting for the owner's #שלח / #ערוך / #דלג.
       (s.assist && typeof s.assist.pending === 'number' && (s.assist.pending || s.mode === 'ASSIST') ? '<div class="row"><span>הצעות ממתינות לאישורך</span><span>' + esc(s.assist.pending) + '</span></div>' : '') +
-      botGroundTruth(s, bot.receivedAt) +
+      botGroundTruth(s, bot.receivedAt) + gtCheckRows() +
       (typeof s.visitsLastHour === 'number' ? '<div class="row"><span>פתיחות שיחה בשעה האחרונה</span><span>' + esc(s.visitsLastHour) + '</span></div>' : '') +
       botList('בתור', s.queue) + botLog(s) + buttons;
   }
