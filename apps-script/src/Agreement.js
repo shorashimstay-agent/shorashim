@@ -454,7 +454,7 @@ function agreementDeleteDoc_(docId, ref) {
     }
     return false;
   }
-  var unsigned = ['Draft', 'Created', 'Sending', 'Sent', 'Pending', 'Viewed', 'Declined', 'Expired', 'Canceled'];
+  var unsigned = ['Draft', 'Created', 'Sending', 'Sent', 'Pending', 'Viewed', 'Declined', 'Expired', 'Canceled', 'Bounced', 'Blocked', 'Error'];
   var r = { done: false };
   if (unsigned.indexOf(status) >= 0) {
     try {
@@ -923,10 +923,16 @@ function agreementComplete_(id, docId, ref, props) {
     agreementAlert_('הסכם ' + ref + ' נחתם; שמירת העותק החתום נכשלה ותנוסה שוב בבוקר.');
     return;
   }
-  agreementCas_(id, function (x) {
-    if (x.docId !== docId) return null;
-    return agreementSet_(x, 'completed', { signedFileId: fileId, signedAt: new Date().toISOString() });
-  });
+  try {
+    agreementCas_(id, function (x) {
+      if (x.docId !== docId || ['completing', 'signed_pdf_pending'].indexOf(x.state) < 0) return null;
+      return agreementSet_(x, 'completed', { signedFileId: fileId, signedAt: new Date().toISOString() });
+    });
+  } catch (casErr) {
+    // The copy is saved; only its record failed. The ID is logged so it isn't saved a second time blind.
+    logEvent_('agreement.record_failed', { ref: ref, fileId: fileId, message: logMessage_(casErr) }, 'system');
+    throw casErr;
+  }
   logEvent_('agreement.completed', { ref: ref }, 'system');
   historyAdd_(ref, id, 'הסכם', 'הסכם', AGREEMENT_LABELS[won.previous.state], AGREEMENT_LABELS.completed);
   var req = requestOf_(props);
