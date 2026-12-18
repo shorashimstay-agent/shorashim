@@ -8,8 +8,10 @@
  * `export ` keyword on upload and every declaration below becomes a global there — which is why
  * they are `var` and plain function declarations rather than `const` and arrow functions.
  *
- * @typedef {'couple' | 'wedding_night' | 'bride_day' | 'bride_night_day' | 'bride_day_wedding_night' | 'bride_combined'} StayType
- * @typedef {{ allDay: boolean, start: string, end: string }} CalendarEvent
+ * @typedef {'couple' | 'wedding_night' | 'bride_day' | 'bride_night_day' | 'bride_day_wedding_night' | 'bride_combined' | 'bride_friday' | 'bride_friday_wedding_night'} StayType
+ * @typedef {{ start: string, end: string }} Span
+ * @typedef {{ start: string, end: string, closed: Span[] }} Footprint
+ * @typedef {{ allDay: boolean, start: string, end: string, closed?: Span[] }} CalendarEvent
  * @typedef {{ id: string, name: string, from: string, to: string, weekday?: number, weekend?: number, minimum?: number, twoNight?: number }} PriceUpdate
  * @typedef {{ version: string, base: Record<string, number>, updates: PriceUpdate[] }} PriceList
  */
@@ -33,11 +35,12 @@ export var MAX_ADULTS = 3;
 // Up to 5 including the bride (owner decision 17.12.2026, from the bride agreement; was 6 since
 // 29.11.2026, ClickUp z8r3fe82ff).
 export var MAX_DAY_PARTICIPANTS = 5;
-export var DAY_PARTICIPANT_TYPES = ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined'];
+export var DAY_PARTICIPANT_TYPES = ['bride_day', 'bride_night_day', 'bride_day_wedding_night', 'bride_combined', 'bride_friday', 'bride_friday_wedding_night'];
 export var NOTES_MAX = 450;
 
 // Wedding-type stays are keyed by the wedding date. What each one occupies, and so what it clashes
-// with, is its span of time (staySpan), not a list of nights.
+// with, is its footprint (stayFootprint): its guest span plus the closed zones around it, not a list
+// of nights.
 export var STAY_TYPES = {
   couple: { label: 'אירוח זוגי בוטיק', wedding: false },
   wedding_night: { label: 'ליל כלולות זוגי', wedding: false },
@@ -45,26 +48,58 @@ export var STAY_TYPES = {
   bride_night_day: { label: 'לילה לפני + יום כלה', wedding: true },
   bride_day_wedding_night: { label: 'יום התארגנות + ליל כלולות', wedding: true },
   bride_combined: { label: 'לילה לפני + יום התארגנות + ליל כלולות', wedding: true },
+  // For a wedding on a Friday or a holiday eve (fridayRules): the night before is part of the package.
+  bride_friday: { label: 'לילה לפני + התארגנות בשישי', wedding: true },
+  bride_friday_wedding_night: { label: 'לילה לפני + התארגנות בשישי + ליל כלולות', wedding: true },
 };
-export var WEDDING_NIGHT_CHECK_OUT = '13:00';
-// The bride packages' hours, as the owner set them on 18.10.2026 (ClickUp z8r3fdvdp6):
-// - preparation starts at PREP_START in every season; on a Friday it may start at PREP_FRIDAY_START,
-//   by arrangement (nothing chooses that automatically);
-// - a preparation day is kept free until PREP_END (the bride leaves between 15:30 and 16:00);
-// - the night before + preparation package checks in at NIGHT_BEFORE_CHECK_IN the day before, so
-//   another bride's preparation that day can end first.
-export var PREP_START = '08:00';
-export var PREP_FRIDAY_START = '06:00';
-export var PREP_END = '16:00';
-// The time guests are told to leave a preparation day (the owner's decision of 19.10.2026); the
-// calendar still holds the house until PREP_END.
-export var PREP_GUEST_END = '15:30';
-export var NIGHT_BEFORE_CHECK_IN = '17:30';
-// The combined package (the night before, the preparation day and the wedding night; ClickUp
-// z8r3fe82ff, 29.11.2026) checks in at COMBINED_CHECK_IN the day before the wedding and leaves at
-// WEDDING_NIGHT_CHECK_OUT the day after. Arriving before PREP_END, it can't follow another bride's
-// preparation day on the day before: only the NIGHT_BEFORE_CHECK_IN arrival can.
-export var COMBINED_CHECK_IN = '15:30';
+
+// Every package's hours, in one table: the site, the texts, the console and the bride agreement read
+// them from here (stayHours). Bride packages count `inDay` and `outDay` from the wedding date; couple
+// stays and wedding nights count `in` from checkIn and `out` from checkOut. The owner's and Saray's
+// hours of 16–17.12.2026 (ClickUp z8r3feb5cv):
+// - a preparation day runs from PREP_START to PREP_END (guests are told 16:00);
+// - every arrival with a night is at 15:00; a wedding night leaves at 12:00, a couple stay at 11:00;
+// - on a Friday or a holiday eve the bride arrives the day before at 15:00 and leaves on the wedding
+//   day at 11:00 (bride_friday), or the next day at 12:00 with the wedding night.
+export var STAY_HOURS = {
+  couple: { in: '15:00', inDay: 0, out: '11:00', outDay: 1 },
+  wedding_night: { in: '15:00', inDay: 0, out: '12:00', outDay: 1 },
+  bride_day: { in: '08:00', inDay: 0, out: '16:00', outDay: 0 },
+  bride_night_day: { in: '15:00', inDay: -1, out: '16:00', outDay: 0 },
+  bride_day_wedding_night: { in: '08:00', inDay: 0, out: '12:00', outDay: 1 },
+  bride_combined: { in: '15:00', inDay: -1, out: '12:00', outDay: 1 },
+  bride_friday: { in: '15:00', inDay: -1, out: '11:00', outDay: 0 },
+  bride_friday_wedding_night: { in: '15:00', inDay: -1, out: '12:00', outDay: 1 },
+};
+
+/**
+ * A package's hours ({ in, inDay, out, outDay }, a copy), or null for an unknown type.
+ * @param {string} stayType @returns {{ in: string, inDay: number, out: string, outDay: number } | null}
+ */
+export function stayHours(stayType) {
+  var h = Object.prototype.hasOwnProperty.call(STAY_HOURS, stayType) ? STAY_HOURS[stayType] : null;
+  return h ? { in: h.in, inDay: h.inDay, out: h.out, outDay: h.outDay } : null;
+}
+
+// Named hours, read from the table (declared after it: Apps Script loads globals in order).
+export var PREP_START = STAY_HOURS.bride_day.in;
+export var PREP_END = STAY_HOURS.bride_day.out;
+export var NIGHT_BEFORE_CHECK_IN = STAY_HOURS.bride_night_day.in;
+export var COMBINED_CHECK_IN = STAY_HOURS.bride_combined.in;
+export var WEDDING_NIGHT_CHECK_OUT = STAY_HOURS.wedding_night.out;
+export var FRIDAY_CHECK_OUT = STAY_HOURS.bride_friday.out;
+// After every departure the house is cleaned for this long, and no guest may arrive meanwhile.
+export var CLEANING_MINUTES = 180;
+// From this hour the day before a morning preparation, the house is held for it (no guest).
+export var PREP_HOLD_FROM = '16:00';
+
+// The holiday eves that follow the Friday rules: the eves of the seven yom-tov days (Rosh Hashana,
+// Yom Kippur, Sukkot, Shemini Atzeret, Pesach, Shvi'i shel Pesach, Shavuot), coordinator decision D16
+// (18.12.2026). The list is checked against the Hebrew calendar by a test, which also fails as a
+// reminder to extend it before HOLIDAY_EVES_UNTIL comes within the booking window.
+export var HOLIDAY_EVES = ['2027-04-21', '2027-04-27', '2027-06-10', '2027-10-01', '2027-10-10', '2027-10-15', '2027-10-22',
+  '2028-04-10', '2028-04-16', '2028-05-30', '2028-09-20', '2028-09-29', '2028-10-04', '2028-10-11'];
+export var HOLIDAY_EVES_UNTIL = '2028-12-31';
 
 // Prices are not in the code. They live in the owner's prices spreadsheet (one row per key, see
 // pricesFromRows), which the site reads as a public CSV and the web app reads directly, so a price
@@ -519,6 +554,10 @@ export function priceForNight(list, date) {
   return { price: price, minimum: minimum === null ? 1 : minimum };
 }
 
+// The Friday packages have no rows of their own: they are priced as the package they stand in for
+// (the night before + prep day, and the combined package), so PRICE_KEYS and the sheet don't change.
+export var PRICE_ROW_OF = { bride_friday: 'bride_night_day', bride_friday_wedding_night: 'bride_combined' };
+
 /**
  * A stay's price and minimum. Packages take their flat price (null when the sheet has none) and
  * have no minimum. A couple stay sums its nights; a two-night stay that arrives on a single-date
@@ -528,7 +567,8 @@ export function priceForNight(list, date) {
  */
 export function quoteStay(list, stayType, start, nights, adults) {
   if (stayType !== 'couple') {
-    return { price: typeof list.base[stayType] === 'number' ? list.base[stayType] : null, minimum: 1 };
+    var row = PRICE_ROW_OF[stayType] || stayType;
+    return { price: typeof list.base[row] === 'number' ? list.base[row] : null, minimum: 1 };
   }
   var total = 0;
   var minimum = 1;
@@ -596,34 +636,147 @@ export function stayRange(stayType, checkIn, checkOut) {
 }
 
 // ---------------------------------------------------------------------------
-// Spans: availability in time, not in nights. A span is { start, end } in local 'YYYY-MM-DDTHH:mm',
-// end exclusive. Two stays clash exactly when their spans overlap, which gives every rule in the
-// owner's list in both booking orders:
-// - a couple stay (15:00 to 11:00) or a wedding night (15:00 to 13:00) on the night before a
-//   preparation day runs past its 08:00 start, and one on the evening of a preparation day starts
-//   before its 16:00 end;
-// - a night before + preparation package (17:30 the day before to 16:00) fits right after another
-//   bride's preparation day, which ends at 16:00, and a preparation day fits the morning after one;
-// - a prep day + wedding night (08:00 to 13:00 the next day) keeps the night before free of guests
-//   without counting it as a night, and no other bride can prepare the morning after;
-// - the combined package (15:30 the day before to 13:00 the day after the wedding) arrives before a
-//   preparation day on the day before has ended (16:00), so it can't follow one; stays leaving that
-//   morning (11:00 or 13:00) fit.
+// Spans and footprints: availability in time, not in nights. A span is { start, end } in local
+// 'YYYY-MM-DDTHH:mm', end exclusive. A stay's guest span is when its guests are in the house
+// (staySpan, from STAY_HOURS). Its footprint adds the closed zones around it, in which no guest may
+// be (owner and Saray, 16–17.12.2026):
+// 1. cleaning, CLEANING_MINUTES after every departure;
+// 2. the operational hold before a morning preparation (bride_day, bride_day_wedding_night): from
+//    PREP_HOLD_FROM the day before to PREP_START;
+// 3. the rest of a preparation day after the bride leaves at PREP_END (bride_day, bride_night_day),
+//    to midnight: no other check-in that day. Not on a Friday or holiday eve (fridayRules).
+// Two footprints clash when a guest span of one overlaps the other's guest span or one of its closed
+// zones; closed zones may overlap each other. So consecutive prep days fit (one ends at 16:00, the
+// next one's hold starts at 16:00), a 15:00 arrival fits after a 12:00 departure, and a couple
+// leaving on a prep morning does not.
 // Owner closings, holds, channel events and anything else without a stay type occupy their nights
-// as a couple stay would (15:00 on the first to 11:00 after the last), as before.
+// as a couple stay would (15:00 on the first to 11:00 after the last; a timed event its times), with
+// cleaning after them.
 
 /**
- * The span a stay occupies. Wedding-type stays are keyed by checkIn, the wedding date.
+ * The span a stay's guests occupy. Wedding-type stays are keyed by checkIn, the wedding date.
  * @param {StayType} stayType @param {string} checkIn @param {string} checkOut
  * @returns {{ start: string, end: string }}
  */
 export function staySpan(stayType, checkIn, checkOut) {
-  if (stayType === 'bride_day') return { start: checkIn + 'T' + PREP_START, end: checkIn + 'T' + PREP_END };
-  if (stayType === 'bride_night_day') return { start: addDays(checkIn, -1) + 'T' + NIGHT_BEFORE_CHECK_IN, end: checkIn + 'T' + PREP_END };
-  if (stayType === 'bride_day_wedding_night') return { start: checkIn + 'T' + PREP_START, end: addDays(checkIn, 1) + 'T' + WEDDING_NIGHT_CHECK_OUT };
-  if (stayType === 'bride_combined') return { start: addDays(checkIn, -1) + 'T' + COMBINED_CHECK_IN, end: addDays(checkIn, 1) + 'T' + WEDDING_NIGHT_CHECK_OUT };
-  if (stayType === 'wedding_night') return { start: checkIn + 'T' + hhmm(CHECK_IN_MINUTES), end: checkOut + 'T' + WEDDING_NIGHT_CHECK_OUT };
-  return nightsSpan(checkIn, checkOut);
+  var h = stayHours(stayType);
+  if (!h || !STAY_TYPES[stayType]) return nightsSpan(checkIn, checkOut);
+  if (STAY_TYPES[stayType].wedding) return { start: addDays(checkIn, h.inDay) + 'T' + h.in, end: addDays(checkIn, h.outDay) + 'T' + h.out };
+  return { start: checkIn + 'T' + h.in, end: checkOut + 'T' + h.out };
+}
+
+/**
+ * Whether a date follows the Friday rules: a Friday, or one of HOLIDAY_EVES. A wedding on such a date
+ * books a Friday package, and its preparation day has no closure after the bride leaves.
+ * @param {string} date @returns {boolean}
+ */
+export function fridayRules(date) {
+  if (!isRealDate(date)) return false;
+  return new Date(toDayNumber(date) * 86400000).getUTCDay() === 5 || HOLIDAY_EVES.indexOf(String(date)) >= 0;
+}
+
+// The Friday package each regular bride package becomes on a Friday or holiday eve, and back.
+export var FRIDAY_PACKAGE_OF = { bride_day: 'bride_friday', bride_night_day: 'bride_friday', bride_day_wedding_night: 'bride_friday_wedding_night', bride_combined: 'bride_friday_wedding_night' };
+export var FRIDAY_PACKAGES = ['bride_friday', 'bride_friday_wedding_night'];
+export var REGULAR_PACKAGE_OF = { bride_friday: 'bride_night_day', bride_friday_wedding_night: 'bride_combined' };
+
+/**
+ * Whether a stay type may be booked for a wedding on `date`: '' when it may, 'friday_package' for a
+ * regular bride package on a Friday or holiday eve, 'not_friday' for a Friday package on any other
+ * day. Couple stays and wedding nights (and an unknown type or date, which other checks refuse)
+ * always ''.
+ * @param {string} stayType @param {string} date @returns {'' | 'friday_package' | 'not_friday'}
+ */
+export function stayTypeAllowed(stayType, date) {
+  var type = STAY_TYPES[stayType];
+  if (!type || !type.wedding || !isRealDate(date)) return '';
+  var friday = FRIDAY_PACKAGES.indexOf(stayType) >= 0;
+  if (fridayRules(date)) return friday ? '' : 'friday_package';
+  return friday ? 'not_friday' : '';
+}
+
+/** Minutes after midnight of a local 'YYYY-MM-DDTHH:mm', as a local 'YYYY-MM-DDTHH:mm'. */
+function fromMinutes(minutes) {
+  return fromDayNumber(Math.floor(minutes / 1440)) + 'T' + hhmm(((minutes % 1440) + 1440) % 1440);
+}
+
+/**
+ * The closed zones of a guest span. `prepDay` is the wedding date of a bride package ('' for any
+ * other stay): it adds the operational hold before a PREP_START arrival on that day, and the rest of
+ * the day after a PREP_END departure on it, unless the day follows the Friday rules.
+ * @param {Span} span @param {string} prepDay @returns {Span[]}
+ */
+function closedZones(span, prepDay) {
+  var zones = [{ start: span.end, end: fromMinutes(toMinutes(span.end) + CLEANING_MINUTES) }];
+  if (prepDay && span.start === prepDay + 'T' + PREP_START) zones.push({ start: addDays(prepDay, -1) + 'T' + PREP_HOLD_FROM, end: span.start });
+  if (prepDay && span.end === prepDay + 'T' + PREP_END && !fridayRules(prepDay)) zones.push({ start: span.end, end: addDays(prepDay, 1) + 'T00:00' });
+  return zones;
+}
+
+/**
+ * A new stay's footprint: its guest span (staySpan) and its closed zones.
+ * @param {StayType} stayType @param {string} checkIn @param {string} checkOut @returns {Footprint}
+ */
+export function stayFootprint(stayType, checkIn, checkOut) {
+  var span = staySpan(stayType, checkIn, checkOut);
+  var wedding = STAY_TYPES[stayType] && STAY_TYPES[stayType].wedding;
+  return { start: span.start, end: span.end, closed: closedZones(span, wedding ? checkIn : '') };
+}
+
+/**
+ * A stored stay's footprint at its event's dates [start, end): storedSpan, with the closed zones of
+ * that span (a bride package's prep day is its effective wedding date).
+ * @param {{ stayType?: string, checkIn?: string, checkOut?: string }} req @param {string} start @param {string} end
+ * @returns {Footprint}
+ */
+export function storedFootprint(req, start, end) {
+  var span = storedSpan(req, start, end);
+  var type = req && STAY_TYPES[req.stayType];
+  var prepDay = type && type.wedding && isRealDate(req.checkIn) && isRealDate(start) && isRealDate(end) ? effectiveWedding(req, { start: start, end: end }) : '';
+  return { start: span.start, end: span.end, closed: closedZones(span, prepDay) };
+}
+
+/**
+ * A stored request's footprint (requestSpan's, with its closed zones).
+ * @param {{ stayType?: string, checkIn?: string, checkOut?: string, start: string, end: string }} req
+ * @returns {Footprint}
+ */
+export function requestFootprint(req) {
+  var type = req && STAY_TYPES[req.stayType];
+  if (type && isRealDate(req.checkIn) && (type.wedding || isRealDate(req.checkOut))) return stayFootprint(req.stayType, req.checkIn, req.checkOut);
+  var span = nightsSpan(req.start, req.end);
+  return { start: span.start, end: span.end, closed: closedZones(span, '') };
+}
+
+/**
+ * An event's footprint: a footprint event (one with `closed`, even empty) as it is; any other event
+ * (raw: closings, holds, channel and manual events) its nights or times with cleaning after them.
+ * @param {CalendarEvent} ev @returns {Footprint}
+ */
+export function eventFootprint(ev) {
+  var span = eventSpan(ev);
+  if (Array.isArray(ev.closed)) return { start: span.start, end: span.end, closed: ev.closed };
+  return { start: span.start, end: span.end, closed: closedZones(span, '') };
+}
+
+/** A footprint as a CalendarEvent (timed, carrying its closed zones). @param {Footprint} fp @returns {CalendarEvent} */
+export function footprintEvent(fp) {
+  return { allDay: false, start: fp.start, end: fp.end, closed: (fp.closed || []).map(function (c) { return { start: c.start, end: c.end }; }) };
+}
+
+function overlaps(a, b) {
+  return a.start < b.end && b.start < a.end;
+}
+
+/**
+ * Whether two footprints clash: a guest span of one overlaps the other's guest span or a closed zone
+ * of it. A footprint without `closed` counts as having none.
+ * @param {Footprint} a @param {Footprint} b @returns {boolean}
+ */
+export function footprintsClash(a, b) {
+  var ac = a.closed || [];
+  var bc = b.closed || [];
+  return overlaps(a, b) || ac.some(function (c) { return overlaps(c, b); }) || bc.some(function (c) { return overlaps(c, a); });
 }
 
 /** The span of the nights [start, end) held as a couple stay: 15:00 on the first, 11:00 after the last. */
@@ -632,7 +785,7 @@ export function nightsSpan(start, end) {
 }
 
 /**
- * The span a stored request (validateRequest's value, as kept on calendar events) occupies; its nights
+ * The guest span of a stored request (validateRequest's value, as kept on calendar events); its nights
  * as a couple stay when it carries no usable stay type or date.
  * @param {{ stayType?: string, checkIn?: string, checkOut?: string, start: string, end: string }} req
  */
@@ -644,7 +797,7 @@ export function requestSpan(req) {
   return nightsSpan(req.start, req.end);
 }
 
-/** A span as a timed CalendarEvent, the form blockedNights and spanConflicts read. */
+/** A span as a raw timed CalendarEvent (cleaning is added after it when it is read). */
 export function spanEvent(span) {
   return { allDay: false, start: span.start, end: span.end };
 }
@@ -654,36 +807,66 @@ function eventSpan(ev) {
   return ev.allDay ? nightsSpan(ev.start, ev.end) : { start: ev.start, end: ev.end };
 }
 
+/** The nights (day numbers) whose 11:00-to-11:00 window an overlap [a, b) minutes touches. */
+function nightNumbers(a, b) {
+  var out = [];
+  for (var n = Math.floor((a - CHECK_OUT_MINUTES) / 1440); n <= Math.floor((b - 1 - CHECK_OUT_MINUTES) / 1440); n++) out.push(n);
+  return out;
+}
+
 /**
- * The nights a span clashes with events in, for messages ("these dates are taken"). Each night owns
- * 11:00 on its date to 11:00 the next day, so an overlap in the morning is the night before's.
- * @param {CalendarEvent[]} events @param {{ start: string, end: string }} span @returns {string[]}
+ * The nights a footprint clashes in, given the spans that clash with its guest span (`guestHits`) and
+ * those that clash with its closed zones (`closedHits`). Each night owns 11:00 on its date to 11:00 the
+ * next day, so an overlap in the morning is the night before's. A clash of the stay's own closed zones
+ * (its cleaning, say) is named by the stay's own nights, so the night after it is not called taken.
  */
-export function spanConflicts(events, span) {
-  var s = toMinutes(span.start);
-  var e = toMinutes(span.end);
+function clashNights(fp, guestHits, closedHits) {
   var set = {};
-  events.forEach(function (ev) {
-    var o = eventSpan(ev);
-    var a = Math.max(s, toMinutes(o.start));
-    var b = Math.min(e, toMinutes(o.end));
+  var s = toMinutes(fp.start);
+  var e = toMinutes(fp.end);
+  var lo = Math.floor((s - CHECK_OUT_MINUTES) / 1440);
+  var hi = Math.max(lo, Math.floor((e - 1 - CHECK_OUT_MINUTES) / 1440));
+  var add = function (a, b, clamp) {
     if (!(a < b)) return;
-    for (var n = Math.floor((a - CHECK_OUT_MINUTES) / 1440); n <= Math.floor((b - 1 - CHECK_OUT_MINUTES) / 1440); n++) set[fromDayNumber(n)] = true;
+    nightNumbers(a, b).forEach(function (n) {
+      set[fromDayNumber(clamp ? Math.min(Math.max(n, lo), hi) : n)] = true;
+    });
+  };
+  guestHits.forEach(function (o) {
+    add(Math.max(s, toMinutes(o.start)), Math.min(e, toMinutes(o.end)), false);
+  });
+  closedHits.forEach(function (pair) {
+    add(Math.max(toMinutes(pair[0].start), toMinutes(pair[1].start)), Math.min(toMinutes(pair[0].end), toMinutes(pair[1].end)), true);
   });
   return Object.keys(set).sort();
 }
 
 /**
- * The time events occupy within [from, to), merged into sorted, separate spans: what the site needs
- * to tell which packages fit a date.
- * @param {CalendarEvent[]} events @param {string} from @param {string} to
- * @returns {{ start: string, end: string }[]}
+ * The nights a footprint clashes with events in, for messages ("these dates are taken"): every
+ * overlap of its guest span with an event's guest span or closed zone, and of its closed zones with
+ * an event's guest span (footprintsClash). A footprint without `closed` (a bare span) has none.
+ * @param {CalendarEvent[]} events @param {{ start: string, end: string, closed?: Span[] }} fp @returns {string[]}
  */
-export function busySpans(events, from, to) {
-  var lo = from + 'T00:00';
-  var hi = to + 'T00:00';
-  var spans = events
-    .map(eventSpan)
+export function spanConflicts(events, fp) {
+  var closed = fp.closed || [];
+  var guestHits = [];
+  var closedHits = [];
+  events.forEach(function (ev) {
+    var o = eventFootprint(ev);
+    guestHits.push({ start: o.start, end: o.end });
+    o.closed.forEach(function (c) {
+      guestHits.push(c);
+    });
+    closed.forEach(function (c) {
+      if (overlaps(c, o)) closedHits.push([c, o]);
+    });
+  });
+  return clashNights(fp, guestHits, closedHits);
+}
+
+/** Sorted, merged spans that reach [lo, hi). */
+function mergeSpans(spans, lo, hi) {
+  var sorted = spans
     .filter(function (sp) {
       return sp.start < sp.end && sp.end > lo && sp.start < hi;
     })
@@ -691,13 +874,67 @@ export function busySpans(events, from, to) {
       return a.start < b.start ? -1 : a.start > b.start ? 1 : 0;
     });
   var out = [];
-  spans.forEach(function (sp) {
+  sorted.forEach(function (sp) {
     var last = out[out.length - 1];
     if (last && sp.start <= last.end) {
       if (sp.end > last.end) last.end = sp.end;
     } else out.push({ start: sp.start, end: sp.end });
   });
   return out;
+}
+
+/**
+ * The time no new guest may be in within [from, to): every event's guest span and closed zones,
+ * merged into sorted, separate spans. With occupiedSpans, what the site needs to tell which packages
+ * fit a date (footprintFits). Pages from before the footprints read it alone, more cautiously.
+ * @param {CalendarEvent[]} events @param {string} from @param {string} to
+ * @returns {{ start: string, end: string }[]}
+ */
+export function busySpans(events, from, to) {
+  var spans = [];
+  events.forEach(function (ev) {
+    var fp = eventFootprint(ev);
+    spans.push({ start: fp.start, end: fp.end });
+    fp.closed.forEach(function (c) {
+      spans.push(c);
+    });
+  });
+  return mergeSpans(spans, from + 'T00:00', to + 'T00:00');
+}
+
+/**
+ * The time guests are in within [from, to): every event's guest span, merged. A new stay's closed
+ * zones may overlap anything but these.
+ * @param {CalendarEvent[]} events @param {string} from @param {string} to
+ * @returns {{ start: string, end: string }[]}
+ */
+export function occupiedSpans(events, from, to) {
+  return mergeSpans(events.map(eventSpan), from + 'T00:00', to + 'T00:00');
+}
+
+/**
+ * Whether a footprint fits the public availability: its guest span clear of `busy` (guests and closed
+ * zones) and its closed zones clear of `occupied` (guests).
+ * @param {Span[]} busy @param {Span[]} occupied @param {Footprint} fp @returns {boolean}
+ */
+export function footprintFits(busy, occupied, fp) {
+  return spanIsFree(busy, fp) && (fp.closed || []).every(function (c) {
+    return spanIsFree(occupied, c);
+  });
+}
+
+/**
+ * The nights a footprint clashes in against the public availability (footprintFits), for messages.
+ * @param {Span[]} busy @param {Span[]} occupied @param {Footprint} fp @returns {string[]}
+ */
+export function footprintConflicts(busy, occupied, fp) {
+  var closedHits = [];
+  (fp.closed || []).forEach(function (c) {
+    (occupied || []).forEach(function (o) {
+      if (overlaps(c, o)) closedHits.push([c, o]);
+    });
+  });
+  return clashNights(fp, busy || [], closedHits);
 }
 
 /**
@@ -735,14 +972,15 @@ export function parseSpans(text) {
 
 /**
  * The nights the guest stays, as shown and priced: a preparation day alone has none, the night before
- * + prep day and the prep day + wedding night one each. The calendar event may keep more (stayRange).
+ * + prep day, the prep day + wedding night and the Friday package one each, the combined package and
+ * the Friday package with the wedding night two. The calendar event may keep more (stayRange).
  * @param {StayType} stayType @param {string} checkIn @param {string} checkOut @returns {number}
  */
 export function stayNights(stayType, checkIn, checkOut) {
   if (stayType === 'bride_day') return 0;
-  if (stayType === 'bride_night_day' || stayType === 'bride_day_wedding_night') return 1;
-  // The combined package's two nights, whatever dates the caller has (some pass none).
-  if (stayType === 'bride_combined') return 2;
+  if (stayType === 'bride_night_day' || stayType === 'bride_day_wedding_night' || stayType === 'bride_friday') return 1;
+  // The two-night packages' nights, whatever dates the caller has (some pass none).
+  if (stayType === 'bride_combined' || stayType === 'bride_friday_wedding_night') return 2;
   return daysBetween(checkIn, checkOut);
 }
 
@@ -759,7 +997,8 @@ export function stayNights(stayType, checkIn, checkOut) {
  * - Stretched before its range (only possible in Google Calendar), it keeps every night of the event
  *   from 15:00 on the first, as before; nights after it still end at WEDDING_NIGHT_CHECK_OUT.
  * - Shortened to one night, it keeps only its own hours (or that night, when it is not the
- *   package's own).
+ *   package's own). A Friday package is shortened as its regular counterpart: bride_friday keeps its
+ *   hours on the night before (D7), bride_friday_wedding_night as the combined package.
  * @param {{ stayType?: string, checkIn?: string, checkOut?: string }} req @param {string} start @param {string} end
  */
 export function storedSpan(req, start, end) {
@@ -780,12 +1019,15 @@ export function storedSpan(req, start, end) {
   // One night left: the package's own hours if that is its own night (the wedding day, or for the
   // night before + prep day the night before it), else that night. The combined package keeps the
   // part of its span on that night: from its arrival to the prep day's end on the night before, the
-  // prep day + wedding night on the wedding day.
-  if (req.stayType === 'bride_combined') {
-    if (start === addDays(wedding, -1)) return { start: start + 'T' + COMBINED_CHECK_IN, end: wedding + 'T' + PREP_END };
+  // prep day + wedding night on the wedding day. The Friday package with the wedding night likewise,
+  // to the Friday departure on the night before.
+  if (req.stayType === 'bride_combined' || req.stayType === 'bride_friday_wedding_night') {
+    var friday = req.stayType === 'bride_friday_wedding_night';
+    if (start === addDays(wedding, -1)) return { start: start + 'T' + STAY_HOURS[req.stayType].in, end: wedding + 'T' + (friday ? FRIDAY_CHECK_OUT : PREP_END) };
     if (start === wedding) return staySpan('bride_day_wedding_night', wedding, '');
     return nightsSpan(start, end);
   }
+  if (req.stayType === 'bride_friday') return start === addDays(wedding, -1) ? staySpan(req.stayType, wedding, '') : nightsSpan(start, end);
   var own1 = start === wedding || (req.stayType === 'bride_night_day' && start === addDays(wedding, -1));
   return own1 ? staySpan(req.stayType, wedding, '') : nightsSpan(start, end);
 }
@@ -805,9 +1047,9 @@ export function effectiveWedding(req, range) {
 }
 
 /** The bride packages that include the wedding night: further nights after them are extra nights. */
-export var WEDDING_NIGHT_PACKAGES = ['bride_day_wedding_night', 'bride_combined'];
+export var WEDDING_NIGHT_PACKAGES = ['bride_day_wedding_night', 'bride_combined', 'bride_friday_wedding_night'];
 /** The bride packages that include the night before. */
-export var NIGHT_BEFORE_PACKAGES = ['bride_night_day', 'bride_combined'];
+export var NIGHT_BEFORE_PACKAGES = ['bride_night_day', 'bride_combined', 'bride_friday', 'bride_friday_wedding_night'];
 
 /**
  * The nights a bride package's event holds beyond the package's own, derived from the event (never
@@ -904,29 +1146,32 @@ export function toMinutes(localDateTime) {
 }
 
 /**
- * Nights in [from, to) blocked by any event.
- * All-day events block from their start date up to, not including, their end date.
- * Timed events block every night whose stay window (15:00 to 11:00 next day) they overlap.
+ * Nights in [from, to) a couple stay cannot take: night n is blocked when a couple stay's footprint for
+ * it (15:00 to 11:00, then cleaning) clashes with an event's (footprintsClash). Raw all-day events
+ * block their nights; a bride package the nights its hours, hold and closure reach (a prep day on W
+ * blocks W-1 and W, bride_friday only W-1, a wedding night only its night). What pages from before
+ * the spans read, and what channel feeds export.
+ * @param {CalendarEvent[]} events @param {string} from @param {string} to @returns {string[]}
  */
-/** @param {CalendarEvent[]} events @param {string} from @param {string} to @returns {string[]} */
 export function blockedNights(events, from, to) {
   var lo = toDayNumber(from);
   var hi = toDayNumber(to);
   var set = {};
   events.forEach(function (ev) {
-    var n;
-    if (ev.allDay) {
-      var a = Math.max(toDayNumber(ev.start), lo);
-      var b = Math.min(toDayNumber(ev.end), hi);
-      for (n = a; n < b; n++) set[fromDayNumber(n)] = true;
-      return;
-    }
-    var s = toMinutes(ev.start);
-    var e = toMinutes(ev.end);
+    var fp = eventFootprint(ev);
+    var s = toMinutes(fp.start);
+    var e = toMinutes(fp.end);
     if (isNaN(s) || isNaN(e)) return;
-    var last = Math.min(Math.floor(e / 1440), hi - 1);
-    for (n = Math.max(Math.floor(s / 1440) - 1, lo); n <= last; n++) {
-      if (s < (n + 1) * 1440 + CHECK_OUT_MINUTES && e > n * 1440 + CHECK_IN_MINUTES) set[fromDayNumber(n)] = true;
+    fp.closed.forEach(function (c) {
+      if (toMinutes(c.end) > e) e = toMinutes(c.end);
+      if (toMinutes(c.start) < s) s = toMinutes(c.start);
+    });
+    var first = Math.max(Math.floor(s / 1440) - 2, lo);
+    var last = Math.min(Math.floor(e / 1440) + 1, hi - 1);
+    for (var n = first; n <= last; n++) {
+      var night = fromDayNumber(n);
+      if (set[night]) continue;
+      if (footprintsClash(stayFootprint('couple', night, fromDayNumber(n + 1)), fp)) set[night] = true;
     }
   });
   return Object.keys(set).sort();
@@ -974,18 +1219,20 @@ export var ALTERNATIVE_SEARCH_DAYS = 30;
 
 /**
  * Up to `limit` free stays of the same length near a taken one, closest first (a day later, a day
- * earlier, two days later, ...), as couple stays. Only nights inside the window the busy list covers,
- * [from, to), are considered, and none before `firstNight`; a stay never runs past `to`.
+ * earlier, two days later, ...), as couple stays (footprintFits). Only nights inside the window the
+ * busy list covers, [from, to), are considered, and none before `firstNight`; a stay never runs past `to`.
  * @param {{ start: string, end: string }[]} busy the time taken within [from, to) (busySpans)
  * @param {string} checkIn the requested check-in @param {number} nights
  * @param {string} from @param {string} to the covered window (to exclusive)
  * @param {string} firstNight the earliest night a stay may start (today)
  * @param {number} [limit] at most this many, MAX_ALTERNATIVES by default
  * @param {PriceList} [list] a price list: alternatives must then meet its minimums
+ * @param {{ start: string, end: string }[]} [occupied] the guests' time (occupiedSpans); `busy` when missing
  * @returns {{ checkIn: string, checkOut: string }[]}
  */
-export function findAlternatives(busy, checkIn, nights, from, to, firstNight, limit, list) {
+export function findAlternatives(busy, checkIn, nights, from, to, firstNight, limit, list, occupied) {
   limit = limit || MAX_ALTERNATIVES;
+  if (!occupied) occupied = busy;
   var out = [];
   if (!(nights >= 1) || isNaN(toDayNumber(checkIn)) || isNaN(toDayNumber(from)) || isNaN(toDayNumber(to))) return out;
   var lo = Math.max(toDayNumber(from), toDayNumber(firstNight));
@@ -998,7 +1245,7 @@ export function findAlternatives(busy, checkIn, nights, from, to, firstNight, li
       if (s < lo || s + nights > hi) continue;
       // With a price list, an alternative must also meet the minimum of the nights it covers.
       if (list && stayMinimum(list, fromDayNumber(s), fromDayNumber(s + nights)) > nights) continue;
-      if (spanIsFree(busy, staySpan('couple', fromDayNumber(s), fromDayNumber(s + nights)))) out.push({ checkIn: fromDayNumber(s), checkOut: fromDayNumber(s + nights) });
+      if (footprintFits(busy, occupied, stayFootprint('couple', fromDayNumber(s), fromDayNumber(s + nights)))) out.push({ checkIn: fromDayNumber(s), checkOut: fromDayNumber(s + nights) });
     }
   }
   return out;
@@ -1174,6 +1421,8 @@ export function validateRequest(input, today, prices) {
   var checkOut = String(input.checkOut || '');
   var dateProblem = weddingDateProblem(stayType, checkIn, today);
   if (dateProblem) errors.checkIn = dateProblem;
+  // A wedding on a Friday or holiday eve books a Friday package, and only then (stayTypeAllowed).
+  else if (type && stayTypeAllowed(stayType, checkIn)) errors.stayType = stayTypeAllowed(stayType, checkIn);
 
   var range = null;
   if (type && !errors.checkIn) {
@@ -1323,6 +1572,7 @@ export function validateBlock(input, today) {
       var wedding = addDays(end, -1);
       if (input.weddingDate !== undefined && input.weddingDate !== null && input.weddingDate !== '' && String(input.weddingDate) !== wedding) errors.weddingDate = 'invalid';
       else if (weddingDateProblem(stayType, wedding, today)) errors.weddingDate = weddingDateProblem(stayType, wedding, today);
+      else if (stayTypeAllowed(stayType, wedding)) errors.stayType = stayTypeAllowed(stayType, wedding);
     }
     var discount = input.discountPct === undefined || input.discountPct === null || input.discountPct === '' ? 0 : Number(input.discountPct);
     if (!(discount >= 0 && discount <= 100 && Math.floor(discount) === discount)) errors.discountPct = 'invalid';
@@ -1405,20 +1655,17 @@ export var STATUTORY_CAP = 100;
 
 
 /**
- * When a stay starts, as a local 'YYYY-MM-DDTHH:mm', from its first blocked night, by the house
- * rules: check-in at 15:00 on the first night; for bride_night_day, whose guests arrive the day
- * before, at NIGHT_BEFORE_CHECK_IN. A bride day's and a prep day + wedding night's events start the
- * night before (kept free of guests for them); the stay itself starts at PREP_START on the wedding
- * day. It is staySpan's start.
+ * When a stay starts, as a local 'YYYY-MM-DDTHH:mm', from its first blocked night (its event's first
+ * date): staySpan's start. A wedding-type stay's event starts the night before the wedding, so its
+ * stay starts on the next day's hours: a bride day and a prep day + wedding night at PREP_START on the
+ * wedding day; the packages with the night before at their arrival on the first night.
  * A wedding night's arrival is "after the event, by arrangement", so its check-in hour, the earliest
  * it can be, stands in for it.
  * @param {StayType} stayType @param {string} start @returns {string}
  */
 export function stayStartsAt(stayType, start) {
-  if (stayType === 'bride_day' || stayType === 'bride_day_wedding_night') return addDays(start, 1) + 'T' + PREP_START;
-  if (stayType === 'bride_night_day') return start + 'T' + NIGHT_BEFORE_CHECK_IN;
-  if (stayType === 'bride_combined') return start + 'T' + COMBINED_CHECK_IN;
-  return start + 'T' + hhmm(CHECK_IN_MINUTES);
+  if (STAY_TYPES[stayType] && STAY_TYPES[stayType].wedding) return staySpan(stayType, addDays(start, 1), '').start;
+  return start + 'T' + (STAY_HOURS[stayType] || STAY_HOURS.couple).in;
 }
 
 /** Minutes after midnight as 'HH:mm'. */
@@ -1743,8 +1990,13 @@ export function editForm(req, range) {
   };
 }
 
-/** A bride package's type from its two controls: the night before, and the wedding night after. */
-export function bridePackage(nightBefore, nightAfter) {
+/**
+ * A bride package's type from its two controls: the night before, and the wedding night after. For a
+ * wedding on a Friday or holiday eve (`friday`, fridayRules), the night before is part of the
+ * package: a Friday package by the wedding night alone.
+ */
+export function bridePackage(nightBefore, nightAfter, friday) {
+  if (friday) return nightAfter ? 'bride_friday_wedding_night' : 'bride_friday';
   return nightBefore ? (nightAfter ? 'bride_combined' : 'bride_night_day') : nightAfter ? 'bride_day_wedding_night' : 'bride_day';
 }
 
@@ -1810,6 +2062,9 @@ export function validateEdit(current, changes, opts) {
           var p = weddingDateProblem(next.stayType, next.checkIn, opts.today);
           if (p) errors.checkIn = p;
         }
+        // The package must suit the wedding date, checked only when either changes: an older booking
+        // of a regular package on a Friday keeps its type for an extra night or a name fix.
+        if (!errors.checkIn && (has('stayType') || has('checkIn')) && stayTypeAllowed(next.stayType, next.checkIn)) errors.stayType = stayTypeAllowed(next.stayType, next.checkIn);
         var maxExtra = MAX_NIGHTS - stayNights(next.stayType, next.checkIn, '');
         if (!isWhole(next.extraNights, 0, maxExtra)) errors.extraNights = 'invalid';
         else if (next.extraNights > 0 && WEDDING_NIGHT_PACKAGES.indexOf(next.stayType) === -1) errors.extraNights = 'invalid';
@@ -1869,8 +2124,8 @@ export function validateEdit(current, changes, opts) {
     out.end = range.end;
     out.nights = daysBetween(range.start, range.end);
   }
-  // The night before + prep day turned combined after it started: the guest already arrived at
-  // 17:30, which the texts keep saying (the span is the combined package's, in the past).
+  // The night before + prep day turned combined after it started: the guest already arrived (at
+  // NIGHT_BEFORE_CHECK_IN), which the texts keep saying (the span is the combined package's, in the past).
   if (next.stayType !== req.stayType) {
     if (started && req.stayType === 'bride_night_day' && next.stayType === 'bride_combined') out.switchedAfterStart = true;
     else delete out.switchedAfterStart;
