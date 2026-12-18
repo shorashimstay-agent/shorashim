@@ -675,6 +675,22 @@ export function fridayRules(date) {
   return new Date(toDayNumber(date) * 86400000).getUTCDay() === 5 || HOLIDAY_EVES.indexOf(String(date)) >= 0;
 }
 
+/**
+ * The dates in [from, to) that follow the Friday rules (Fridays and holiday eves), sorted. The
+ * availability answer carries them so a client that lists free dates (the WhatsApp bot) can offer
+ * the Friday package on those dates instead of a regular bride package.
+ * @param {string} from @param {string} to @returns {string[]}
+ */
+export function fridayRuleDates(from, to) {
+  var out = [];
+  if (!isRealDate(from) || !isRealDate(to)) return out;
+  for (var n = toDayNumber(from); n < toDayNumber(to); n++) {
+    var d = fromDayNumber(n);
+    if (fridayRules(d)) out.push(d);
+  }
+  return out;
+}
+
 // The Friday package each regular bride package becomes on a Friday or holiday eve, and back.
 export var FRIDAY_PACKAGE_OF = { bride_day: 'bride_friday', bride_night_day: 'bride_friday', bride_day_wedding_night: 'bride_friday_wedding_night', bride_combined: 'bride_friday_wedding_night' };
 export var FRIDAY_PACKAGES = ['bride_friday', 'bride_friday_wedding_night'];

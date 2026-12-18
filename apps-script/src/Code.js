@@ -494,6 +494,8 @@ function getAvailability_() {
     blocked: blockedNights(events, from, to),
     busy: busySpans(events, from, to),
     occupied: occupiedSpans(events, from, to),
+    // The dates that follow the Friday rules, where only the Friday packages are offered to brides.
+    fridayRuleDates: fridayRuleDates(from, to),
     generatedAt: new Date().toISOString(),
   };
   // The timer rebuilds when the first of these holds runs out (mirrorsNeedRefresh_).

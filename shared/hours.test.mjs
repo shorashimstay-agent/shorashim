@@ -31,6 +31,7 @@ import {
   findAlternatives,
   footprintEvent,
   fridayRules,
+  fridayRuleDates,
   quoteStay,
   requestAtEvent,
   requestFootprint,
@@ -287,4 +288,11 @@ test('clashes with a prep day name the night before it, the prep day\'s own nigh
   assert.deepEqual(asNew('couple', D, addDays(D, 1)), [D]);
   assert.deepEqual(asNew('wedding_night', prevNight, D), [prevNight], 'a wedding night leaving at 12:00 on the prep day is the night before\'s (was both nights)');
   assert.deepEqual(asNew('bride_day_wedding_night', prevNight), [prevNight], 'likewise a prep day + wedding night the day before (was both nights)');
+});
+
+test('fridayRuleDates lists the Fridays and holiday eves in a range, sorted, end excluded', () => {
+  assert.deepEqual(fridayRuleDates('2027-04-14', '2027-04-24'), ['2027-04-16', '2027-04-21', '2027-04-23']);
+  assert.deepEqual(fridayRuleDates('2027-04-16', '2027-04-16'), [], 'an empty range');
+  assert.deepEqual(fridayRuleDates('2027-04-17', '2027-04-23'), ['2027-04-21'], 'the eve only; the next Friday is the end, excluded');
+  assert.deepEqual(fridayRuleDates('nope', '2027-04-23'), []);
 });
