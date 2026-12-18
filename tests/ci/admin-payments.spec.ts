@@ -39,7 +39,7 @@ function listItem(extra: Record<string, unknown> = {}) {
 }
 
 type Answer = Record<string, unknown> | 'abort';
-type Fake = { delays?: Record<string, number[]>; getBookingFail?: boolean[]; bookingsAfter?: unknown[]; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean; bot?: unknown };
+type Fake = { delays?: Record<string, number[]>; getBookingFail?: boolean[]; bookingsAfter?: unknown[]; bookings?: unknown[]; cards?: Record<string, any>[]; add?: Answer[]; void?: Answer[]; found?: unknown[]; paymentsError?: boolean; searchError?: boolean; bot?: unknown; gtCheck?: unknown };
 
 async function fakeConsole(page: Page, opts: Fake = {}) {
   const calls: Array<{ op: string; id: string; args: any }> & { answered?: Record<string, number> } = [];
@@ -74,7 +74,7 @@ async function fakeConsole(page: Page, opts: Fake = {}) {
       return route.fulfill({ json: {
         ok: true, today: TODAY, generatedAt: new Date().toISOString(), holdHours: 24, blockReasons: ['אחר'], holdChoices: [24],
         prices: BASE, priceList, requests: [], decisions: [], bookings: (calls.some((c) => c.op === 'addPayment') && opts.bookingsAfter) || opts.bookings || [listItem()], channels: [], paymentsError: !!opts.paymentsError,
-        health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [], ...(opts.bot ? { bot: opts.bot } : {}) },
+        health: { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [], ...(opts.bot ? { bot: opts.bot } : {}), ...(opts.gtCheck !== undefined ? { gtCheck: opts.gtCheck } : {}) },
       } });
     }
     calls.push({ op: body.op, id: body.id, args: body.args });
@@ -638,6 +638,39 @@ test('the bot panel shows the ground-truth sync, and warns only when it is stale
     await open(bot(malformed));
     await expect(page.locator('#bot-panel')).toContainText('מצב');
     await expect(page.locator('#bot-panel')).not.toContainText('סנכרון מקור אמת');
+  }
+});
+
+// The ground-truth folder's daily check (apps-script/src/GtCheck.js): one row and its open differences.
+test('the bot panel shows the ground-truth check: its open differences and when it ran, nothing before it is configured', async ({ page }) => {
+  const open = async (gtCheck: unknown, bot: unknown = undefined) => {
+    await fakeConsole(page, { gtCheck, bot });
+    await page.goto('/admin/');
+    await page.locator('nav.tabs button[data-tab="bot"]').click();
+  };
+  const row = page.locator('#gt-check');
+  const items = page.locator('#bot-panel .gt-check-item');
+  const ranAt = new Date(Date.now() - 3600000).toISOString();
+  await open({ configured: true, lastRunAt: ranAt, ok: true, open: [{ key: 'fd448b01', since: '2026-12-21', text: 'package-hours · STAY_HOURS.bride_day.out · 17:00 → 16:00' }], more: 0 });
+  await expect(row).toContainText('בדיקת מקור אמת');
+  await expect(row).toContainText('1 פערים · נבדק');
+  await expect(row.locator('.pill')).toHaveClass(/\bbad\b/);
+  await expect(items).toHaveCount(1);
+  await expect(items.first()).toContainText('package-hours · STAY_HOURS.bride_day.out · 17:00 → 16:00');
+  await expect(items.first()).toContainText('2026-12-21');
+  // With a bot report too, the row sits in the full panel.
+  await open({ configured: true, lastRunAt: ranAt, ok: true, open: [], more: 0 }, { receivedAt: ranAt, status: { mode: 'SHADOW', whatsapp: 'ready', counts: {} } });
+  await expect(row).toContainText('0 פערים · נבדק');
+  await expect(row.locator('.pill')).toHaveClass(/\bok\b/);
+  await expect(items).toHaveCount(0);
+  await open({ configured: true, lastRunAt: ranAt, ok: false, open: [], more: 0 });
+  await expect(row).toContainText('הבדיקה האחרונה נכשלה');
+  await open({ configured: true, lastRunAt: '', ok: true, open: [], more: 0 });
+  await expect(row).toContainText('טרם נבדק');
+  for (const nothing of [null, 'x']) {
+    await open(nothing);
+    await expect(page.locator('#bot-panel')).toContainText('הבוט');
+    await expect(row).toHaveCount(0);
   }
 });
 
