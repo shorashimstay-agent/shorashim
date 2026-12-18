@@ -61,21 +61,23 @@ test('derived nights: after a package with the wedding night; +1 and each night 
   assert.equal(derivedNights({ stayType: 'wedding_night', checkIn: W, checkOut: '2027-03-11' }, r(W, '2027-03-11')), 0);
 });
 
-test('storedSpan: stretched after keeps the package start and ends 13:00; before keeps the hull; every type', () => {
+test('storedSpan: stretched after keeps the package start and ends 12:00; before keeps the hull; every type', () => {
   const span = (type, start, end) => storedSpan(bride(type), start, end);
   const rows = {
-    bride_day_wedding_night: { after: ['2027-03-09T08:00', '2027-03-11T13:00'], before: ['2027-03-07T15:00', '2027-03-10T13:00'], both: ['2027-03-07T15:00', '2027-03-11T13:00'] },
-    bride_combined: { after: ['2027-03-08T15:30', '2027-03-11T13:00'], before: ['2027-03-07T15:00', '2027-03-10T13:00'], both: ['2027-03-07T15:00', '2027-03-11T13:00'] },
-    bride_day: { after: ['2027-03-09T08:00', '2027-03-11T13:00'], before: ['2027-03-07T15:00', '2027-03-10T11:00'], both: ['2027-03-07T15:00', '2027-03-11T13:00'] },
-    bride_night_day: { after: ['2027-03-08T17:30', '2027-03-11T13:00'], before: ['2027-03-07T15:00', '2027-03-10T11:00'], both: ['2027-03-07T15:00', '2027-03-11T13:00'] },
+    bride_day_wedding_night: { after: ['2027-03-09T08:00', '2027-03-11T12:00'], before: ['2027-03-07T15:00', '2027-03-10T12:00'], both: ['2027-03-07T15:00', '2027-03-11T12:00'] },
+    bride_combined: { after: ['2027-03-08T15:00', '2027-03-11T12:00'], before: ['2027-03-07T15:00', '2027-03-10T12:00'], both: ['2027-03-07T15:00', '2027-03-11T12:00'] },
+    bride_day: { after: ['2027-03-09T08:00', '2027-03-11T12:00'], before: ['2027-03-07T15:00', '2027-03-10T11:00'], both: ['2027-03-07T15:00', '2027-03-11T12:00'] },
+    bride_night_day: { after: ['2027-03-08T15:00', '2027-03-11T12:00'], before: ['2027-03-07T15:00', '2027-03-10T11:00'], both: ['2027-03-07T15:00', '2027-03-11T12:00'] },
+    bride_friday: { after: ['2027-03-08T15:00', '2027-03-11T12:00'], before: ['2027-03-07T15:00', '2027-03-10T11:00'], both: ['2027-03-07T15:00', '2027-03-11T12:00'] },
+    bride_friday_wedding_night: { after: ['2027-03-08T15:00', '2027-03-11T12:00'], before: ['2027-03-07T15:00', '2027-03-10T12:00'], both: ['2027-03-07T15:00', '2027-03-11T12:00'] },
   };
   for (const [type, want] of Object.entries(rows)) {
     assert.deepEqual(span(type, '2027-03-08', '2027-03-11'), { start: want.after[0], end: want.after[1] }, `${type} after`);
     assert.deepEqual(span(type, '2027-03-07', '2027-03-10'), { start: want.before[0], end: want.before[1] }, `${type} before`);
     assert.deepEqual(span(type, '2027-03-07', '2027-03-11'), { start: want.both[0], end: want.both[1] }, `${type} both`);
   }
-  assert.deepEqual(span('bride_day_wedding_night', '2027-03-08', '2027-03-12'), { start: '2027-03-09T08:00', end: '2027-03-12T13:00' }, 'two nights after');
-  assert.deepEqual(span('bride_day_wedding_night', '2027-03-09', '2027-03-13'), { start: '2027-03-10T08:00', end: '2027-03-13T13:00' }, 'moved +1 day and extended');
+  assert.deepEqual(span('bride_day_wedding_night', '2027-03-08', '2027-03-12'), { start: '2027-03-09T08:00', end: '2027-03-12T12:00' }, 'two nights after');
+  assert.deepEqual(span('bride_day_wedding_night', '2027-03-09', '2027-03-13'), { start: '2027-03-10T08:00', end: '2027-03-13T12:00' }, 'moved +1 day and extended');
   // An extended prep day + wedding night leaves the day before free for another bride's prep day,
   // which ends at 16:00 on 8.3, before its 08:00 start on 9.3.
   assert.ok(span('bride_day_wedding_night', '2027-03-08', '2027-03-11').start > '2027-03-08T16:00');
@@ -276,7 +278,7 @@ test('validateEdit: the edit windows: before the stay, while it runs, after it e
   const evening = { today: '2027-03-08', now: '2027-03-08T20:00' };
   const switched = validateEdit(cur(nightDay, r('2027-03-08', '2027-03-10')), { stayType: 'bride_combined' }, evening);
   assert.equal(switched.ok, true, 'a night-after switch while the stay runs');
-  assert.equal(switched.req.switchedAfterStart, true, 'the guest arrived at 17:30, and the texts keep saying so');
+  assert.equal(switched.req.switchedAfterStart, true, 'the guest already arrived, and the texts keep saying so');
   assert.equal(validateEdit(cur(nightDay, r('2027-03-08', '2027-03-10')), { stayType: 'bride_day' }, evening).errors.stay, 'started', 'no night before removed');
   assert.equal(validateEdit(cur(bride('bride_combined'), r('2027-03-07', '2027-03-10'), 'stretched_before'), { extraNights: 1 }, OPTS).errors.stay, 'stay_not_editable');
   assert.equal(validateEdit(cur(bride('bride_combined'), r('2027-03-07', '2027-03-10'), 'stretched_before'), { name: 'שם' }, OPTS).ok, true);
