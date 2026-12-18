@@ -4,48 +4,67 @@
 import {
   COMBINED_CHECK_IN,
   DAY_PARTICIPANT_TYPES,
+  FRIDAY_CHECK_OUT,
+  FRIDAY_PACKAGE_OF,
   MAX_ADULTS,
   MAX_DAY_PARTICIPANTS,
   MAX_NIGHTS,
   NIGHT_BEFORE_CHECK_IN,
   NOTES_MAX,
-  PREP_FRIDAY_START,
-  PREP_GUEST_END,
+  PREP_END,
   PREP_START,
+  REGULAR_PACKAGE_OF,
   STAY_TYPES,
   WEDDING_NIGHT_CHECK_OUT,
   addDays,
   daysBetween,
   estimatePrice as estimateWith,
   findAlternatives,
+  footprintFits,
+  fridayRules,
   nightsOf,
   nightsSpan,
   parseSpans,
   spanIsFree,
+  stayFootprint,
+  stayHours,
   stayRange,
   staySpan,
+  stayTypeAllowed,
   validateRequest,
 } from '../../shared/rules.js';
 import { getPrices } from './prices';
 
-export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined';
+export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined' | 'bride_friday' | 'bride_friday_wedding_night';
 
-export { COMBINED_CHECK_IN, MAX_ADULTS, PREP_GUEST_END, WEDDING_NIGHT_CHECK_OUT, DAY_PARTICIPANT_TYPES, MAX_DAY_PARTICIPANTS, MAX_NIGHTS, NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_FRIDAY_START, PREP_START, STAY_TYPES, addDays, daysBetween, findAlternatives, nightsOf, nightsSpan, parseSpans, spanIsFree, stayRange, staySpan, validateRequest };
+export { COMBINED_CHECK_IN, MAX_ADULTS, PREP_END, FRIDAY_CHECK_OUT, WEDDING_NIGHT_CHECK_OUT, DAY_PARTICIPANT_TYPES, MAX_DAY_PARTICIPANTS, MAX_NIGHTS, NIGHT_BEFORE_CHECK_IN, NOTES_MAX, PREP_START, STAY_TYPES, addDays, daysBetween, findAlternatives, footprintFits, fridayRules, nightsOf, nightsSpan, parseSpans, spanIsFree, stayFootprint, stayHours, stayRange, staySpan, stayTypeAllowed, validateRequest };
 
-/** Local 'YYYY-MM-DDTHH:mm' times, end exclusive (shared/rules.js, "Spans"). */
-export interface Span {
-  start: string;
-  end: string;
+export type { Span } from './availabilityData';
+export { spansOfNights } from './availabilityData';
+import type { Span } from './availabilityData';
+
+/** The public availability's time: `busy` no new guest may be in, `occupied` guests are in. */
+export interface TakenTime {
+  busy: Span[];
+  occupied: Span[];
 }
 
-/** Whether a stay fits around the busy time (its span overlaps none of it). */
-export const stayFits = (busy: Span[], type: StayType, checkIn: string, checkOut: string) => spanIsFree(busy, staySpan(type, checkIn, checkOut));
+/** Whether a stay fits: its guest span clear of the busy time, its closed zones clear of the guests (footprintFits). */
+export const stayFits = (taken: TakenTime, type: StayType, checkIn: string, checkOut: string) => footprintFits(taken.busy, taken.occupied, stayFootprint(type, checkIn, checkOut));
 
-/** Busy time from taken nights alone, for an answer from a backend that sends no spans. */
-export const spansOfNights = (nights: Iterable<string>): Span[] => [...nights].sort().map((n) => nightsSpan(n, addDays(n, 1)));
+/** The regular package a Friday package stands in for (the form's base choice); others as they are. */
+export const regularPackageOf = (type: StayType): StayType => ((REGULAR_PACKAGE_OF as Record<string, StayType>)[type] ?? type);
 
-/** Friday, when preparation may also start at PREP_FRIDAY_START by arrangement. */
-export const isFriday = (date: string) => fromISODate(date).getDay() === 5;
+/**
+ * The package booked for a wedding on `date`: on a Friday or holiday eve a regular bride package
+ * becomes its Friday counterpart, and on any other day a Friday package becomes its regular one.
+ * Without a date, the package as it is.
+ */
+export const fridayPackageOf = (type: StayType, date: string): StayType => {
+  if (!date) return type;
+  if (fridayRules(date)) return ((FRIDAY_PACKAGE_OF as Record<string, StayType>)[type] ?? type);
+  return regularPackageOf(type);
+};
 
 export { getPrices, getPricesVersion, reloadPrices, usePrices } from './prices';
 export { stayMinimum } from '../../shared/rules.js';

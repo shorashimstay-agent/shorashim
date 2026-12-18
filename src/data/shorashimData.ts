@@ -2,6 +2,7 @@ import { GENERATED_IMAGES } from './generatedImages';
 import { Amenity, BridePackage, FaqItem, GalleryItem, LocalPlace } from '../types';
 import { CANCELLATION_POLICY, STAY_PACKAGES } from './booking';
 import { WHATSAPP_NUMBER } from '../../shared/contact.js';
+import { WEDDING_NIGHT_CHECK_OUT } from '../../shared/rules.js';
 
 export const BRAND_DATA = {
   name: 'שורשים',
@@ -79,12 +80,12 @@ export const BRIDE_PACKAGES: BridePackage[] = [
     id: 'wedding_night',
     title: 'ליל כלולות — הנחיתה המושלמת',
     subtitle: 'לסיים את ערב החתונה במקום שקט, אינטימי ורומנטי במיוחד',
-    description: 'כניסה לאחר האירוע | יציאה מאוחרת ב־13:00 למחרת. זוגי בלבד.',
+    description: `כניסה לאחר האירוע | יציאה מאוחרת ב־${WEDDING_NIGHT_CHECK_OUT} למחרת. זוגי בלבד.`,
     recommendedFor: 'זוגות טריים שרוצים לסיים את יום החתונה במרחב פרטי, שקט ואיכותי',
     highlights: [
       'שובר לארוחת בוקר זכרונית',
       'מקלחת מרווחת ומפנקת עם חלוקי רחצה רכים וסבונים טבעיים',
-      'יציאה מאוחרת ב־13:00 שמאפשרת לישון עד מאוחר ולקום בנחת',
+      `יציאה מאוחרת ב־${WEDDING_NIGHT_CHECK_OUT} שמאפשרת לישון עד מאוחר ולקום בנחת`,
       'בוקר רגוע בחצר ההיסטורית של זכרון יעקב',
     ],
   },
@@ -168,11 +169,15 @@ export const FAQ_ITEMS: FaqItem[] = [
   },
   {
     question: 'מה כוללת חבילת התארגנות כלה?',
-    answer: `${STAY_PACKAGES.bride_day.hours}. ${STAY_PACKAGES.bride_day.capacity}. כולל מרחב להתארגנות, חצר וגג לצילום. במסלול לילה לפני יכולים ללון עד שלושה אורחים.`,
+    answer: `${STAY_PACKAGES.bride_day.hours}. ${STAY_PACKAGES.bride_day.capacity}. כולל מרחב להתארגנות, חצר וגג לצילום. במסלול לילה לפני (${STAY_PACKAGES.bride_night_day.hours}) יכולים ללון עד שלושה אורחים.`,
+  },
+  {
+    question: 'חתונה ביום שישי או בערב חג?',
+    answer: `בחתונה ביום שישי או בערב חג הלינה בלילה שלפני היא חלק מהמסלול, ואין מסלול של יום התארגנות בלבד. ${STAY_PACKAGES.bride_friday.title}: ${STAY_PACKAGES.bride_friday.hours}. ${STAY_PACKAGES.bride_friday_wedding_night.title}: ${STAY_PACKAGES.bride_friday_wedding_night.hours}.`,
   },
   {
     question: 'מהם זמני הכניסה והיציאה באירוח רגיל?',
-    answer: 'הכניסה היא החל מהשעה 15:00, והיציאה היא עד השעה 11:00. בימי שישי ושבת ניתן בתיאום מראש ובמידת האפשר לבקש עזיבה מאוחרת יותר.',
+    answer: 'הכניסה היא החל מהשעה 15:00, והיציאה היא עד השעה 11:00. בימי שישי ושבת אפשר לבקש עזיבה מאוחרת יותר בתיאום מראש, בכפוף להגעת האורחים הבאים.',
   },
   {
     question: 'האם יש חניה מסודרת?',

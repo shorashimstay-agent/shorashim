@@ -80,7 +80,7 @@ export const staging = readJson<BackendConfig>(e2e.stagingConfig);
 export const production = readJson<BackendConfig>(e2e.productionConfig);
 
 export function snapshotCsvUrl(cfg: BackendConfig): string {
-  return `https://docs.google.com/spreadsheets/d/${cfg.availabilitySheetId}/gviz/tq?tqx=out:csv&range=A1:D2&headers=0`;
+  return `https://docs.google.com/spreadsheets/d/${cfg.availabilitySheetId}/gviz/tq?tqx=out:csv&range=A1:F2&headers=0`;
 }
 
 /** CSV export of the published price list, as the site reads it (src/data/bookingConfig.ts). */

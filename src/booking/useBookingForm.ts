@@ -23,11 +23,11 @@ import {
   nightsOf,
   reloadPrices,
   stayMinimum,
-  PREP_START,
-  COMBINED_CHECK_IN,
-  WEDDING_NIGHT_CHECK_OUT,
+  fridayPackageOf,
+  regularPackageOf,
   spansOfNights,
-  staySpan,
+  stayFootprint,
+  stayHours,
   type Span,
   stayRange,
   validateRequest,
@@ -76,6 +76,10 @@ export interface PriceChange {
 const NO_BLOCKS = new Set<string>();
 const NO_SPANS: Span[] = [];
 
+// The package-for-date refusals (stayTypeAllowed), in the form's words.
+export const FRIDAY_PACKAGE_MESSAGE = 'בחתונה ביום שישי או בערב חג הלינה בלילה שלפני היא חלק מהמסלול. בחרו אחד ממסלולי שישי.';
+export const NOT_FRIDAY_MESSAGE = 'מסלולי שישי זמינים רק לחתונה ביום שישי או בערב חג.';
+
 /** Maps the shared rules' error codes onto the form's fields and wording, for both validation passes. */
 const SERVER_FIELD_ERRORS: Record<string, [Field, string]> = {
   stayType: ['dates', 'חלק מהפרטים אינם תקינים'],
@@ -89,6 +93,13 @@ const SERVER_FIELD_ERRORS: Record<string, [Field, string]> = {
   notes: ['notes', `ההערות ארוכות מדי (עד ${NOTES_MAX} תווים)`],
 };
 
+/** A rules error as the form's field and message: the stay type's by its code, others by field. */
+function fieldErrorOf(key: string, code: string): [Field, string] {
+  if (key === 'stayType' && code === 'friday_package') return ['dates', FRIDAY_PACKAGE_MESSAGE];
+  if (key === 'stayType' && code === 'not_friday') return ['dates', NOT_FRIDAY_MESSAGE];
+  return SERVER_FIELD_ERRORS[key] ?? ['dates', 'חלק מהפרטים אינם תקינים'];
+}
+
 const STAY_TYPE_NAMES: Record<StayType, string> = {
   couple: 'אירוח זוגי בוטיק',
   bride_day: 'חוויית כלה: יום כלה (התארגנות ביום החתונה)',
@@ -96,7 +107,18 @@ const STAY_TYPE_NAMES: Record<StayType, string> = {
   wedding_night: 'ליל כלולות לאחר החתונה',
   bride_day_wedding_night: 'חוויית כלה: יום התארגנות + ליל כלולות',
   bride_combined: 'חוויית כלה: המסלול המשולב (לילה לפני, יום התארגנות וליל כלולות)',
+  bride_friday: 'חוויית כלה: לילה לפני + התארגנות בשישי',
+  bride_friday_wedding_night: 'חוויית כלה: לילה לפני + התארגנות בשישי + ליל כלולות',
 };
+
+/** A bride package's arrival and departure for the WhatsApp text, from the hours table. */
+function packageHoursLine(type: StayType, wedding: string): string {
+  const h = stayHours(type);
+  if (!h) return '';
+  if (type === 'bride_day') return `• התארגנות: ${formatHebrewDate(wedding)} ${h.in}–${h.out}`;
+  const arrive = `${formatHebrewDate(addDays(wedding, h.inDay))} ב־${h.in} (${h.inDay < 0 ? 'יום לפני החתונה' : 'יום החתונה'})`;
+  return `• הגעה: ${arrive} · יציאה: ${formatHebrewDate(addDays(wedding, h.outDay))} עד ${h.out}`;
+}
 
 export function useBookingForm(initialStayType: StayType = 'couple') {
   const ids = {
@@ -112,7 +134,11 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
   const [announcement, setAnnouncement] = useState('');
 
-  const [stayType, setStayType] = useState<StayType>(initialStayType);
+  // The guest's choice of package is kept as its regular form (the base); the package booked is the
+  // one that suits the wedding date (fridayPackageOf): on a Friday or holiday eve its Friday
+  // counterpart, and back on any other day. The calendar tests each date with that date's package.
+  const [baseType, setBaseType] = useState<StayType>(regularPackageOf(initialStayType));
+  const setStayType = (type: StayType) => setBaseType(regularPackageOf(type));
   const [checkIn, setCheckIn] = useState('');
   const [checkOut, setCheckOut] = useState('');
   const [adultsCount, setAdultsCount] = useState<number>(2);
@@ -132,12 +158,15 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
   const [gate, setGate] = useState<Gate>({ state: 'idle' });
   // Counts results to show, so the layout opens the details or the gate dialog once per result.
   const [gateShown, setGateShown] = useState(0);
+  const stayType: StayType = isWeddingStay(baseType) ? fridayPackageOf(baseType, checkIn) : baseType;
+  // The chosen package became its Friday counterpart for this date: the page says so.
+  const fridaySwitched = stayType !== baseType;
   const wedding = isWeddingStay(stayType);
   const hasDayParticipants = DAY_PARTICIPANT_TYPES.includes(stayType);
   const nights = !wedding && checkIn && checkOut ? daysBetween(checkIn, checkOut) : 0;
 
   // Package buttons elsewhere on the page change the selected stay type.
-  useEffect(() => setStayType(initialStayType), [initialStayType]);
+  useEffect(() => setBaseType(regularPackageOf(initialStayType)), [initialStayType]);
 
   // Regular and wedding stays pick dates differently, so switching between them starts over.
   useEffect(() => {
@@ -223,7 +252,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
   const datesReason = (from: string, to: string): string => {
     if (!from) return '';
     if (!wedding && !to) return 'בחרו גם תאריך עזיבה.';
-    const check = validateRequest({ stayType, checkIn: from, checkOut: wedding ? '' : to, adults: 1, name: 'xx', phone: '0500000000' }, israelToday());
+    const check = validateRequest({ stayType: wedding ? fridayPackageOf(baseType, from) : stayType, checkIn: from, checkOut: wedding ? '' : to, adults: 1, name: 'xx', phone: '0500000000' }, israelToday());
     if (check.ok) return '';
     const code = check.errors.checkIn || check.errors.checkOut;
     if (!code) return '';
@@ -253,7 +282,9 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
   const continueToDetails = async (dates?: Alternative, opts: { beforeSend?: boolean; takenNights?: string[] } = {}): Promise<Gate['state']> => {
     const from = dates?.checkIn ?? checkIn;
     const to = dates?.checkOut ?? checkOut;
-    const key = gateKey(stayType, from, to);
+    // The package for these dates (a Friday wedding books the Friday package).
+    const type: StayType = wedding ? fridayPackageOf(baseType, from) : stayType;
+    const key = gateKey(type, from, to);
     const missing = !from || (!wedding && !to);
     const reason = missing ? (from ? 'בחרו גם תאריך עזיבה.' : '') : datesReason(from, to);
     if (missing || reason) {
@@ -276,7 +307,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
     setAnnouncement('בודקים זמינות...');
     let result: Awaited<ReturnType<typeof checkDates>> | null = null;
     try {
-      result = await checkDates(stayType, from, to);
+      result = await checkDates(type, from, to);
     } catch {
       result = null;
     }
@@ -291,11 +322,15 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
     }
     // The server refused these nights: they are taken even if the check got no answer, or its copy
     // has not caught up yet. Without an answer there is no window to look for nearby dates in.
-    const fresh: Availability = result?.availability ?? { from: '', to: '', blocked: new Set<string>(), busy: [] };
+    const fresh: Availability = result?.availability ?? { from: '', to: '', blocked: new Set<string>(), busy: [], occupied: [] };
     taken.forEach((d) => fresh.blocked.add(d));
     // The check's own spans say exactly what is taken; only when it found the dates free (its copy not
-    // caught up yet) or gave no answer do the refused nights stand in, as whole nights.
-    if (taken.length && (!result || result.free)) fresh.busy = [...fresh.busy, ...spansOfNights(taken)].sort((a, b) => (a.start < b.start ? -1 : 1));
+    // caught up yet) or gave no answer do the refused nights stand in, as whole nights (guests).
+    const bySpan = (a: Span, b: Span) => (a.start < b.start ? -1 : 1);
+    if (taken.length && (!result || result.free)) {
+      fresh.busy = [...fresh.busy, ...spansOfNights(taken)].sort(bySpan);
+      fresh.occupied = [...fresh.occupied, ...spansOfNights(taken)].sort(bySpan);
+    }
     // The calendar shows what the check found for its window.
     setAvailability((prev) => {
       if (!prev) return prev;
@@ -303,20 +338,21 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
       fresh.blocked.forEach((d) => blocked.add(d));
       const lo = `${fresh.from}T00:00`;
       const hi = `${fresh.to}T00:00`;
-      const kept = prev.busy.filter((sp) => !fresh.from || sp.end <= lo || sp.start >= hi);
-      const busy = [...kept, ...fresh.busy].sort((a, b) => (a.start < b.start ? -1 : 1));
-      return { ...prev, blocked, busy };
+      const outside = (sp: Span) => !fresh.from || sp.end <= lo || sp.start >= hi;
+      const busy = [...prev.busy.filter(outside), ...fresh.busy].sort(bySpan);
+      const occupied = [...prev.occupied.filter(outside), ...fresh.occupied].sort(bySpan);
+      return { ...prev, blocked, busy, occupied };
     });
     if (result?.free && !taken.length) {
       // Marketing (only with consent): the first verified-free result for these dates.
-      trackInitiateCheckout(key, stayType);
+      trackInitiateCheckout(key, type);
       if (opts.beforeSend) setGate({ state: 'free', key, verified: true });
       else showGate({ state: 'free', key, verified: true });
       return 'free';
     }
     // Holidays get nearby dates of the same length; a wedding date is never moved for the bride.
     const searched = stayType === 'couple' && Boolean(fresh.from);
-    const alternatives = searched ? findAlternatives(fresh.busy, from, daysBetween(from, to), fresh.from, fresh.to, israelToday(), undefined, priceList ?? undefined) : [];
+    const alternatives = searched ? findAlternatives(fresh.busy, from, daysBetween(from, to), fresh.from, fresh.to, israelToday(), undefined, priceList ?? undefined, fresh.occupied) : [];
     showGate({ state: 'taken', key, alternatives, searched });
     return 'taken';
   };
@@ -356,7 +392,8 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
     const placeholderIn = addDays(israelToday(), 2);
     const check = validateRequest(
       {
-        stayType,
+        // Without dates, the package that suits the placeholder date: no package-for-date error then.
+        stayType: missingDates && wedding ? fridayPackageOf(baseType, placeholderIn) : stayType,
         checkIn: missingDates ? placeholderIn : checkIn,
         checkOut: wedding ? '' : missingDates ? addDays(placeholderIn, 1) : checkOut,
         adults: adultsCount,
@@ -371,7 +408,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
     const found: FieldErrors = {};
     if (!check.ok) {
       Object.keys(check.errors).forEach((key) => {
-        const [field, message] = SERVER_FIELD_ERRORS[key] ?? ['dates', 'חלק מהפרטים אינם תקינים'];
+        const [field, message] = fieldErrorOf(key, check.errors[key]);
         found[field] = message;
       });
     }
@@ -385,8 +422,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
       ref ? `שלום שורשים, שלחתי בקשת הזמנה באתר (מספר ${ref}):` : `שלום שורשים, אשמח לבדוק זמינות ולהזמין:`,
       `• סוג האירוח: ${stayTypeName}`,
       checkIn ? (wedding ? `• תאריך החתונה: ${formatHebrewDate(checkIn)}` : `• תאריך הגעה: ${formatHebrewDate(checkIn)}`) : '',
-      checkIn && stayType === 'bride_day_wedding_night' ? `• הגעה: ${formatHebrewDate(checkIn)} ב־${PREP_START} (יום החתונה) · יציאה: ${formatHebrewDate(addDays(checkIn, 1))} עד ${WEDDING_NIGHT_CHECK_OUT}` : '',
-      checkIn && stayType === 'bride_combined' ? `• הגעה: ${formatHebrewDate(addDays(checkIn, -1))} ב־${COMBINED_CHECK_IN} (יום לפני החתונה) · יציאה: ${formatHebrewDate(addDays(checkIn, 1))} עד ${WEDDING_NIGHT_CHECK_OUT}` : '',
+      checkIn && wedding ? packageHoursLine(stayType, checkIn) : '',
       checkOut && !wedding ? `• תאריך עזיבה: ${formatHebrewDate(checkOut)} (${nights} לילות)` : '',
       `• מספר אורחים (מבוגרים): ${adultsCount}`,
       hasDayParticipants ? `• משתתפי יום (כולל הכלה, מלוות ואנשי מקצוע): ${participants}` : '',
@@ -484,10 +520,13 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
       setAnnouncement('');
       // The success panel replaces the form; move focus to it so nobody is left on a vanished button.
       setTimeout(() => successHeadingRef.current?.focus(), 0);
-      // The public availability sheet catches up within about a minute; grey out the held nights now.
+      // The public availability sheet catches up within about a minute; grey out the held time now:
+      // the guests' span as occupied, with its closed zones as busy.
       const held = stayRange(stayType, checkIn, checkOut);
-      const span = staySpan(stayType, checkIn, checkOut);
-      setAvailability((current) => current && { ...current, blocked: new Set([...current.blocked, ...nightsOf(held.start, held.end)]), busy: [...current.busy, span].sort((a, b) => (a.start < b.start ? -1 : 1)) });
+      const fp = stayFootprint(stayType, checkIn, checkOut);
+      const guests: Span = { start: fp.start, end: fp.end };
+      const bySpan = (a: Span, b: Span) => (a.start < b.start ? -1 : 1);
+      setAvailability((current) => current && { ...current, blocked: new Set([...current.blocked, ...nightsOf(held.start, held.end)]), busy: [...current.busy, guests, ...fp.closed].sort(bySpan), occupied: [...current.occupied, guests].sort(bySpan) });
       return;
     }
     if (result.error === 'unavailable') {
@@ -520,7 +559,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
         // `invalid` with checkOut 'minimum' is for pages without it.
         const [field, message] = key === 'checkOut' && result.fields?.checkOut === 'minimum'
           ? (['dates', `בתאריכים האלה אפשר להזמין לפחות ${result.minimum ?? 2} לילות.`] as [Field, string])
-          : SERVER_FIELD_ERRORS[key] ?? ['dates', 'חלק מהפרטים אינם תקינים'];
+          : fieldErrorOf(key, result.fields?.[key] ?? '');
         mapped[field] = message;
       });
       setErrors(mapped);
@@ -572,6 +611,9 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
     successHeadingRef,
     announcement,
     stayType,
+    /** The guest's choice in its regular form; stayType is the package for the chosen date. */
+    baseStayType: baseType,
+    fridaySwitched,
     setStayType,
     stayTypeName,
     wedding,
@@ -583,6 +625,7 @@ export function useBookingForm(initialStayType: StayType = 'couple') {
     clearDates,
     blocked: availability?.blocked ?? NO_BLOCKS,
     busy: availability?.busy ?? NO_SPANS,
+    occupied: availability?.occupied ?? NO_SPANS,
     windowEnd: availability?.to,
     availabilityState,
     adultsCount,

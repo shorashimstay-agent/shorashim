@@ -1,7 +1,7 @@
 // Drives the real website (the booking form) and the Apps Script decision page in a browser.
 import { expect, type FrameLocator, type Page } from '@playwright/test';
 
-export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined';
+export type StayType = 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined' | 'bride_friday' | 'bride_friday_wedding_night';
 
 export interface GuestForm {
   stayType: StayType;
@@ -16,6 +16,9 @@ export interface GuestForm {
   email?: string;
   notes?: string;
 }
+
+/** The regular package each Friday package stands in for on the form (shared/rules.js REGULAR_PACKAGE_OF). */
+const REGULAR_OF: Partial<Record<StayType, StayType>> = { bride_friday: 'bride_night_day', bride_friday_wedding_night: 'bride_combined' };
 
 /** Opens the booking section and waits until availability has loaded. */
 export async function openBooking(page: Page): Promise<void> {
@@ -69,8 +72,12 @@ export async function submitBooking(page: Page, g: GuestForm): Promise<string> {
   // Controls are found by stable hooks (data-stay-type, data-adults, input names), not by their
   // wording: the section's design and text come from front-2 and change (docs/front-sync.md).
   // tests/e2e/a11y.spec.ts checks separately that each control has an accessible name.
-  await booking.locator(`[data-stay-type="${g.stayType}"]`).click();
+  // A Friday package's card shows once a Friday or holiday-eve date is chosen: the regular package it
+  // stands in for is chosen first, and the date makes it the Friday one (shared/rules.js, fridayRules).
+  const regular = REGULAR_OF[g.stayType] ?? g.stayType;
+  await booking.locator(`[data-stay-type="${regular}"]`).click();
   await pickDay(page, g.checkIn);
+  if (regular !== g.stayType) await expect(booking.locator(`[data-stay-type="${g.stayType}"]`)).toHaveAttribute('aria-pressed', 'true');
   if (g.checkOut) await pickDay(page, g.checkOut);
   // The bride day has no overnight guests, so no guest picker.
   if (g.stayType !== 'bride_day') await booking.locator(`[data-adults="${g.adults}"]`).click();

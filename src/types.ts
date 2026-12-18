@@ -61,7 +61,7 @@ export interface FaqItem {
 }
 
 export interface BookingFormState {
-  stayType: 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined';
+  stayType: 'couple' | 'bride_day' | 'bride_night_day' | 'wedding_night' | 'bride_day_wedding_night' | 'bride_combined' | 'bride_friday' | 'bride_friday_wedding_night';
   checkInDate: string;
   checkOutDate: string;
   guestsCount: number;
