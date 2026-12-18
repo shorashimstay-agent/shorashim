@@ -249,3 +249,42 @@ test('alternatives fit as couple footprints: their cleaning may meet a closed zo
   assert.ok(!near.some((a) => a.checkOut === '2027-04-20'), JSON.stringify(near));
   assert.deepEqual(findAlternatives(guestAtNoon, '2027-04-17', 2, '2027-04-01', '2027-05-01', '2027-04-01', 3), near, 'occupied defaults to busy');
 });
+
+// Staging run on b1699fc (G1, O11): a clash is named by the nights it is in, each night owning 15:00
+// to 15:00, so a clash only in the daytime cleaning after a departure is the departing night's.
+import { busySpans as busyOf, occupiedSpans as occupiedOf, spanConflicts as conflictsOf, footprintConflicts as publicConflictsOf } from './rules.js';
+
+test('a clash is named by its nights, 15:00 to 15:00: the daytime cleaning belongs to the night before (G1, O11)', () => {
+  const s = '2027-05-03';
+  const allDay = (start, end) => ({ allDay: true, start, end });
+  // G1: a block of two nights, then a couple from its second night: only that night.
+  const block = allDay(s, addDays(s, 2));
+  const couple = stayFootprint('couple', addDays(s, 1), addDays(s, 3));
+  assert.deepEqual(conflictsOf([block], couple), [addDays(s, 1)]);
+  const W = ['2027-04-01', '2027-07-01'];
+  assert.deepEqual(publicConflictsOf(busyOf([block], ...W), occupiedOf([block], ...W), couple), [addDays(s, 1)], 'the same from the public availability');
+  // O11: a closing of four nights over a one-night stay on its third: only that night.
+  const closing = eventFootprint(allDay(s, addDays(s, 4)));
+  const oneNight = footprintEvent(stayFootprint('couple', addDays(s, 2), addDays(s, 3)));
+  assert.deepEqual(conflictsOf([oneNight], closing), [addDays(s, 2)]);
+  // A couple leaving on the morning another one arrives: no clash; leaving a day later: the shared night.
+  assert.deepEqual(conflictsOf([footprintEvent(stayFootprint('couple', s, addDays(s, 2)))], stayFootprint('couple', addDays(s, 2), addDays(s, 4))), []);
+  assert.deepEqual(conflictsOf([footprintEvent(stayFootprint('couple', s, addDays(s, 3)))], stayFootprint('couple', addDays(s, 2), addDays(s, 4))), [addDays(s, 2)]);
+});
+
+test('clashes with a prep day name the night before it, the prep day\'s own night, or both, as the time says', () => {
+  const D = WED; // 2027-04-14, an ordinary Wednesday
+  const prep = footprintEvent(stayFootprint('bride_day', D, ''));
+  const prevNight = addDays(D, -1);
+  const named = (type, checkIn, checkOut = '') => conflictsOf([prep], stayFootprint(type, checkIn, checkOut));
+  assert.deepEqual(named('couple', prevNight, D), [prevNight], 'a couple on the night before: the hold and the 08:00 start');
+  assert.deepEqual(named('couple', D, addDays(D, 1)), [D], 'a couple on the prep day\'s evening');
+  assert.deepEqual(named('bride_night_day', addDays(D, 1)), [D], 'tomorrow\'s bride arriving at 15:00');
+  assert.deepEqual(named('bride_day', D), [prevNight, D], 'another prep day the same day: its morning and its afternoon');
+  // The prep day as the new stay, against what is stored.
+  const asNew = (type, checkIn, checkOut = '') => conflictsOf([footprintEvent(stayFootprint(type, checkIn, checkOut))], stayFootprint('bride_day', D, ''));
+  assert.deepEqual(asNew('couple', prevNight, D), [prevNight]);
+  assert.deepEqual(asNew('couple', D, addDays(D, 1)), [D]);
+  assert.deepEqual(asNew('wedding_night', prevNight, D), [prevNight], 'a wedding night leaving at 12:00 on the prep day is the night before\'s (was both nights)');
+  assert.deepEqual(asNew('bride_day_wedding_night', prevNight), [prevNight], 'likewise a prep day + wedding night the day before (was both nights)');
+});
