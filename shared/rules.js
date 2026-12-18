@@ -824,8 +824,10 @@ function clashNights(fp, guestHits, closedHits) {
   var set = {};
   var s = toMinutes(fp.start);
   var e = toMinutes(fp.end);
+  // The stay's own nights: from the night its start belongs to, to the last night it sleeps (a 12:00
+  // departure's last night is the one before, not the departure day's).
   var lo = Math.floor((s - CHECK_OUT_MINUTES) / 1440);
-  var hi = Math.max(lo, Math.floor((e - 1 - CHECK_OUT_MINUTES) / 1440));
+  var hi = Math.max(lo, Math.floor((e - 1 - CHECK_IN_MINUTES) / 1440));
   var add = function (a, b, clamp) {
     if (!(a < b)) return;
     nightNumbers(a, b).forEach(function (n) {

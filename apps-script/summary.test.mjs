@@ -96,6 +96,28 @@ test('the summary carries the number and the hours from the rules, and no price 
   assert.equal(props.map.size, 0, 'the pending marker is cleared after sending');
 });
 
+test('the summary of a Friday package: the arrival the day before at 15:00, the Friday departure at 11:00, no price', () => {
+  const sent = [];
+  const props = memoryProps();
+  const ctx = load({
+    MailApp: { sendEmail: (o) => sent.push(o) },
+    PropertiesService: { getScriptProperties: () => props },
+  });
+  ctx.logEvent_ = () => {};
+  const req = { stayType: 'bride_friday', checkIn: '2027-04-16', checkOut: '2027-04-17', start: '2027-04-15', end: '2027-04-17', nights: 1, adults: 2, participants: 4, name: 'דנה', phone: '0521234567', email: 'guest@example.com', estimate: 2650, ref: '1004' };
+  const item = { start: { date: '2027-04-15' }, end: { date: '2027-04-17' }, extendedProperties: { shared: { source: 'console', kind: 'phone' }, private: { request: JSON.stringify(req), ref: '1004' } } };
+  assert.deepEqual({ ...ctx.sendBookingSummary_(item, 'console') }, { ok: true, emailed: true });
+  const body = sent[0].body;
+  assert.match(body, /סוג האירוח: לילה לפני \+ התארגנות בשישי/);
+  assert.match(body, /הגעה: 15\.04\.2027 מ-15:00 \(יום לפני החתונה\)/);
+  assert.match(body, /עזיבה: 16\.04\.2027 עד 11:00 \(יום החתונה\)/);
+  assert.doesNotMatch(body, /₪|2650|2,650/, 'no price');
+  sent.length = 0;
+  const night = { ...req, stayType: 'bride_friday_wedding_night', nights: 2, ref: '1005' };
+  ctx.sendBookingSummary_({ ...item, extendedProperties: { shared: { source: 'console', kind: 'phone' }, private: { request: JSON.stringify(night), ref: '1005' } } }, 'console');
+  assert.match(sent[0].body, /עזיבה: 17\.04\.2027 עד 12:00 \(למחרת החתונה, שני לילות\)/);
+});
+
 test('a failed send says why, clears its marker, and throws nothing', () => {
   const props = memoryProps();
   const ctx = load({
@@ -167,24 +189,6 @@ test('no email, or a decline, sends no summary', () => {
   assert.equal(d.calls.sent, 0);
 });
 
-test('the hours report: the new rules, incl. Friday, against the current spans', () => {
-  const ctx = load();
-  const span = (t, w) => ({ ...ctx.newStaySpan_(t, w, '') });
-  // Wednesday 24.02.2027 (SH-DTSDT's wedding): the combined package now arrives at 15:00.
-  assert.deepEqual(span('bride_combined', '2027-02-24'), { start: '2027-02-23T15:00', end: '2027-02-25T13:00' });
-  assert.deepEqual(span('bride_night_day', '2027-02-24'), { start: '2027-02-23T15:00', end: '2027-02-24T16:00' });
-  assert.deepEqual(span('bride_day', '2027-02-24'), { start: '2027-02-24T08:00', end: '2027-02-24T16:00' });
-  assert.deepEqual(span('bride_day_wedding_night', '2027-02-24'), { start: '2027-02-24T08:00', end: '2027-02-25T13:00' });
-  // Friday 26.02.2027: Thursday 15:00, out Friday 11:00 or Saturday 13:00.
-  assert.deepEqual(span('bride_day', '2027-02-26'), { start: '2027-02-25T15:00', end: '2027-02-26T11:00' });
-  assert.deepEqual(span('bride_night_day', '2027-02-26'), { start: '2027-02-25T15:00', end: '2027-02-26T11:00' });
-  assert.deepEqual(span('bride_day_wedding_night', '2027-02-26'), { start: '2027-02-25T15:00', end: '2027-02-27T13:00' });
-  assert.deepEqual(span('bride_combined', '2027-02-26'), { start: '2027-02-25T15:00', end: '2027-02-27T13:00' });
-  // Couple stays and wedding nights are unchanged.
-  assert.deepEqual({ ...ctx.newStaySpan_('couple', '2027-09-02', '2027-09-03') }, { ...ctx.staySpan('couple', '2027-09-02', '2027-09-03') });
-  assert.deepEqual({ ...ctx.newStaySpan_('wedding_night', '2027-02-26', '2027-02-27') }, { ...ctx.staySpan('wedding_night', '2027-02-26', '2027-02-27') });
-});
-
 /** decideOnce_ against an approval whose booking already exists (the earlier try failed mid-way). */
 function retryHarness() {
   const ctx = load({ LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) } });
@@ -240,37 +244,6 @@ test('looking a booking up by number: the index first, then only the stay\'s own
   assert.deepEqual([to.getFullYear(), to.getMonth() + 1, to.getDate()], [2027, 9, 4], 'a day after it');
   assert.equal(ctx.findBookingByRef_('SH-ZZZZZ', '', ''), null, 'no dates: the index only');
   assert.equal(listed.length, 2);
-});
-
-test('the hours report runs over the calendars: what changes, and a pair that would clash', () => {
-  const ctx = load();
-  ctx.today_ = () => '2026-12-16';
-  const ev = (cal, start, end, req, extra = {}) => ({ cal, iCalUID: `${cal}-${start}`, start: { date: start }, end: { date: end }, extendedProperties: { shared: { ...extra }, private: req ? { request: JSON.stringify(req) } : {} } });
-  const combined = ev('bookings', '2027-02-23', '2027-02-25', { stayType: 'bride_combined', checkIn: '2027-02-24', checkOut: '2027-02-25', ref: 'SH-DTSDT' }, { source: 'website' });
-  const couple = ev('bookings', '2027-09-02', '2027-09-03', { stayType: 'couple', checkIn: '2027-09-02', checkOut: '2027-09-03', ref: 'SH-QAEZ4' }, { source: 'website' });
-  // A prep day on Monday 1.3 and a night-before arrival the same day for Tuesday's wedding: fine at
-  // 17:30 today, a clash at 15:00 under the new rules.
-  const prep = ev('bookings', '2027-02-28', '2027-03-02', { stayType: 'bride_day', checkIn: '2027-03-01', checkOut: '2027-03-02', ref: '1020' }, { source: 'console', kind: 'phone' });
-  const next = ev('requests', '2027-03-01', '2027-03-03', { stayType: 'bride_night_day', checkIn: '2027-03-02', checkOut: '2027-03-03', ref: '1021' }, { status: 'pending', createdAt: new Date().toISOString() });
-  const expired = ev('requests', '2027-04-01', '2027-04-02', { stayType: 'couple', checkIn: '2027-04-01', checkOut: '2027-04-02', ref: '1022' }, { status: 'expired' });
-  const channel = ev('channels', '2027-05-01', '2027-05-03', null);
-  const seen = [];
-  ctx.listEvents_ = (keys, from, to) => {
-    seen.push([from, to]);
-    return { bookings: [combined, couple, prep], requests: [next, expired], channels: [channel] };
-  };
-  const r = ctx.hoursReport_();
-  assert.equal(typeof seen[0][0].toISOString, 'function', 'real dates for the calendar read');
-  assert.equal(r.ok, true);
-  assert.equal(r.rows.length, 5, 'the expired request is left out');
-  const byRef = Object.fromEntries(r.rows.map((x) => [x.ref || x.calendar, x]));
-  assert.deepEqual({ ...byRef['SH-DTSDT'].now }, { start: '2027-02-23T15:30', end: '2027-02-25T13:00' });
-  assert.deepEqual({ ...byRef['SH-DTSDT'].next }, { start: '2027-02-23T15:00', end: '2027-02-25T13:00' });
-  assert.equal(byRef['SH-DTSDT'].changes, true);
-  assert.equal(byRef['SH-QAEZ4'].changes, false);
-  assert.equal(byRef['1021'].changes, true);
-  assert.deepEqual([...r.changed.map((x) => x.ref)].sort(), ['1021', 'SH-DTSDT']);
-  assert.deepEqual([...r.clashes].map((p) => [...p].sort()), [['1020', '1021']]);
 });
 
 test('the booking an approval writes keeps the guest data private; the invited guest sees only its source', () => {
@@ -429,7 +402,7 @@ test('the summary uses the event\'s current dates; a moved bride package is not 
   // Extended after its range (the console's extra nights): accepted, with the real departure.
   const extended = { start: { date: '2027-06-08' }, end: { date: '2027-06-12' }, extendedProperties: { private: { request: JSON.stringify(bride) } } };
   assert.equal(ctx.sendBookingSummary_(extended, 'console').emailed, true);
-  assert.match(sent[sent.length - 1].body, /עזיבה: 12\.06\.2027 עד 13:00 \(4 לילות\)/);
+  assert.match(sent[sent.length - 1].body, /עזיבה: 12\.06\.2027 עד 12:00 \(4 לילות\)/);
 });
 
 test('a decline that finished a half-done approval is logged as the approval, and the mirrors refresh', () => {
@@ -442,22 +415,6 @@ test('a decline that finished a half-done approval is logged as the approval, an
   assert.equal(r.error, 'already_approved');
   assert.deepEqual(logged.map((x) => [...x]), [['request.approved', 'finished on a decline']]);
   assert.equal(refreshed, 1);
-});
-
-test('the hours report reads a moved couple stay by its event dates, and skips a lapsed hold', () => {
-  const ctx = load();
-  ctx.today_ = () => '2026-12-16';
-  const ev = (cal, start, end, req, extra = {}) => ({ iCalUID: `${cal}-${start}`, start: { date: start }, end: { date: end }, extendedProperties: { shared: { ...extra }, private: req ? { request: JSON.stringify(req) } : {} } });
-  // Booked for 10-12.3, moved in Google Calendar to 28.2-1.3, the night before a prep day on 1.3.
-  const moved = ev('bookings', '2027-02-28', '2027-03-01', { stayType: 'couple', checkIn: '2027-03-10', checkOut: '2027-03-12', ref: '1040' }, { source: 'website' });
-  const prep = ev('bookings', '2027-02-28', '2027-03-02', { stayType: 'bride_day', checkIn: '2027-03-01', checkOut: '2027-03-02', ref: '1041' }, { source: 'website' });
-  const lapsed = ev('requests', '2027-04-01', '2027-04-02', { stayType: 'couple', checkIn: '2027-04-01', checkOut: '2027-04-02', ref: '1042' }, { status: 'pending', createdAt: '2026-12-01T10:00:00Z' });
-  ctx.listEvents_ = () => ({ bookings: [moved, prep], requests: [lapsed], channels: [] });
-  const r = ctx.hoursReport_();
-  assert.deepEqual([...r.rows.map((x) => x.ref)], ['1040', '1041']);
-  assert.deepEqual({ ...r.rows[0].next }, { start: '2027-02-28T15:00', end: '2027-03-01T11:00' });
-  assert.deepEqual([...r.overlapping].map((p) => [...p].sort()), [['1040', '1041']], 'the overlap on the moved dates is found (it exists today already)');
-  assert.equal(r.clashes.length, 0, 'and is not blamed on the new hours');
 });
 
 test('a retry with a different agreed price keeps the first one and says so', () => {

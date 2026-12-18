@@ -1000,3 +1000,11 @@ test('in fix-only mode, a save that fixes one problem but adds another is refuse
   assert.equal(res.error, 'fix_first');
   assert.ok(res.problems.some((p) => p.includes('סותרים') && p.includes('״חגים״')), JSON.stringify(res.problems));
 });
+
+test('the price notices name the Friday package a row also prices', () => {
+  const e = env();
+  const lines = [...e.ctx.describeChanges_({ rows: [['bride_night_day', 'x', 2650], ['bride_day', 'x', 1850]] }, { rows: [['bride_night_day', 'x', 2700], ['bride_day', 'x', 1900]] })];
+  assert.equal(lines[0], 'לילה לפני + יום כלה (מתמחר גם את לילה לפני + התארגנות בשישי): x · 2650 ← x · 2700');
+  assert.equal(lines[1], 'יום כלה: x · 1850 ← x · 1900');
+  assert.match(e.ctx.priceKeyNameWithFriday_('bride_combined'), /מתמחר גם את לילה לפני \+ התארגנות בשישי \+ ליל כלולות/);
+});

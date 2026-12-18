@@ -142,9 +142,9 @@ test('z8r3fe7ecm: a one-night bride booking + a free night + a manual service: t
   const card = h.ctx.getBooking_('1002').booking;
   assert.deepEqual([card.ref, card.nights, card.priceNow, card.priceAgreed, card.extraNights], ['1002', 2, 4100, true, 1], 'reopened under the same number');
   assert.equal(r.hash, card.hash, 'the answer carries the new hash');
-  assert.match(ev.description, /עזיבה: 11\.03\.2027 עד 13:00 \(2 לילות\)/);
+  assert.match(ev.description, /עזיבה: 11\.03\.2027 עד 12:00 \(2 לילות\)/);
   assert.doesNotMatch(ev.description + ev.summary, /₪|ארוחת בוקר|4,100|4100/, 'no price and no services where the guest reads');
-  assert.match(decodeURIComponent(r.whatsapp.split('?text=')[1]), /^שלום כלה בדיקה, עדכנו את פרטי ההזמנה שלכם בשורשים \(יום התארגנות \+ ליל כלולות, חתונה 09\.03\.2027 · הגעה 09\.03\.2027 08:00 · יציאה 11\.03\.2027 עד 13:00\)\. מחכים לכם!$/);
+  assert.match(decodeURIComponent(r.whatsapp.split('?text=')[1]), /^שלום כלה בדיקה, עדכנו את פרטי ההזמנה שלכם בשורשים \(יום התארגנות \+ ליל כלולות, חתונה 09\.03\.2027 · הגעה 09\.03\.2027 08:00 · יציאה 11\.03\.2027 עד 12:00\)\. מחכים לכם!$/);
 });
 
 test('the price list is read before the lock, the lock is taken once, and the summary goes out after it, from the PATCHed event', () => {
@@ -202,21 +202,28 @@ test('availability only on a span change; this booking and overlaps that exist t
   assert.equal(edit(h2, 'b1', { checkIn: '2027-03-08' }).ok, true);
 });
 
-test('the combined switch: an arrival only the earlier hour blocks has its own reason; in progress the start is kept', () => {
-  // Another bride's prep day on 8.3 (08:00–16:00): a night before + prep day for 9.3 (17:30) fits after it.
+test('the combined switch: both arrive at 15:00, so it has no reason of its own; a new clash refuses it; in progress the start is kept', () => {
+  // Another bride's prep day on 8.3 (08:00–16:00) and a night before + prep day for 9.3, from 15:00 on
+  // 8.3: an overlap that exists already (booked under the old hours). The switch to the combined
+  // package arrives at the same hour, so it adds no clash there and is not refused for it.
   const prep = booking('p1', bride('bride_day', { checkIn: '2027-03-08', checkOut: '2027-03-09', start: '2027-03-07', end: '2027-03-09', ref: '1095', name: 'אחרת' }), ['2027-03-07', '2027-03-09']);
   const h = harness({ events: [booking('b1', bride('bride_night_day', { estimate: 2650 }), ['2027-03-08', '2027-03-10'])], others: [prep] });
   const r = edit(h, 'b1', { stayType: 'bride_combined', manualPrice: 3500, manualChoice: 'typed' });
-  assert.equal(r.error, 'unavailable');
-  assert.equal(r.reason, 'combined_arrival', 'the combined package can\'t start after a prep day');
-  // Running (the guest arrived at 17:30 on 8.3): the switch is allowed, the past part is not checked.
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.reason, undefined, 'no combined_arrival reason any more');
+  // A prep day on 10.3, the morning after the wedding night the switch adds: refused, nights only.
+  const next = booking('p2', bride('bride_day', { checkIn: '2027-03-10', checkOut: '2027-03-11', start: '2027-03-09', end: '2027-03-11', ref: '1096', name: 'אחרת' }), ['2027-03-09', '2027-03-11']);
+  const h2 = harness({ events: [booking('b1', bride('bride_night_day', { estimate: 2650 }), ['2027-03-08', '2027-03-10'])], others: [next] });
+  const refused = edit(h2, 'b1', { stayType: 'bride_combined', manualPrice: 3500, manualChoice: 'typed' });
+  assert.deepEqual([refused.error, refused.reason], ['unavailable', undefined]);
+  // Running (the guest arrived at 15:00 on 8.3): the switch is allowed, the past part is not checked.
   const live = harness({ events: [booking('b1', bride('bride_night_day', { estimate: 2650 }), ['2027-03-08', '2027-03-10'])], others: [prep], now: '2027-03-08T20:00', today: '2027-03-08' });
   const ok = edit(live, 'b1', { stayType: 'bride_combined', manualPrice: 3500, manualChoice: 'typed' });
   assert.equal(ok.ok, true, JSON.stringify(ok));
   const req = JSON.parse(live.event('b1').extendedProperties.private.request);
   assert.deepEqual([req.stayType, req.switchedAfterStart], ['bride_combined', true]);
-  assert.match(live.event('b1').description, /הגעה: 08\.03\.2027 מ-17:30/, 'the texts keep the 17:30 arrival');
-  assert.equal(live.ctx.storedSpan(req, '2027-03-08', '2027-03-10').start, '2027-03-08T15:30', 'the stored span is the combined one (in the past)');
+  assert.match(live.event('b1').description, /הגעה: 08\.03\.2027 מ-15:00/, 'the texts keep the arrival');
+  assert.equal(live.ctx.storedSpan(req, '2027-03-08', '2027-03-10').start, '2027-03-08T15:00', 'the stored span is the combined one (in the past)');
 });
 
 test('a name-only edit on a moved couple stay and a moved bride package: dates untouched, every text from the event', () => {
@@ -258,8 +265,8 @@ test('read-only shapes: a stay change is refused; other edits keep the descripti
   edit(h, 's3', { name: 'שם' });
   assert.equal(h.seen.patches.at(-1).body.description, undefined, 'shortened: the description is kept');
   const r = edit(h, 's2', { name: 'שם' });
-  assert.match(h.seen.patches.at(-1).body.description, /עזיבה: 11\.03\.2027 עד 13:00 \(2 לילות\)/, 'a stretched prep day: the event\'s end at 13:00');
-  assert.match(decodeURIComponent(r.whatsapp), /יציאה 11\.03\.2027 עד 13:00/);
+  assert.match(h.seen.patches.at(-1).body.description, /עזיבה: 11\.03\.2027 עד 12:00 \(2 לילות\)/, 'a stretched prep day: the event\'s end at 12:00');
+  assert.match(decodeURIComponent(r.whatsapp), /יציאה 11\.03\.2027 עד 12:00/);
 });
 
 test('not editable: an event made in Google Calendar, a recurring one, a closing', () => {
@@ -518,7 +525,7 @@ test('cancelling: the fee and the log\'s price cell come from the price now (agr
   assert.equal(r.estimated, false);
   assert.equal(rows[0][9], "'₪3,600 (מוסכם, הנחה 10%)", 'as text (text_)');
   assert.equal(rows[0][8], 2, 'the nights include the extra night');
-  assert.match(decodeURIComponent(r.whatsapp), /יציאה 11\.03\.2027 עד 13:00/);
+  assert.match(decodeURIComponent(r.whatsapp), /יציאה 11\.03\.2027 עד 12:00/);
   assert.equal(h.ctx.cancelPriceCell_({ amount: 2100, agreed: false }, null), '₪2,100 (הערכה)');
   assert.equal(h.ctx.cancelPriceCell_({ amount: null, agreed: false }, null), '');
 });
@@ -529,9 +536,9 @@ test('the readers count derived nights; the list shows the price now and the ori
   assert.equal(h.ctx.stayedNights_(req, { start: '2027-03-08', end: '2027-03-12', nights: 4 }), 4);
   assert.equal(h.ctx.stayedNights_(bride('bride_day'), { start: '2027-03-08', end: '2027-03-11', nights: 3 }), 2, 'a stretched prep day: the wedding night and the next');
   const lines = h.ctx.stayLines_(req, { start: '2027-03-08', end: '2027-03-12' });
-  assert.ok(lines.includes('עזיבה: 12.03.2027 עד 13:00 (4 לילות)'), lines.join(' | '));
-  assert.ok(h.ctx.stayLines_(req).includes('עזיבה: 10.03.2027 עד 13:00 (למחרת החתונה, שני לילות)'), 'without a range: the request\'s own dates');
-  assert.equal(h.ctx.stayDatesShort_(req, { start: '2027-03-08', end: '2027-03-12' }), 'חתונה 09.03.2027 · הגעה 08.03.2027 15:30 · יציאה 12.03.2027 עד 13:00');
+  assert.ok(lines.includes('עזיבה: 12.03.2027 עד 12:00 (4 לילות)'), lines.join(' | '));
+  assert.ok(h.ctx.stayLines_(req).includes('עזיבה: 10.03.2027 עד 12:00 (למחרת החתונה, שני לילות)'), 'without a range: the request\'s own dates');
+  assert.equal(h.ctx.stayDatesShort_(req, { start: '2027-03-08', end: '2027-03-12' }), 'חתונה 09.03.2027 · הגעה 08.03.2027 15:00 · יציאה 12.03.2027 עד 12:00');
 });
 
 test('the console routes the edit ops: the preview read-only, the edits once per requestId', () => {
@@ -717,4 +724,17 @@ test('an address set back to one invited before, whose invitation then fails, is
   const retry = harness({ events: [clone(back.event('b1'))] });
   assert.equal(edit(retry, 'b1', {}).invited, true, 'not taken for invited because it was once');
   assert.deepEqual(retry.event('b1').attendees, [{ email: 'a@example.com' }]);
+});
+
+test('edit conflicts are footprints: a running stay drops the closed zones already past and clips the rest to now', () => {
+  const h = harness();
+  // A guest on the evening before a prep day: it meets only the prep day's hold (16:00 to 08:00).
+  h.ctx.blockingEvents_ = () => [{ allDay: false, start: '2027-03-08T17:00', end: '2027-03-08T18:00' }];
+  const old = { start: '2027-03-09T08:00', end: '2027-03-09T16:00', closed: [] };
+  const next = { start: '2027-03-09T08:00', end: '2027-03-10T12:00', closed: [{ start: '2027-03-08T16:00', end: '2027-03-09T08:00' }, { start: '2027-03-10T12:00', end: '2027-03-10T15:00' }] };
+  assert.deepEqual([...h.ctx.editConflicts_(old, next, 'b1', '2027-03-01T10:00', false).nights], ['2027-03-08'], 'before the stay: the hold counts');
+  assert.deepEqual([...h.ctx.editConflicts_(old, next, 'b1', '2027-03-09T10:00', false).nights], [], 'running: the hold is past');
+  // A guest at 13:00 on the departure day meets the cleaning, which is still ahead.
+  h.ctx.blockingEvents_ = () => [{ allDay: false, start: '2027-03-10T13:00', end: '2027-03-10T14:00' }];
+  assert.deepEqual([...h.ctx.editConflicts_(old, next, 'b1', '2027-03-09T10:00', false).nights], ['2027-03-09']);
 });

@@ -136,6 +136,9 @@ function editPlan_(cur, args, list) {
     attendeesMatch: !newEmail || invitedEmailOf_(cur.props) === undefined || invitedEmailOf_(cur.props) === newEmail.toLowerCase(),
     oldSpan: storedSpan(cur.req, cur.range.start, cur.range.end),
     newSpan: storedSpan(req, v.range.start, v.range.end),
+    // What each occupies (the guest span and its closed zones), for the availability check.
+    oldFp: storedFootprint(cur.req, cur.range.start, cur.range.end),
+    newFp: storedFootprint(req, v.range.start, v.range.end),
   };
   plan.spanChanged = plan.oldSpan.start !== plan.newSpan.start || plan.oldSpan.end !== plan.newSpan.end;
   if (!price.ok) {
@@ -260,42 +263,48 @@ function inviteGuest_(item, email, oldEmail) {
 }
 
 /**
- * The nights an edited stay would newly clash in: the new span (from now, for a stay already
- * running) against everything that blocks, this booking left out, less the nights the old span
- * already clashed in (an overlap that exists today is not held against the edit). One calendar read.
- * Used by updateBooking_ (under the lock, expiring stale holds) and checkEdit_ (read-only).
+ * The nights an edited stay would newly clash in: the new footprint (from now, for a stay already
+ * running: its guest span and its closed zones clipped to now) against everything that blocks, this
+ * booking left out, less the nights the old footprint already clashed in (an overlap that exists today
+ * is not held against the edit). One calendar read. Used by updateBooking_ (under the lock, expiring
+ * stale holds) and checkEdit_ (read-only).
  */
-function editConflicts_(oldSpan, newSpan, excludeId, nowLocal, expireStale) {
-  var from = [oldSpan.start, newSpan.start].sort()[0].slice(0, 10);
-  var to = addDays([oldSpan.end, newSpan.end].sort()[1].slice(0, 10), 1);
+function editConflicts_(oldFp, newFp, excludeId, nowLocal, expireStale) {
+  var edges = [oldFp, newFp].reduce(function (all, fp) {
+    return all.concat([fp.start, fp.end], (fp.closed || []).map(function (c) { return c.start; }), (fp.closed || []).map(function (c) { return c.end; }));
+  }, []).sort();
+  var from = edges[0].slice(0, 10);
+  var to = addDays(edges[edges.length - 1].slice(0, 10), 1);
   var events = blockingEvents_(from, to, { excludeId: excludeId, expireStale: !!expireStale });
   var before = {};
-  spanConflicts(events, oldSpan).forEach(function (n) {
+  spanConflicts(events, oldFp).forEach(function (n) {
     before[n] = true;
   });
-  var check = newSpan.start < nowLocal && nowLocal < newSpan.end ? { start: nowLocal, end: newSpan.end } : newSpan;
+  var check = newFp;
+  if (newFp.start < nowLocal && nowLocal < newFp.end) {
+    check = {
+      start: nowLocal,
+      end: newFp.end,
+      closed: (newFp.closed || [])
+        .filter(function (c) {
+          return c.end > nowLocal;
+        })
+        .map(function (c) {
+          return { start: c.start < nowLocal ? nowLocal : c.start, end: c.end };
+        }),
+    };
+  }
   var out = spanConflicts(events, check).filter(function (n) {
     return !before[n];
   });
   return { nights: out, events: events, before: before };
 }
 
-/**
- * The availability answer for an edit, with its own reason when only the combined package's earlier
- * arrival (15:30 instead of 17:30) clashes: another bride's prep day that afternoon.
- */
+/** The availability answer for an edit: null when the new stay fits, else the nights it clashes in. */
 function editAvailability_(cur, plan, expireStale) {
-  var found = editConflicts_(plan.oldSpan, plan.newSpan, cur.item.iCalUID, plan.nowLocal, expireStale);
+  var found = editConflicts_(plan.oldFp, plan.newFp, cur.item.iCalUID, plan.nowLocal, expireStale);
   if (!found.nights.length) return null;
-  var out = { ok: false, error: 'unavailable', nights: found.nights };
-  if (cur.req.stayType === 'bride_night_day' && plan.req.stayType === 'bride_combined') {
-    var later = { start: addDays(plan.req.checkIn, -1) + 'T' + NIGHT_BEFORE_CHECK_IN, end: plan.newSpan.end };
-    var still = spanConflicts(found.events, later).filter(function (n) {
-      return !found.before[n];
-    });
-    if (!still.length) out.reason = 'combined_arrival';
-  }
-  return out;
+  return { ok: false, error: 'unavailable', nights: found.nights };
 }
 
 /** The WhatsApp text offered after an edit: the updated facts and a friendly line, nothing else. */
