@@ -893,11 +893,12 @@ test('the edit form on a Friday wedding: the night before is checked and fixed, 
   // Without the wedding night: the Friday package, priced as the night before + prep day.
   await form.getByLabel('ליל החתונה (לילה אחרי ההתארגנות)').uncheck();
   await expect(before).toBeChecked();
+  // The live check (debounced) asks for the Friday package before anything is saved.
+  await expect.poll(() => calls.some((c) => c.op === 'checkEdit' && c.args.changes.stayType === 'bride_friday'), { message: 'the live check asked for the Friday package' }).toBe(true);
   await form.getByRole('button', { name: 'שמירת השינויים' }).click();
   await expect(card.locator('#edit-result')).toContainText('השינויים נשמרו');
   const save = calls.find((c) => c.op === 'updateBooking')!;
   expect(save.args.changes).toMatchObject({ stayType: 'bride_friday', checkIn: '2027-03-12', extraNights: 0 });
-  expect(calls.some((c) => c.op === 'checkEdit' && c.args.changes.stayType === 'bride_friday'), 'the live check asked for the Friday package').toBe(true);
 });
 
 test('the edit form: a Friday package moved to an ordinary day becomes its regular counterpart; an older regular Friday booking keeps its type', async ({ page }) => {
