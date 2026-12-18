@@ -34,8 +34,10 @@ export function DatePicker({ form, className }: { form: BookingForm; className?:
     >
       <AvailabilityCalendar
         stayType={form.stayType}
+        baseStayType={form.baseStayType}
         blocked={form.blocked}
         busy={form.busy}
+        occupied={form.occupied}
         windowEnd={form.windowEnd}
         checkIn={form.checkIn}
         checkOut={form.checkOut}

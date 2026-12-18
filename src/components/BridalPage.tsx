@@ -4,7 +4,7 @@ import type { GalleryItem } from '../types';
 import { IMAGES } from '../data/shorashimData';
 import BookingSection from './BookingSection';
 import type { StayType } from '../data/booking';
-import { COMBINED_CHECK_IN, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, PREP_FRIDAY_START, PREP_GUEST_END, PREP_START, WEDDING_NIGHT_CHECK_OUT } from '../lib/stay';
+import { COMBINED_CHECK_IN, FRIDAY_CHECK_OUT, MAX_ADULTS, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_CHECK_IN, PREP_END, PREP_START, WEDDING_NIGHT_CHECK_OUT } from '../lib/stay';
 
 const bridalPhotos: GalleryItem[] = [
   { id: 'living-room', image: IMAGES.living_room, title: 'הסלון', description: 'ספה בהירה, שולחן עץ וסלים קלועים', category: 'house', categoryLabel: 'הבית' },
@@ -35,7 +35,7 @@ export default function BridalPage({ stayType, onStayTypeChange }: { stayType: S
 
     <section className="bridal-editorial-section bridal-practical"><h2 className="font-serif">כמה דברים שכדאי לדעת מראש</h2><div>
       <details><summary>כמה אנשים יכולים להיות איתי?</summary><p>עד {MAX_DAY_PARTICIPANTS} משתתפים בסך הכול בזמן ההתארגנות, כולל הכלה, המלוות ואנשי המקצוע. במסלולים עם לינה (לילה לפני + יום כלה, יום התארגנות + ליל כלולות, המסלול המשולב) אפשר לארח עד {MAX_ADULTS} מבוגרים ללינה.</p></details>
-      <details><summary>מתי מגיעים ומתי יוצאים?</summary><p>יום התארגנות בלבד: {PREP_START}–{PREP_GUEST_END}. במסלול לילה לפני ויום התארגנות: כניסה ב־{NIGHT_BEFORE_CHECK_IN} ביום שלפני ויציאה ב־{PREP_GUEST_END} ביום האירוע. ביום התארגנות + ליל כלולות: כניסה ב־{PREP_START} ביום החתונה ויציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה. במסלול המשולב: כניסה ב־{COMBINED_CHECK_IN} ביום שלפני החתונה ויציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה, שני לילות. ביום שישי אפשר להתחיל את ההתארגנות גם ב־{PREP_FRIDAY_START}, בתיאום.</p></details>
+      <details><summary>מתי מגיעים ומתי יוצאים?</summary><p>יום התארגנות בלבד: {PREP_START}–{PREP_END}. במסלול לילה לפני ויום התארגנות: כניסה ב־{NIGHT_BEFORE_CHECK_IN} ביום שלפני ויציאה ב־{PREP_END} ביום האירוע. ביום התארגנות + ליל כלולות: כניסה ב־{PREP_START} ביום החתונה ויציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה. במסלול המשולב: כניסה ב־{COMBINED_CHECK_IN} ביום שלפני החתונה ויציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה, שני לילות. בחתונה ביום שישי או בערב חג הלינה בלילה שלפני היא חלק מהמסלול: כניסה ב־{NIGHT_BEFORE_CHECK_IN} ביום שלפני ויציאה ב־{FRIDAY_CHECK_OUT} ביום החתונה, או עם ליל כלולות, יציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה. בימים אלה אין מסלול של יום התארגנות בלבד.</p></details>
       <details><summary>אפשר גם לחזור אחרי החתונה?</summary><p>כן. במסלול יום התארגנות + ליל כלולות מגיעים ב־{PREP_START} ביום החתונה, מתארגנים וחוזרים ללינה אחרי האירוע, לילה אחד. היציאה עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה. עד {MAX_ADULTS} מבוגרים ללינה ועד {MAX_DAY_PARTICIPANTS} משתתפים בהתארגנות. במסלול המשולב מגיעים כבר ב־{COMBINED_CHECK_IN} ביום שלפני החתונה, לנים שני לילות ויוצאים עד {WEDDING_NIGHT_CHECK_OUT} למחרת החתונה. אפשר לבחור את המסלולים בטופס ההזמנה.</p></details>
       <details><summary>מה לגבי גישה וחניה?</summary><p>הסוויטה במפלס הקרקע והעלייה לגג במדרגות. יש מקום חניה פרטי אחד בתוך המשק, ורכבים נוספים חונים בחניון הציבורי ברחוב יעבץ. לבירור התאמות גישה ולתיאום ההגעה, פנו למארחים לפני ההזמנה.</p></details>
       <details><summary>שליחת הפרטים מאשרת את ההזמנה?</summary><p>לא. זו בקשת הזמנה, וההזמנה כפופה לאישור זמינות. נחזור אליכם לאישור סופי ולתיאום האירוח.</p></details>

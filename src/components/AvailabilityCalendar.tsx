@@ -5,6 +5,7 @@ import {
   MAX_NIGHTS,
   addDays,
   daysBetween,
+  fridayPackageOf,
   fromISODate,
   isWeddingStay,
   israelToday,
@@ -16,11 +17,16 @@ import {
 } from '../lib/stay';
 
 interface AvailabilityCalendarProps {
+  /** The package booked for the chosen date (it highlights the guest's days). */
   stayType: StayType;
+  /** The guest's choice in its regular form: each wedding date is tested with that date's package (fridayPackageOf). */
+  baseStayType?: StayType;
   /** Nights that are taken; empty while availability is unknown. */
   blocked: Set<string>;
-  /** The time taken (shared/rules.js, "Spans"), which tells whether a package fits a date. */
+  /** The time no new guest may be in (shared/rules.js, "Spans and footprints"). */
   busy: Span[];
+  /** The time guests are in; a stay's closed zones may overlap anything else. */
+  occupied: Span[];
   /** Exclusive end of the window the availability covers. */
   windowEnd?: string;
   checkIn: string;
@@ -32,11 +38,14 @@ interface AvailabilityCalendarProps {
 
 /**
  * Date picker that only allows stays that fit. Regular stays pick check-in then check-out, and a
- * check-out may fall on a day whose night is taken. Wedding stays pick the wedding date. A choice
- * fits when the stay's span (staySpan: its hours, not just its nights) overlaps no busy time.
+ * check-out may fall on a day whose night is taken. Wedding stays pick the wedding date, each with
+ * the package that suits it (a Friday or holiday eve books the Friday package). A choice fits when
+ * the stay's footprint fits (stayFits: its hours and closed zones, not just its nights).
  */
-export default function AvailabilityCalendar({ stayType, blocked, busy, windowEnd, checkIn, checkOut, onChange, tooShort }: AvailabilityCalendarProps) {
+export default function AvailabilityCalendar({ stayType, baseStayType, blocked, busy, occupied, windowEnd, checkIn, checkOut, onChange, tooShort }: AvailabilityCalendarProps) {
   const wedding = isWeddingStay(stayType);
+  const taken_ = { busy, occupied };
+  const typeOn = (d: string) => (wedding ? fridayPackageOf(baseStayType ?? stayType, d) : stayType);
   const today = israelToday();
   const firstDate = wedding ? addDays(today, 1) : today;
   const lastNight = windowEnd ? addDays(windowEnd, -1) : addDays(today, 365);
@@ -45,14 +54,14 @@ export default function AvailabilityCalendar({ stayType, blocked, busy, windowEn
   const isDisabled = (date: Date) => {
     const d = toISODate(date);
     if (d < firstDate) return true;
-    if (wedding) return d > lastNight || !stayFits(busy, stayType, d, '');
+    if (wedding) return d > lastNight || !stayFits(taken_, typeOn(d), d, '');
     if (pickingCheckOut && d > checkIn) {
-      return d > addDays(lastNight, 1) || daysBetween(checkIn, d) > MAX_NIGHTS || !stayFits(busy, stayType, checkIn, d) || Boolean(tooShort?.(checkIn, d));
+      return d > addDays(lastNight, 1) || daysBetween(checkIn, d) > MAX_NIGHTS || !stayFits(taken_, stayType, checkIn, d) || Boolean(tooShort?.(checkIn, d));
     }
-    return d > lastNight || !stayFits(busy, stayType, d, addDays(d, 1));
+    return d > lastNight || !stayFits(taken_, stayType, d, addDays(d, 1));
   };
   // Taken for this package: a wedding date it does not fit, or a night a stay cannot start on.
-  const taken = (d: string) => (wedding ? d <= lastNight && d >= firstDate && !stayFits(busy, stayType, d, '') : blocked.has(d));
+  const taken = (d: string) => (wedding ? d <= lastNight && d >= firstDate && !stayFits(taken_, typeOn(d), d, '') : blocked.has(d));
 
   const handleDayClick = (date: Date, modifiers: Modifiers) => {
     if (modifiers.disabled) return;
@@ -65,7 +74,7 @@ export default function AvailabilityCalendar({ stayType, blocked, busy, windowEn
   const range = checkIn
     ? stayType === 'bride_day'
       ? { start: checkIn, end: checkIn }
-      : stayType === 'bride_night_day'
+      : stayType === 'bride_night_day' || stayType === 'bride_friday'
         ? { start: addDays(checkIn, -1), end: checkIn }
         : stayType === 'bride_day_wedding_night'
           ? { start: checkIn, end: addDays(checkIn, 1) }

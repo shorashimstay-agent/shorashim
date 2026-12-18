@@ -1,26 +1,11 @@
 import { AVAILABILITY_SNAPSHOT_URL, BOOKING_API_URL } from '../data/bookingConfig';
 import { parseCsv } from './csv';
-import { getPricesVersion, parseSpans, spansOfNights, stayRange, type Span, type StayType } from './stay';
+import { getPricesVersion, stayRange, type StayType } from './stay';
+import { availabilityFromJson, availabilityFromRow, DATE_RE, type Availability } from './availabilityData';
+
+export type { Availability } from './availabilityData';
 
 export const bookingApiEnabled = Boolean(BOOKING_API_URL);
-
-export interface Availability {
-  /** First date covered (today in Israel). */
-  from: string;
-  /** Exclusive end of the covered window. */
-  to: string;
-  /** Nights a couple stay cannot take. */
-  blocked: Set<string>;
-  /** The time taken, sorted: which packages fit a date (shared/rules.js, "Spans"). */
-  busy: Span[];
-}
-
-/** An answer's busy spans; from a backend that sends none, the taken nights as couple stays. */
-function busyOf(spans: unknown, blocked: Set<string>): Span[] {
-  if (Array.isArray(spans)) return spans.filter((sp) => sp && typeof sp.start === 'string' && typeof sp.end === 'string');
-  if (typeof spans === 'string' && spans) return parseSpans(spans);
-  return spansOfNights(blocked);
-}
 
 interface RetryPolicy {
   attempts: number;
@@ -76,24 +61,17 @@ async function callApi(isExpected: (data: any) => boolean, policy: RetryPolicy, 
   throw lastError;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const SNAPSHOT_MAX_AGE_MS = 30 * 60 * 1000;
-
 /**
  * The published זמינות לאתר tab, which the backend rewrites on every calendar change:
- * a header row, then from, to, generatedAt, the comma-separated blocked nights and the busy spans.
+ * a header row, then from, to, generatedAt, the comma-separated blocked nights, the busy spans and
+ * the occupied spans.
  */
 async function fetchSnapshot(): Promise<Availability> {
   const res = await fetchWithTimeout(AVAILABILITY_SNAPSHOT_URL, { cache: 'no-store' }, 8000);
   if (!res.ok) throw new Error(`snapshot ${res.status}`);
   const row = parseCsv(await res.text()).find((cells) => DATE_RE.test(cells[0] ?? ''));
   if (!row) throw new Error('snapshot unreadable');
-  const [from, to, generatedAt, blockedText = '', busyText] = row;
-  if (!DATE_RE.test(to)) throw new Error('snapshot unreadable');
-  if (!(Date.now() - Date.parse(generatedAt) < SNAPSHOT_MAX_AGE_MS)) throw new Error('snapshot stale');
-  const blocked = new Set(blockedText.split(',').filter((d) => DATE_RE.test(d)));
-  // A snapshot written before the spans has no busy column; its nights stand in for them.
-  return { from, to, blocked, busy: busyOf(busyText === undefined ? undefined : busyText, blocked) };
+  return availabilityFromRow(row, Date.now());
 }
 
 export async function fetchAvailability(): Promise<Availability> {
@@ -106,12 +84,13 @@ export async function fetchAvailability(): Promise<Availability> {
   }
   const data = await callApi((d) => (d?.ok === true && Array.isArray(d.blocked)) || d?.ok === false, READ_POLICY, undefined, '?action=availability');
   if (!data.ok) throw new Error(data.error);
-  const blocked = new Set<string>(data.blocked);
-  return { from: data.from, to: data.to, blocked, busy: busyOf(data.busy, blocked) };
+  return availabilityFromJson(data);
 }
 
 export interface DatesCheck {
   free: boolean;
+  /** Not free because the package does not suit the wedding date ('friday_package' or 'not_friday'). */
+  reason?: string;
   /** Taken nights within the requested range. */
   conflicts: string[];
   /** The window the answer covers, with every taken night in it (for nearby alternatives). */
@@ -133,8 +112,7 @@ export async function checkDates(stayType: StayType, checkIn: string, checkOut: 
     `?action=check&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${stay}`
   );
   if (!data.ok) throw new Error(data.error);
-  const blocked = new Set<string>(data.blocked);
-  return { free: data.free, conflicts: data.conflicts ?? [], availability: { from: data.from, to: data.to, blocked, busy: busyOf(data.busy, blocked) } };
+  return { free: data.free, reason: typeof data.reason === 'string' ? data.reason : undefined, conflicts: data.conflicts ?? [], availability: availabilityFromJson(data) };
 }
 
 export interface BookingRequest {
