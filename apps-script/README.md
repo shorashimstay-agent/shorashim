@@ -196,7 +196,7 @@ Setting up an environment (once, staging first):
    the owner runs `setup` in the Apps Script editor (staging, then production).
 
 Optional `agreement` keys: `signatureName` (default "שרי מרון"), `signatureFont` (default Amatic SC),
-`fallbackEmail` (SignWell's recipient when the booking has no email; never printed), `expiresDays`
+`fallbackEmail` (SignWell's recipient when the booking has no email; never printed, never written to; default the owner's notify address), `expiresDays`
 (default 30).
 
 ## Event log (Firestore)

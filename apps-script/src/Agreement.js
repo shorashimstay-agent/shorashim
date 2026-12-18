@@ -19,6 +19,7 @@ var AGREEMENT_STALE_MS = 15 * 60 * 1000;
 var AGREEMENT_PENDING_DELETES = 'agreement:pendingDeletes';
 var AGREEMENT_PDF_TO_SAVE = 'agreement:pdfToSave';
 var AGREEMENT_LIST_MAX = 100;
+var AGREEMENT_TEST_FILES = 'agreement:testFiles';
 
 // The package lines of the template, in order. Offsets are days from the wedding date (entry, exit);
 // `stayTypes` are the booking types that tick the line on a day that is not a Friday wedding (the
@@ -58,7 +59,8 @@ function agreementConfig_() {
     folderId: String(c.folderId || ''),
     signatureName: String(c.signatureName || 'שרי מרון'),
     signatureFont: String(c.signatureFont || 'Amatic SC'),
-    fallbackEmail: String(c.fallbackEmail || ''),
+    // SignWell needs a recipient address; with send_email off it writes to nobody, so the owner's will do.
+    fallbackEmail: String(c.fallbackEmail || CONFIG.notifyEmail || CONFIG.ownerEmail || ''),
     expiresDays: Number(c.expiresDays) || 30,
   };
 }
@@ -412,29 +414,58 @@ function agreementClaimOnce_(key) {
   }
 }
 
+/** Removes the entries for a document from a Script Property list (pending deletes, PDFs to save). */
+function agreementListRemove_(key, docId) {
+  var lock = scriptLock_('agreementList');
+  lock.waitLock(10000);
+  try {
+    var p = PropertiesService.getScriptProperties();
+    var list = [];
+    try {
+      list = JSON.parse(p.getProperty(key) || '[]');
+    } catch (e) {
+      list = [];
+    }
+    p.setProperty(key, JSON.stringify(list.filter(function (x) {
+      return (x && x.docId ? x.docId : x) !== docId;
+    })));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** Deletes a SignWell document, or queues the delete for the morning cleanup. */
 function agreementDeleteDoc_(docId, ref) {
-  // Never delete what the bride has signed: she may have signed since we last heard. Its copy is
-  // queued to be saved instead.
+  // Never delete what the bride has signed, and never delete blind: the document is read first, and
+  // only one SignWell says is unsigned is deleted. A signed one has its copy queued to be saved; when
+  // the read fails, the delete waits for the morning cleanup (which reads first too).
+  var now;
   try {
-    var now = signwellGet_(docId);
-    if (now.code === 200 && now.json && signwellStateOf_(now.json.status) === 'completing') {
+    now = signwellGet_(docId);
+  } catch (e) {
+    now = { code: 0 };
+  }
+  if (now.code === 404) return true;
+  var status = now.code === 200 && now.json ? String(now.json.status || '') : '';
+  if (signwellStateOf_(status) === 'completing') {
+    if (agreementClaimOnce_('agreement:queued:' + docId)) {
       agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: ref || '' });
       agreementAlert_('הסכם ' + (ref || '') + ' נחתם לפני שבוטל; המסמך החתום לא נמחק והעותק יישמר.');
-      return false;
     }
-  } catch (e) {
-    // Unknown: the delete below may fail too, and then the morning cleanup retries (it GETs first).
+    return false;
   }
-  var r;
-  try {
-    r = signwellDelete_(docId);
-  } catch (e) {
-    r = { done: false };
+  var unsigned = ['Draft', 'Created', 'Sending', 'Sent', 'Pending', 'Viewed', 'Declined', 'Expired', 'Canceled'];
+  var r = { done: false };
+  if (unsigned.indexOf(status) >= 0) {
+    try {
+      r = signwellDelete_(docId);
+    } catch (e) {
+      r = { done: false };
+    }
   }
   if (!r.done) {
     agreementListAdd_(AGREEMENT_PENDING_DELETES, docId);
-    agreementAlert_('הסכם ' + (ref || '') + ': מחיקת המסמך ב-SignWell נכשלה ותנוסה שוב בבוקר.');
+    agreementAlert_('הסכם ' + (ref || '') + ': מחיקת המסמך ב-SignWell לא הושלמה ותנוסה שוב בבוקר.');
   }
   return r.done;
 }
@@ -463,7 +494,7 @@ function agreementSend_(id, args) {
     var replacing = args.newAgreement === true && a.state === 'completed' && a.hash !== hash;
     if (AGREEMENT_CAN_SEND.indexOf(a.state) < 0 && !replacing) return null;
     if (a.state === 'failed' && a.docId) leftover = a.docId;
-    var next = { state: 'sending', since: Date.now(), nonce: nonce, hash: hash, issued: issued, previous: replacing || a.signedFileId ? { docId: a.docId, signedFileId: a.signedFileId, signedAt: a.signedAt, earlierFiles: ((a.previous && a.previous.earlierFiles) || []).concat(a.previous && a.previous.signedFileId ? [a.previous.signedFileId] : []).slice(-5) } : a.previous || null };
+    var next = { state: 'sending', since: Date.now(), nonce: nonce, hash: hash, issued: issued, previous: replacing || a.signedFileId ? { docId: a.docId, signedFileId: a.signedFileId, signedAt: a.signedAt, earlierFiles: ((a.previous && a.previous.earlierFiles) || []).concat(a.previous && a.previous.signedFileId ? [a.previous.signedFileId] : []).slice(-2) } : a.previous || null };
     return next;
   });
   if (!claim.ok) return claim.error === 'not_found' ? claim : { ok: false, error: 'already', agreement: agreementPublic_(claim.agreement || { state: 'none' }) };
@@ -543,7 +574,7 @@ function agreementReady_(id, docId, doc, d, item) {
   var won = agreementCas_(id, function (a) {
     if (a.state !== 'sending' || (a.docId && a.docId !== docId)) return null;
     a.docId = docId;
-    return agreementSet_(a, 'waiting', { sentAt: new Date().toISOString() });
+    return agreementSet_(a, 'waiting', { sentAt: new Date().toISOString(), invite: 'pending' });
   });
   if (!won.ok) return won.agreement ? agreementSentAnswer_(won.agreement, docId, d) : { ok: false, error: 'changed_while_sending' };
   var url = signwellSigningUrl_(doc);
@@ -620,7 +651,7 @@ function agreementPdf_(d) {
     var doc = DocumentApp.openById(docId);
     var body = doc.getBody();
     Object.keys(fields).forEach(function (name) {
-      body.replaceText('\\[\\[' + name.replace(/[.]/g, '\\.') + '\\]\\]', String(fields[name]).replace(/\$/g, '\\$'));
+      body.replaceText('\\[\\[' + name.replace(/[.]/g, '\\.') + '\\]\\]', String(fields[name]).replace(/[\\$]/g, '\\$&'));
     });
     agreementSignatureFont_(body, c.signatureName, c.signatureFont);
     var problem = agreementFillProblem_(body.getText());
@@ -708,6 +739,24 @@ function agreementCancel_(id) {
   return { ok: true, state: 'cancelled' };
 }
 
+/**
+ * A Drive file the agreement may read: one in the agreements folder (CONFIG.agreement.folderId), or
+ * null. Drive IDs here only ever come from the config or from what the server itself stored on the
+ * booking, never from a request (D15); the folder check also refuses a stored ID that was changed.
+ */
+function agreementOwnFile_(fileId) {
+  var folderId = agreementConfig_().folderId;
+  if (!fileId || !folderId || !/^[\w-]{1,200}$/.test(String(fileId))) return null;
+  try {
+    var file = DriveApp.getFileById(String(fileId));
+    var parents = file.getParents();
+    while (parents.hasNext()) if (parents.next().getId() === folderId) return file;
+  } catch (e) {
+    console.error('agreement file not readable', e);
+  }
+  return null;
+}
+
 /** The signed PDF for the console's download, as base64. */
 function agreementSignedPdfFile_(id) {
   var item = findBooking_(String(id || ''));
@@ -715,7 +764,8 @@ function agreementSignedPdfFile_(id) {
   var a = agreementOf_(eventProps_(item), Date.now());
   var fileId = a.signedFileId || (a.previous && a.previous.signedFileId) || '';
   if (!fileId) return { ok: false, error: 'no_pdf' };
-  var file = DriveApp.getFileById(fileId);
+  var file = agreementOwnFile_(fileId);
+  if (!file) return { ok: false, error: 'no_pdf' };
   return { ok: true, name: file.getName(), base64: Utilities.base64Encode(file.getBlob().getBytes()) };
 }
 
@@ -786,7 +836,9 @@ function agreementApply_(doc, type) {
   if (!a || (a.docId && a.docId !== docId) || (!a.docId && !(a.state === 'sending' && a.nonce === meta.nonce))) {
     if (next === 'completing') {
       var savedBefore = a && a.previous && a.previous.docId === docId && a.previous.signedFileId;
-      if (!savedBefore && agreementClaimOnce_('agreement:savedOrphan:' + docId)) {
+      // Queued by a cancellation (agreementDeleteDoc_): the morning cleanup saves it, once.
+      var queued = !!CacheService.getScriptCache().get('agreement:queued:' + docId);
+      if (!savedBefore && !queued && agreementClaimOnce_('agreement:savedOrphan:' + docId)) {
         var fileId = agreementSaveSigned_(docId, String(meta.ref || ''));
         if (!fileId) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: String(meta.ref || '') });
         agreementAlert_('הסכם חתום התקבל להזמנה ' + (meta.ref || '') + ' שכבר אינה פעילה' + (fileId ? '; העותק נשמר.' : '; שמירת העותק נכשלה.'));
@@ -826,6 +878,7 @@ function agreementApply_(doc, type) {
       if (!a.signedFileId && agreementClaimOnce_('agreement:savedOrphan:' + docId)) {
         var kept = agreementSaveSigned_(docId, String(props.ref || ''));
         if (!kept) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: String(props.ref || '') });
+        if (kept) agreementListRemove_(AGREEMENT_PDF_TO_SAVE, docId);
         if (kept) agreementCas_(id, function (x) {
           if (x.docId !== docId || x.signedFileId) return null;
           x.signedFileId = kept;
@@ -878,8 +931,8 @@ function agreementComplete_(id, docId, ref, props) {
   historyAdd_(ref, id, 'הסכם', 'הסכם', AGREEMENT_LABELS[won.previous.state], AGREEMENT_LABELS.completed);
   var req = requestOf_(props);
   var email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(req.email || '')) ? String(req.email) : '';
-  if (email) {
-    var file = DriveApp.getFileById(fileId);
+  var file = email ? agreementOwnFile_(fileId) : null;
+  if (file) {
     guestEmail_(email, 'he', 'ההסכם החתום שלך מול שורשים', ['שלום ' + (req.name || '') + ',', 'תודה! מצורף העתק ההסכם החתום.', '', 'נתראה בקרוב,', 'שורשים'], { attachments: [file.getBlob()] });
   }
   agreementAlert_('הסכם להזמנה ' + ref + ' נחתם' + (email ? ' והעותק נשלח לכלה במייל.' : '; לכלה אין מייל: אפשר להוריד את העותק מכרטיס ההזמנה ולשלוח בוואטסאפ.'));
@@ -898,7 +951,10 @@ function agreementSaveSigned_(docId, ref) {
     if (r.code === 200 && r.bytes) {
       try {
         var blob = r.bytes.setName('הסכם חתום ' + ref + '.pdf');
-        return DriveApp.getFolderById(agreementConfig_().folderId).createFile(blob).getId();
+        var savedId = DriveApp.getFolderById(agreementConfig_().folderId).createFile(blob).getId();
+        // Staging only: the suite's purge deletes what the server itself saved, never IDs it is sent.
+        if (CONFIG.testHooks === true) agreementListAdd_(AGREEMENT_TEST_FILES, savedId);
+        return savedId;
       } catch (driveErr) {
         console.error('signed copy not saved', driveErr);
         logEvent_('agreement.save_failed', { ref: ref, message: logMessage_(driveErr) }, 'system');
@@ -986,14 +1042,25 @@ function testAgreement_(body) {
     return { ok: true };
   }
   if (body.op === 'purge') {
-    // The run's SignWell documents and Drive files (signed copies), by the IDs the suite collected.
+    // The run's SignWell test documents (only test-mode staging ones), and the signed copies the server
+    // itself saved on staging (AGREEMENT_TEST_FILES). No Drive ID is taken from the request (D15).
     var out = { docs: 0, files: 0 };
     (body.docIds || []).forEach(function (d) {
+      var got = signwellGet_(String(d));
+      if (got.code !== 200 || !got.json || got.json.test_mode !== true || String((got.json.metadata || {}).env || '') !== 'staging') return;
       if (signwellDelete_(String(d)).done) out.docs++;
     });
-    (body.fileIds || []).forEach(function (f) {
-      if (agreementDeleteForever_(String(f))) out.files++;
+    var p = PropertiesService.getScriptProperties();
+    var files = [];
+    try {
+      files = JSON.parse(p.getProperty(AGREEMENT_TEST_FILES) || '[]');
+    } catch (e) {
+      files = [];
+    }
+    files.forEach(function (f) {
+      if (agreementOwnFile_(f) && agreementDeleteForever_(f)) out.files++;
     });
+    p.deleteProperty(AGREEMENT_TEST_FILES);
     return { ok: true, purged: out };
   }
   return { ok: false, error: 'bad_request' };
