@@ -382,3 +382,43 @@ test('the status op: a live agreement is checked under its issued corrections; o
   // a wedding date outside the stay is ignored, and other stay types never take one
   assert.equal(ctx.agreementData_('uid1@google.com', { wedding: '2030-01-01' }).d.wedding, '2027-04-13');
 });
+
+test('a send whose document the webhook adopted and moved on first is the send’s success, with its invite and a WhatsApp link', () => {
+  const w = world();
+  w.ctx.signwellConfigured_ = () => true;
+  w.ctx.agreementConfig_ = () => ({ templateId: 't', folderId: 'f', fallbackEmail: 'x@example.com', expiresDays: 30, signatureName: 'שרי מרון', signatureFont: 'Amatic SC' });
+  const d = { name: 'כלה', phone: '0501234567', email: '', approved: '2026-12-11', wedding: '2027-04-13', price: 2650, extras: '', line: 'bride_night_day', times: { in: '17:30', out: '16:00' }, fix: {}, ref: '1042',
+    stay: { entry: { date: '2027-04-12', time: '17:30' }, exit: { date: '2027-04-13', time: '16:00' }, ext: null } };
+  w.ctx.agreementData_ = () => ({ ok: true, item: w.ctx.findBooking_('uid1@google.com'), d });
+  w.ctx.agreementPdf_ = () => ({ getBytes: () => [1, 2, 3] });
+  w.ctx.signwellCreate_ = (body) => {
+    // The webhook gets there first: it adopts the document and moves it to waiting.
+    w.doc('d1', 'Sent', { nonce: body.metadata.nonce });
+    w.ctx.agreementApply_(w.store.docs.d1, 'document_sent');
+    return { code: 201, json: { id: 'd1' } };
+  };
+  const r = w.ctx.agreementSend_('uid1@google.com', {});
+  assert.equal(r.ok, true);
+  assert.equal(r.state, 'waiting');
+  assert.match(r.whatsapp || '', /^https:\/\/wa\.me\//, 'no email: the owner gets the WhatsApp link');
+  assert.equal(w.state().state, 'waiting');
+  assert.ok(w.state().hash && w.state().issued, 'stored with the claim');
+  assert.ok(w.store.events.includes('agreement.created'));
+  assert.deepEqual(w.store.deleted, []);
+});
+
+test('the status op: a live agreement whose wedding date no longer fits the booking is out of date', () => {
+  const ctx = load();
+  const booking = { id: 'ev1', iCalUID: 'uid1@google.com', status: 'confirmed', created: '2026-12-11T10:00:00Z', start: { dateTime: '2027-04-13T15:00:00+03:00' }, end: { dateTime: '2027-04-15T13:00:00+03:00' },
+    extendedProperties: { shared: { source: 'website', ref: '1042' }, private: { pricing: JSON.stringify({ base: 2650, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: 2650, agreed: true }), request: JSON.stringify({ stayType: 'wedding_night', checkIn: '2027-04-13', checkOut: '2027-04-15', start: '2027-04-13', end: '2027-04-15', name: 'כלה', phone: '0501234567', email: 'b@example.com' }) } } };
+  ctx.findBooking_ = () => JSON.parse(JSON.stringify(booking));
+  ctx.fmt_ = (dt) => new Date(dt).toISOString().slice(0, 10);
+  // issued for a one-night stay: no wedding date in its corrections
+  booking.extendedProperties.private.agreement = JSON.stringify({ state: 'waiting', since: Date.now(), docId: 'd1', hash: 'h', issued: { fix: {} } });
+  const s = ctx.agreementConsoleCall_({ op: 'agreementStatus', id: 'uid1@google.com' });
+  assert.equal(s.agreement.outOfDate, true);
+  assert.equal(s.agreement.outOfDateWhy, 'wedding_date_needed');
+  // a stored wedding date outside the moved stay
+  booking.extendedProperties.private.agreement = JSON.stringify({ state: 'completed', since: Date.now(), docId: 'd1', hash: 'h', issued: { fix: { wedding: '2027-03-01' } } });
+  assert.equal(ctx.agreementConsoleCall_({ op: 'agreementStatus', id: 'uid1@google.com' }).agreement.outOfDate, true);
+});

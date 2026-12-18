@@ -331,7 +331,7 @@ function agreementPreview_(id, args) {
 
 /** What the console may see of a stored agreement: no links, no IDs. */
 function agreementPublic_(a, props, d) {
-  var out = { state: a.state, label: AGREEMENT_LABELS[a.state], invite: a.invite || '', sentAt: a.sentAt || '', reason: a.reason || '', signedAt: a.signedAt || '', hasPdf: !!a.signedFileId };
+  var out = { state: a.state, label: AGREEMENT_LABELS[a.state], invite: a.invite || '', sentAt: a.sentAt || '', reason: a.reason || '', signedAt: a.signedAt || '', hasPdf: !!(a.signedFileId || (a.previous && a.previous.signedFileId)) };
   if (d && a.hash && ['waiting', 'viewed', 'completed', 'signed_pdf_pending', 'completing'].indexOf(a.state) >= 0) {
     try {
       out.outOfDate = agreementHash_(d) !== a.hash;
@@ -470,7 +470,11 @@ function agreementSend_(id, args) {
     if (a.docId === docId && ['waiting', 'viewed', 'completing', 'signed_pdf_pending', 'completed'].indexOf(a.state) >= 0) movedOn = true;
     return null;
   });
-  if (movedOn) return { ok: true, state: stored.agreement.state };
+  if (movedOn) {
+    logEvent_('agreement.created', { ref: d.ref, line: d.line }, 'console');
+    historyAdd_(d.ref, data.item.iCalUID, 'הסכם', 'הסכם', AGREEMENT_LABELS.none, AGREEMENT_LABELS.sending);
+    return agreementSentAnswer_(stored.agreement, docId, d);
+  }
   if (!stored.ok) {
     // Cancelled or deleted while sending: the new document goes.
     if (!stored.agreement || stored.agreement.docId !== docId) agreementDeleteDoc_(docId, d.ref);
@@ -514,7 +518,7 @@ function agreementReady_(id, docId, doc, d, item) {
     a.docId = docId;
     return agreementSet_(a, 'waiting', { sentAt: new Date().toISOString() });
   });
-  if (!won.ok) return { ok: true, state: won.agreement ? won.agreement.state : 'unknown' };
+  if (!won.ok) return won.agreement ? agreementSentAnswer_(won.agreement, docId, d) : { ok: true, state: 'unknown' };
   var url = signwellSigningUrl_(doc);
   var invite = 'whatsapp_pending';
   if (d && d.email) invite = agreementInviteEmail_(d, url) ? 'emailed' : 'email_failed';
@@ -528,6 +532,24 @@ function agreementReady_(id, docId, doc, d, item) {
   historyAdd_(ref, (item && item.iCalUID) || id, 'הסכם', 'הסכם', AGREEMENT_LABELS.sending, AGREEMENT_LABELS.waiting);
   var out = { ok: true, state: 'waiting', invite: invite };
   if (invite !== 'emailed' && d) out.whatsapp = waLink_(d.phone, agreementWhatsappText_(d, url));
+  return out;
+}
+
+/**
+ * The sender's answer when another run (the webhook) moved the agreement on first: its state, how the
+ * link went out, and a WhatsApp link when it didn't go by email.
+ */
+function agreementSentAnswer_(a, docId, d) {
+  var out = { ok: true, state: a.state, invite: a.invite || '' };
+  if (d && a.invite !== 'emailed' && ['waiting', 'viewed'].indexOf(a.state) >= 0) {
+    try {
+      var got = signwellGet_(docId);
+      var url = got.code === 200 ? signwellSigningUrl_(got.json) : '';
+      if (url) out.whatsapp = waLink_(d.phone, agreementWhatsappText_(d, url));
+    } catch (e) {
+      // The console offers "resend link" instead.
+    }
+  }
   return out;
 }
 
@@ -662,8 +684,9 @@ function agreementSignedPdfFile_(id) {
   var item = findBooking_(String(id || ''));
   if (!item) return { ok: false, error: 'not_found' };
   var a = agreementOf_(eventProps_(item), Date.now());
-  if (!a.signedFileId) return { ok: false, error: 'no_pdf' };
-  var file = DriveApp.getFileById(a.signedFileId);
+  var fileId = a.signedFileId || (a.previous && a.previous.signedFileId) || '';
+  if (!fileId) return { ok: false, error: 'no_pdf' };
+  var file = DriveApp.getFileById(fileId);
   return { ok: true, name: file.getName(), base64: Utilities.base64Encode(file.getBlob().getBytes()) };
 }
 
@@ -855,7 +878,7 @@ function agreementConsoleCall_(body) {
     var data = agreementData_(id, live && stored.issued && stored.issued.fix ? stored.issued.fix : {});
     var needWedding = !data.ok && data.error === 'wedding_date_needed';
     var pub = agreementPublic_(stored, props, data.ok ? data.d : null);
-    if (live && stored.hash && !data.ok && !needWedding) {
+    if (live && stored.hash && !data.ok) {
       pub.outOfDate = true;
       pub.outOfDateWhy = data.error;
     }
