@@ -1990,6 +1990,7 @@
     }, function () { if (seq === state.cardSeq) $('booking-card').innerHTML = '<div class="panel"><p class="warnline">אין חיבור. נסו שוב.</p></div>'; });
   }
   function renderCard() {
+    if (typeof agrKeepTyped === 'function') agrKeepTyped();
     var b = state.card;
     if (!b) { $('booking-card').innerHTML = ''; return; }
     var number = (b.ref ? '<span dir="ltr">' + esc(b.ref) + '</span>' : 'ללא מספר') + (b.refAlias ? ' (קודם: <span dir="ltr">' + esc(b.refAlias) + '</span>)' : '');
@@ -2112,6 +2113,7 @@
     }, function () { if (seq === state.agrSeq) { state.agr = { id: b.id, error: 'network' }; showAgreement(); } });
   }
   function showAgreement() {
+    agrKeepTyped();
     var box = $('card-agreement');
     if (box && state.card) box.innerHTML = agreementBlock(state.card);
   }
@@ -2155,9 +2157,14 @@
     acts = acts.filter(Boolean);
     return html + (acts.length ? '<div class="actions wrap">' + acts.join('') + '</div>' : '');
   }
+  // The times the owner is typing survive a redraw of the card (a payment answer, a history load).
+  function agrKeepTyped() {
+    var g = state.agr;
+    if (g && g.preview && $('agr-in') && $('agr-out')) g.typed = { in: $('agr-in').value, out: $('agr-out').value };
+  }
   function agreementPreviewBlock(g) {
     var p = g.preview;
-    var fix = g.fix || {};
+    var fix = g.typed ? { entryTime: g.typed.in, exitTime: g.typed.out } : g.fix || {};
     var row = function (label, value) { return '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>'; };
     return '<div class="panel"><p>כך ייראה ההסכם. אפשר לתקן את שעות הכניסה והיציאה של המסלול לפני השליחה.</p><dl class="meta">' +
       row('מסלול', esc(p.lineLabel)) +
@@ -2199,6 +2206,7 @@
         // The times before any correction: only a field the owner changed from them is sent.
         if (!g.fix) g.base = { in: res.entry.time, out: res.exit.time };
         g.previewedFix = g.fix || {};
+        g.typed = null;
         return;
       }
       if (res.error === 'wedding_date_needed') { g.needWedding = true; g.preview = null; g.msg = agrError(res.error); g.msgBad = true; return; }
@@ -2215,10 +2223,10 @@
     if (what === 'wedding-go') {
       var w0 = $('agr-wedding0') && $('agr-wedding0').value;
       if (!w0) { g.msg = agrError('wedding_date_needed'); g.msgBad = true; showAgreement(); return; }
-      g.wedding = w0; g.fix = null; g.base = null; g.previewedFix = null; agrPreview(el.getAttribute('data-new') === '1'); return;
+      g.wedding = w0; g.fix = null; g.base = null; g.previewedFix = null; g.typed = null; agrPreview(el.getAttribute('data-new') === '1'); return;
     }
-    if (what === 'preview' || what === 'preview-new') { g.fix = null; g.base = null; g.previewedFix = null; agrPreview(what === 'preview-new'); return; }
-    if (what === 'back') { g.preview = null; g.fix = null; g.base = null; g.previewedFix = null; showAgreement(); return; }
+    if (what === 'preview' || what === 'preview-new') { g.fix = null; g.base = null; g.previewedFix = null; g.typed = null; agrPreview(what === 'preview-new'); return; }
+    if (what === 'back') { g.preview = null; g.fix = null; g.base = null; g.previewedFix = null; g.typed = null; showAgreement(); return; }
     if (what === 'send') {
       var tin = $('agr-in') && $('agr-in').value, tout = $('agr-out') && $('agr-out').value;
       if (g.needWedding && !g.wedding) { g.msg = agrError('wedding_date_needed'); g.msgBad = true; showAgreement(); return; }

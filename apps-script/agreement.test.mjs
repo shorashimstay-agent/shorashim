@@ -244,6 +244,8 @@ function world() {
   ctx.guestEmail_ = (to, lang, subject) => (store.mails.push('guest:' + subject), { ok: true });
   ctx.DriveApp = { getFileById: () => ({ getBlob: () => ({}) }) };
   ctx.agreementData_ = () => ({ ok: false, error: 'x' });
+  const cache = new Map();
+  ctx.CacheService = { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k) }) };
   const state = () => JSON.parse(store.booking.extendedProperties.private.agreement || '{"state":"none"}');
   const setState = (a) => (store.booking.extendedProperties.private.agreement = JSON.stringify({ since: Date.now(), ...a }));
   const doc = (id, status, meta) => (store.docs[id] = { id, status, test_mode: true, metadata: { ref: '1042', eventId: 'uid1@google.com', env: 'staging', ...meta }, recipients: [{ embedded_signing_url: 'https://www.signwell.com/docs/x' }] });
@@ -305,8 +307,8 @@ test('declined and expired end an open agreement; another environment or booking
   w.ctx.agreementApply_(w.doc('d1', 'Declined'), 'document_declined');
   assert.equal(w.state().state, 'declined');
   w.setState({ state: 'waiting', docId: 'd2' });
-  w.ctx.agreementApply_(w.doc('d2', 'Expired', { ref: '9999' }), 'document_expired');
-  assert.equal(w.state().state, 'waiting', 'ref cross-check failed: not this booking');
+  w.ctx.agreementApply_(w.doc('d2', 'Expired', { eventId: 'other@google.com' }), 'document_expired');
+  assert.equal(w.state().state, 'waiting', 'another booking: not this one');
 });
 
 test('cancelling a booking deletes an open document, queues an unsaved signed copy, never deletes a signed one', () => {
@@ -421,4 +423,49 @@ test('the status op: a live agreement whose wedding date no longer fits the book
   // a stored wedding date outside the moved stay
   booking.extendedProperties.private.agreement = JSON.stringify({ state: 'completed', since: Date.now(), docId: 'd1', hash: 'h', issued: { fix: { wedding: '2027-03-01' } } });
   assert.equal(ctx.agreementConsoleCall_({ op: 'agreementStatus', id: 'uid1@google.com' }).agreement.outOfDate, true);
+});
+
+test('a document the bride signed just before it was cancelled is never deleted, and its signed copy is kept', () => {
+  const w = world();
+  const queued = [];
+  w.ctx.agreementListAdd_ = (k, e) => queued.push([k, e]);
+  w.ctx.agreementClaimOnce_ = (() => { const seen = new Set(); return (k) => (seen.has(k) ? false : (seen.add(k), true)); })();
+  w.setState({ state: 'waiting', docId: 'd1' });
+  w.doc('d1', 'Completed');
+  assert.equal(w.ctx.agreementCancel_('uid1@google.com').ok, true);
+  assert.deepEqual(w.store.deleted, [], 'signed: not deleted');
+  assert.equal(queued[0][0], 'agreement:pdfToSave');
+  // the completed webhook that follows keeps the copy on the cancelled agreement, once
+  w.ctx.agreementApply_(w.store.docs.d1, 'document_completed');
+  assert.equal(w.state().state, 'cancelled');
+  assert.equal(w.state().signedFileId, 'file-1');
+  const alerts = w.store.mails.length;
+  w.ctx.agreementApply_(w.store.docs.d1, 'document_completed');
+  assert.equal(w.store.mails.length, alerts, 'no second save or alert');
+});
+
+test('an older booking whose number lives inside the request is still matched by the webhook', () => {
+  const w = world();
+  const priv = w.store.booking.extendedProperties.private;
+  delete w.store.booking.extendedProperties.shared.ref;
+  priv.request = JSON.stringify({ ...JSON.parse(priv.request), ref: 'SH-OLD1' });
+  w.setState({ state: 'waiting', docId: 'd1' });
+  w.ctx.agreementApply_(w.doc('d1', 'Viewed', { ref: 'SH-OLD1' }), 'document_viewed');
+  assert.equal(w.state().state, 'viewed');
+  assert.deepEqual(w.store.deleted, []);
+  // adoption still cross-checks the number
+  w.setState({ state: 'sending', nonce: 'n2' });
+  w.ctx.agreementApply_(w.doc('d2', 'Sent', { nonce: 'n2', ref: 'SH-OTHER' }), 'document_sent');
+  assert.equal(w.state().state, 'sending', 'another number: not this booking');
+});
+
+test('a signed agreement is replaced only when it no longer matches the booking', () => {
+  const w = world();
+  w.ctx.signwellConfigured_ = () => true;
+  w.ctx.agreementConfig_ = () => ({ templateId: 't', folderId: 'f', fallbackEmail: 'x@example.com', expiresDays: 30 });
+  const d = { name: 'כלה', phone: '0501234567', email: 'b@example.com', approved: '2026-12-11', wedding: '2027-04-13', price: 2650, extras: '', line: 'bride_night_day', times: { in: '17:30', out: '16:00' }, fix: {}, ref: '1042',
+    stay: { entry: { date: '2027-04-12', time: '17:30' }, exit: { date: '2027-04-13', time: '16:00' }, ext: null } };
+  w.ctx.agreementData_ = () => ({ ok: true, item: w.ctx.findBooking_('uid1@google.com'), d });
+  w.setState({ state: 'completed', docId: 'd1', signedFileId: 'f1', hash: w.ctx.agreementHash_(d) });
+  assert.equal(w.ctx.agreementSend_('uid1@google.com', { newAgreement: true }).error, 'already');
 });
