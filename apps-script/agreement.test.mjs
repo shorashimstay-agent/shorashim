@@ -708,3 +708,56 @@ test('the reconcile: due every 6 hours; applies what SignWell says, cancels what
   w.ctx.agreementReconcileDue_(now + 35 * 3600000);
   assert.equal(w.state().state, 'waiting', 'the 404 count started over after the document came back');
 });
+
+test('one guarded save: a copy the reconcile saved is not saved again by a later completion on the cancelled path', () => {
+  const w = world();
+  let saves = 0;
+  w.ctx.agreementSaveSigned_ = () => { saves++; return 'file-' + saves; };
+  // the owner cancelled a just-signed document: it is queued; the reconcile saves it
+  w.setState({ state: 'cancelled', docId: 'd1' });
+  w.doc('d1', 'Completed');
+  const r = w.ctx.agreementSaveSignedOnce_('d1', '1042');
+  assert.equal(r.fileId, 'file-1');
+  // SignWell's retry reaches the cancelled path hours later
+  w.store.cache.clear();
+  w.ctx.agreementApply_(w.store.docs.d1, 'document_completed');
+  assert.equal(saves, 1, 'reused, not saved again');
+  assert.equal(w.state().signedFileId, 'file-1', 'linked to the booking');
+});
+
+test('one guarded save: while one run saves, another neither saves nor alerts; a stale claim is taken over', () => {
+  const w = world();
+  let saves = 0;
+  w.ctx.agreementSaveSigned_ = () => { saves++; return 'file-x'; };
+  w.store.props.set('agreement:once:saving:d9', String(Date.now()));
+  assert.equal(w.ctx.agreementSaveSignedOnce_('d9', '7').inFlight, true);
+  w.store.booking = null;
+  w.ctx.agreementApply_(w.doc('d9', 'Completed'), 'document_completed');
+  assert.equal(saves, 0);
+  assert.equal(w.store.mails.length, 0, 'no alert while another run saves');
+  w.store.props.set('agreement:once:saving:d9', String(Date.now() - 11 * 60000));
+  assert.equal(w.ctx.agreementSaveSignedOnce_('d9', '7').fileId, 'file-x');
+  assert.equal(saves, 1);
+});
+
+test('a completion whose record failed after the save reuses the saved copy, and emails the bride and the owner once', () => {
+  const w = world();
+  let saves = 0;
+  w.ctx.agreementSaveSigned_ = () => { saves++; return 'file-1'; };
+  w.setState({ state: 'viewed', docId: 'd1' });
+  w.doc('d1', 'Completed');
+  // the first run saved the copy but died before its record: the state reads signed_pdf_pending
+  w.ctx.agreementSaveSignedOnce_('d1', '1042');
+  w.setState({ state: 'signed_pdf_pending', docId: 'd1' });
+  w.ctx.agreementApply_(w.store.docs.d1, 'reconcile');
+  assert.equal(saves, 1, 'not saved a second time');
+  assert.equal(w.state().state, 'completed');
+  assert.equal(w.state().signedFileId, 'file-1');
+  const guest = w.store.mails.filter((m) => m.startsWith('guest:')).length;
+  assert.equal(guest, 1);
+  // and again (another delivery after a reset to pending, say): no second email or alert
+  w.setState({ state: 'signed_pdf_pending', docId: 'd1', signedFileId: '' });
+  const before = w.store.mails.length;
+  w.ctx.agreementApply_(w.store.docs.d1, 'reconcile');
+  assert.equal(w.store.mails.length, before);
+});
