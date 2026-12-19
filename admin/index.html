@@ -177,6 +177,7 @@
 
   /* Key-value grid (2 per row) and price lines. */
   dl.meta, dl.kv { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 10px; padding: 8px; margin: 0; }
+  dl.meta { background: var(--paper); border: 1px solid var(--line); }
   dl.meta > div, dl.kv > div { min-width: 0; }
   dl.meta .span2 { grid-column: 1 / -1; }
   dl.meta dt, dl.kv dt { font-size: 11px; color: var(--accent); letter-spacing: .08em; }
@@ -520,8 +521,6 @@
         <p class="hint" id="search-hint">מספר הזמנה (כמו 1024 או SH-AB12C), או שם מלא או חלקי.</p>
       </form>
       <div id="search-results" aria-live="polite"></div>
-      <div id="booking-card"></div>
-      <div id="cancel-panel"></div>
       <p class="warnline" id="payments-warn" role="status" hidden>⚠ התשלומים לא נטענו, ולכן אין ברשימות תוויות תשלום. נסו לרענן.</p>
       <div id="agreements-waiting"></div>
       <h3 class="tag">קרובות</h3>
@@ -578,6 +577,15 @@
       <button type="button" data-tab="bot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/></svg>בוט</button>
     </div>
   </nav>
+
+  <!-- The frame: a request, a booking card or a cancellation, one at a time. -->
+  <div class="scrim" id="frame-scrim" hidden></div>
+  <div id="frame" role="dialog" aria-modal="true" aria-label="פרטים" hidden>
+    <div class="handle" aria-hidden="true"></div>
+    <div class="slot" id="request-frame" hidden></div>
+    <div class="slot" id="booking-card" hidden></div>
+    <div class="slot" id="cancel-panel" hidden></div>
+  </div>
 </div>
 
 <script type="module">
@@ -1125,8 +1133,9 @@
       });
   }
 
-  function waIcon() {
-    return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"/></svg>';
+  function waIcon(size) {
+    size = size || 16;
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"/></svg>';
   }
 
   // Why a booking summary email did not go out (apps-script/src/Summary.js, GuestMail.js).
@@ -1458,11 +1467,7 @@
     var action = btn.getAttribute('data-day'), id = btn.getAttribute('data-id');
     if (action === 'ask') { state.dayConfirm = id; renderCalendar(); focusFirst('#day-panel [data-day="reopen"]'); return; }
     if (action === 'cancel') { state.dayConfirm = null; renderCalendar(); return; }
-    if (action === 'cancel-booking') {
-      document.querySelector('nav.tabs [data-tab="bookings"]').click();
-      openCancel(id);
-      return;
-    }
+    if (action === 'cancel-booking') { openCancel(id, btn); return; }
     if (action === 'convert') {
       var h = findBooking(id);
       state.block = { step: 'form', start: h.start, end: h.end, replaceId: id, form: newForm('phone', { name: h.holder || '', note: h.blockNote || '' }) };
@@ -1983,8 +1988,17 @@
 
   function renderCancel() {
     var el = $('cancel-panel'), c = state.cancel;
-    if (!c) { el.innerHTML = ''; return; }
-    if (c.step === 'result') { el.innerHTML = cancelResult(c.result); return; }
+    var scroller = el.querySelector('.fb'), top = scroller ? scroller.scrollTop : 0;
+    if (!c) { el.innerHTML = ''; frameSettle(); return; }
+    // Over its card the frame's header goes back to the card; on its own, it closes.
+    var head = function (title, done) {
+      var back = !done && !!state.cardOpenId && state.cardOpenId === c.id;
+      return '<div class="fh">' + (back ? '<button type="button" class="btn ghost ic" data-cancel="close" aria-label="חזרה לכרטיס ההזמנה">›</button>' : '') +
+        '<div class="t"><h3 id="cf-title" tabindex="-1">' + title + '</h3></div>' +
+        (back ? '' : '<button type="button" class="btn ghost ic" data-cancel="' + (done ? 'done' : 'close') + '" aria-label="סגירה">✕</button>') + '</div>';
+    };
+    var done = function (html) { el.innerHTML = html; var nb = el.querySelector('.fb'); if (nb && top) nb.scrollTop = top; frameSettle(); };
+    if (c.step === 'result') return done(head('ביטול ההזמנה', true) + '<div class="fb">' + cancelResult(c.result) + '</div>');
     var b = findBooking(c.id);
     if (!b) {
       // The booking is gone from a refreshed overview. While the call runs, keep the state so its
@@ -1992,31 +2006,65 @@
       // likely went through: ask again with the same requestId, and the backend returns the first
       // call's result. After a definite refusal, keep showing it.
       if (c.step === 'form' && c.requestId && (c.resends = (c.resends || 0) + 1) <= 3) { c.step = 'busy'; c.polls = 0; sendCancel(c); }
-      if (c.step === 'busy') { el.innerHTML = '<div class="panel" role="status">מבטלים…</div>'; return; }
-      if (c.error) { el.innerHTML = '<div class="panel"><div class="warnbox" role="alert" tabindex="-1">' + esc(c.error) + '</div><button type="button" class="btn quiet" data-cancel="close">סגירה</button></div>'; return; }
+      if (c.step === 'busy') return done(head('ביטול ההזמנה') + '<div class="fb"><div class="panel" role="status">מבטלים…</div></div>');
+      if (c.error) return done(head('ביטול ההזמנה') + '<div class="fb"><div class="warnbox" role="alert" tabindex="-1">' + esc(c.error) + '</div><button type="button" class="btn quiet" data-cancel="close">סגירה</button></div>');
       state.cancel = null;
       el.innerHTML = '';
+      frameSettle();
       return;
     }
     var busy = c.step === 'busy';
     var ready = c.by && (!b.email || c.notify !== null);
-    var html = '<div class="panel blockform" id="cancel-form" role="group" aria-labelledby="cf-title"><h3 id="cf-title">ביטול ההזמנה של ' + esc(b.name || b.title) + '</h3>' +
+    var fee = c.by && b.cancelFees ? feeFor(b, b.cancelFees[c.by]) : null;
+    var html = head('ביטול ההזמנה של ' + esc(b.name || b.title)) + '<div class="fb"><div class="panel blockform" id="cancel-form" role="group" aria-labelledby="cf-title">' +
       '<p class="what">' + stayText(b) + ' · ' + nightsText(b.nights) + (b.stayLabel ? ' · ' + esc(b.stayLabel) : '') +
-        (b.priceNow !== undefined ? (b.priceNow !== null ? ' · ' + money0(b.priceNow) + (b.priceAgreed ? '' : ' (הערכה)') : '') : b.estimate ? ' · ' + money(b.estimate) + (b.kind === 'website' ? ' (הערכה)' : '') : '') + (b.ref ? ' · ' + esc(b.ref) : '') + '</p>' +
-      '<span class="label" id="cf-by-l">מי ביקש לבטל</span><div class="choices" role="group" aria-labelledby="cf-by-l">' +
+        (b.priceNow !== undefined ? (b.priceNow !== null ? ' · ' + money0(b.priceNow) + (b.priceAgreed ? '' : ' (הערכה)') : '') : b.estimate ? ' · ' + money(b.estimate) + (b.kind === 'website' ? ' (הערכה)' : '') : '') + (b.ref ? ' · <span class="ref">' + esc(b.ref) + '</span>' : '') + '</p>' +
+      '<span class="label" id="cf-by-l">מי ביקש לבטל</span><div class="choices seg" role="group" aria-labelledby="cf-by-l">' +
       choice('by', 'guest', c.by, 'האורח') + choice('by', 'us', c.by, 'אנחנו') + '</div>';
-    if (c.by && b.cancelFees) html += '<p class="where" id="cf-fee"><b>דמי ביטול לפי התנאים:</b> ' + esc(feeLine(feeFor(b, b.cancelFees[c.by]), priceEstimated(b))) + ' לידיעה בלבד: המערכת לא גובה תשלום. מחושב ליום הביטול במערכת, והסכום הסופי מחושב שוב בעת הביצוע. אם הודעת הביטול התקבלה ביום מוקדם יותר, דמי הביטול לפי יום ההודעה.</p>';
-    if (b.payable) html += '<p class="where" id="cf-paid">' + esc(cancelPaidLine(b, c.by && b.cancelFees ? feeFor(b, b.cancelFees[c.by]) : null)) + '</p>';
+    // The fee as three numbers: what was paid, the share by the terms, and the fee.
+    if (fee) {
+      html += '<div class="mon3" aria-hidden="true"><div><b>' + (b.payable && b.paid !== null && b.paid !== undefined ? money0(b.paid) : '—') + '</b><span>שולם</span></div>' +
+        '<div><b>' + (fee.band === 'statutory' ? 'לפי החוק' : typeof fee.percent === 'number' && isFinite(fee.percent) ? fee.percent + '%' : '—') + '</b><span>' + (typeof fee.daysBefore === 'number' ? fee.daysBefore + ' ימים לפני' : 'לפי התנאים') + '</span></div>' +
+        '<div><b' + (fee.fee ? ' class="t-bad"' : '') + '>' + (fee.fee === null ? '—' : money0(fee.fee)) + '</b><span>דמי ביטול</span></div></div>';
+    }
+    if (c.by && b.cancelFees) html += '<p class="hint" id="cf-fee"><b>דמי ביטול לפי התנאים:</b> ' + esc(feeLine(fee, priceEstimated(b))) + ' לידיעה בלבד: המערכת לא גובה תשלום. מחושב ליום הביטול במערכת, והסכום הסופי מחושב שוב בעת הביצוע. אם הודעת הביטול התקבלה ביום מוקדם יותר, דמי הביטול לפי יום ההודעה.</p>';
+    if (b.payable) html += '<p class="hint" id="cf-paid">' + esc(cancelPaidLine(b, fee)) + '</p>';
     if (b.email) {
-      html += '<span class="label" id="cf-notify-l">לשלוח לאורח מייל ביטול מיומן Google אל <span dir="ltr">' + esc(b.email) + '</span>?</span><div class="choices" role="group" aria-labelledby="cf-notify-l">' +
+      html += '<span class="label" id="cf-notify-l">לשלוח לאורח מייל ביטול מיומן Google אל <span class="ltr">' + esc(b.email) + '</span>?</span><div class="choices seg" role="group" aria-labelledby="cf-notify-l">' +
         choice('notify', 'yes', c.notify === true ? 'yes' : c.notify === false ? 'no' : '', 'כן, לשלוח') + choice('notify', 'no', c.notify === true ? 'yes' : c.notify === false ? 'no' : '', 'לא לשלוח') + '</div>';
     } else html += '<p class="what">לאורח אין מייל, ולכן לא יישלח מייל. אחרי הביטול אפשר לשלוח לו הודעה ב-WhatsApp.</p>';
     html += '<label for="cf-reason">סיבה (לא חובה, נרשמת ביומן הביטולים)</label><textarea id="cf-reason" maxlength="450"' + (busy ? ' disabled' : '') + '>' + esc(c.reason) + '</textarea>' +
       '<p class="where"><b>אי אפשר לבטל את הפעולה.</b> ההזמנה תימחק מהיומן, והתאריכים ייפתחו להזמנה באתר תוך כדקה. הביטול נרשם בלשונית ביטולים בגיליון.</p>';
     if (c.error) html += '<div class="warnbox" role="alert" tabindex="-1">' + esc(c.error) + '</div>';
-    html += '<div class="actions two"><button type="button" class="btn danger primary" data-cancel="confirm"' + (ready && !busy ? '' : ' disabled') + '>' + (busy ? 'מבטלים…' : 'כן, לבטל את ההזמנה') + '</button>' +
-      '<button type="button" class="btn quiet" data-cancel="close"' + (busy ? ' disabled' : '') + '>לא</button></div></div>';
-    el.innerHTML = html;
+    html += '<div class="actions stick"><button type="button" class="btn danger primary" data-cancel="confirm"' + (ready && !busy ? '' : ' disabled') + '>' + (busy ? 'מבטלים…' : 'כן, לבטל את ההזמנה') + '</button>' +
+      '<button type="button" class="btn quiet" data-cancel="close"' + (busy ? ' disabled' : '') + '>לא</button></div></div></div>';
+    done(html);
+  }
+
+  /** Closes the cancellation: back to its card when it was opened from it, else the frame closes. */
+  function closeCancel(finished) {
+    var c = state.cancel;
+    if (!c) return true;
+    if (c.step === 'busy') return false;
+    var id = c.id;
+    state.cancel = null;
+    $('cancel-panel').innerHTML = '';
+    if (!finished && state.cardOpenId && state.cardOpenId === id) {
+      frameOpen('card');
+      focusFirst('#booking-card [data-cancel="open"]');
+      return true;
+    }
+    if (state.cardOpenId) {
+      // Cancelled: its card closes with it.
+      state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
+      state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; state.cardOpenId = null;
+      state.cardSeq = (state.cardSeq || 0) + 1;
+      $('booking-card').innerHTML = '';
+    }
+    var o = frm.opener, h = document.querySelector('#screen-' + state.tab + ' h2');
+    if (h) h.setAttribute('tabindex', '-1');
+    frameHide(o && document.body.contains(o) ? o : h);
+    return true;
   }
 
   /**
@@ -2054,13 +2102,12 @@
     return html;
   }
 
-  function openCancel(id) {
+  function openCancel(id, opener) {
     // One cancellation at a time: while one runs, its answer must not land on another booking's form.
     if (state.cancel && state.cancel.step === 'busy') { announce('ביטול אחר עדיין מתבצע. רגע.'); return; }
     state.cancel = { id: id, step: 'form', by: '', notify: null, reason: '', error: '', requestId: '' };
+    frameOpen('cancel', opener);
     renderCancel();
-    var form = $('cancel-form');
-    if (form) form.scrollIntoView({ block: 'start' });
     focusFirst('#cancel-panel [data-choice="by"]');
   }
 
@@ -2127,20 +2174,18 @@
     if (!btn) return;
     var action = btn.getAttribute('data-cancel');
     if (action === 'confirm' && c.step === 'form') return submitCancel();
-    if (action === 'close' || action === 'done') {
-      var id = c.id;
-      state.cancel = null;
-      renderCancel();
-      if (id) focusFirst('#bookings-upcoming [data-cancel="open"][data-id="' + CSS.escape(id) + '"]');
-    }
+    if (action === 'close' || action === 'done') closeCancel(action === 'done');
   });
 
-  $('screen-bookings').addEventListener('click', function (e) {
+  // The bookings screen's and the frame's clicks (the card and the cancellation live in the frame).
+  function onBookingsClick(e) {
     var btn = e.target.closest('[data-cancel="open"]');
-    if (btn) return openCancel(btn.getAttribute('data-id'));
+    if (btn) return openCancel(btn.getAttribute('data-id'), btn);
     var send = e.target.closest('[data-summary]');
     if (send) sendSummary(send.getAttribute('data-summary'));
-  });
+  }
+  $('screen-bookings').addEventListener('click', onBookingsClick);
+  $('frame').addEventListener('click', onBookingsClick);
 
   // The booking summary on demand (backend: sendBookingSummary_ in apps-script/src/Summary.js). One
   // requestId per click: a lost answer retried by post() is not a second email.
@@ -2213,56 +2258,89 @@
     state.card = null; // answers for the previous card no longer apply
     state.edit = null;
     state.editResult = null;
-    $('booking-card').innerHTML = '<div class="panel"><p class="what">טוענים…</p></div>';
+    state.cardMore = false;
+    // A cancellation open over another booking's card gives way (not while it runs).
+    if (state.cancel && state.cancel.step !== 'busy') { state.cancel = null; renderCancel(); }
+    frameOpen('card', opener || null);
+    $('booking-card').innerHTML = cardShell('הזמנה', '<p class="what">טוענים…</p>');
+    frameLabel();
     call('getBooking', { id: id, args: { ref: ref } }).then(function (res) {
       if (seq !== state.cardSeq) return; // a newer card was asked for
-      if (!res.ok) { $('booking-card').innerHTML = '<div class="panel"><p class="warnline">ההזמנה לא נמצאה.</p></div>'; return; }
+      if (!res.ok) { $('booking-card').innerHTML = cardShell('הזמנה', '<p class="warnline">ההזמנה לא נמצאה.</p>'); return; }
       state.card = res.booking;
       state.noteEdit = null;
       state.cardHistory = null;
       renderCard();
       loadHistory(res.booking);
       loadAgreement(res.booking);
-      var h = document.querySelector('#booking-card h3');
-      if (h) { h.setAttribute('tabindex', '-1'); h.focus(); }
+      var h = $('card-h');
+      if (h) h.focus();
       if (!showRefused(res.booking) && !showSaved(res.booking)) checkPayPending(res.booking, true);
-    }, function () { if (seq === state.cardSeq) $('booking-card').innerHTML = '<div class="panel"><p class="warnline">אין חיבור. נסו שוב.</p></div>'; });
+    }, function () { if (seq === state.cardSeq) $('booking-card').innerHTML = cardShell('הזמנה', '<p class="warnline">אין חיבור. נסו שוב.</p>'); });
+  }
+  /** The frame's header and body for a card that is loading or could not be read. */
+  function cardShell(title, body) {
+    return '<div class="fh"><div class="t"><h3 id="card-h" tabindex="-1">' + esc(title) + '</h3></div>' +
+      '<button type="button" class="btn ghost ic" data-card="close" aria-label="סגירה">✕</button></div><div class="fb">' + body + '</div>';
+  }
+  function telIcon() {
+    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1"/></svg>';
+  }
+  /** The frame header's contact: WhatsApp, a call, and ✕. */
+  function frameContact(x, close) {
+    return (x.whatsapp ? '<a class="btn wa ic" href="' + esc(x.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(x.name) + '">' + waIcon(16) + '</a>' : '') +
+      (x.phone ? '<a class="btn quiet ic" href="tel:' + esc(x.phone) + '" aria-label="חיוג ל' + esc(x.name) + ' (' + esc(x.phone) + ')">' + telIcon() + '</a>' : '') + close;
+  }
+  /** A booking's stay for the card: arrival and departure, or the wedding date and the nights it holds. */
+  function cardDates(b) {
+    if (!/^\d{4}-/.test(b.start || '')) return '<div class="span2"><dt>תאריכים</dt><dd>' + datesOf(b) + (b.nights ? ' · ' + nightsText(Number(b.nights)) : '') + '</dd></div>';
+    if (WEDDING[b.stayType] && /^\d{4}-/.test(b.checkIn || '')) return '<div><dt>תאריך החתונה</dt><dd>' + he(b.checkIn) + '</dd></div><div><dt>נשמר</dt><dd>' + range(b.start, b.end) + '</dd></div>';
+    return '<div><dt>הגעה</dt><dd>' + he(b.start) + '</dd></div><div><dt>עזיבה</dt><dd>' + he(b.end) + '</dd></div>';
   }
   function renderCard() {
     if (typeof agrKeepTyped === 'function') agrKeepTyped();
-    var b = state.card;
-    if (!b) { $('booking-card').innerHTML = ''; return; }
-    var number = (b.ref ? '<span dir="ltr">' + esc(b.ref) + '</span>' : 'ללא מספר') + (b.refAlias ? ' (קודם: <span dir="ltr">' + esc(b.refAlias) + '</span>)' : '');
-    var html = '<div class="panel" role="region" aria-labelledby="card-h"><h3 id="card-h" tabindex="-1">' + esc(b.name || 'הזמנה') + '</h3><dl class="meta">' +
-      '<div><dt>מספר הזמנה</dt><dd>' + number + '</dd></div>' +
-      '<div><dt>מצב</dt><dd class="labels">' + statusPill(b.status) + paymentPill(cardPaymentLabel(b)) + '</dd></div>' +
-      (b.stayLabel ? '<div><dt>מסלול</dt><dd>' + esc(b.stayLabel) + '</dd></div>' : '') +
-      '<div><dt>תאריכים</dt><dd>' + datesOf(b) + (b.nights ? ' · ' + nightsText(Number(b.nights)) : '') + '</dd></div>' +
+    var b = state.card, box = $('booking-card');
+    // While a card loads, its "טוענים…" stays; a closed card leaves nothing.
+    if (!b) { if (!state.cardOpenId) box.innerHTML = ''; frameSettle(); return; }
+    var body = box.querySelector('.fb'), top = body ? body.scrollTop : 0;
+    var number = (b.ref ? '<span class="ref">' + esc(b.ref) + '</span>' : 'ללא מספר') + (b.refAlias ? ' (קודם: <span class="ref">' + esc(b.refAlias) + '</span>)' : '');
+    var listed = findBooking(b.id);
+    var editing = state.edit && state.edit.id === b.id;
+    var html = '<div class="fh"><div class="t"><h3 id="card-h" tabindex="-1">' + esc(b.name || 'הזמנה') + '</h3><span class="sub">' + number + (b.stayLabel ? ' · ' + esc(b.stayLabel) : '') + '</span></div>' +
+      frameContact(b, '<button type="button" class="btn ghost ic" data-card="close" aria-label="סגירה">✕</button>') + '</div><div class="fb">' +
+      '<dl class="meta">' +
+      '<div class="span2"><dt class="sr-only">מצב</dt><dd class="labels">' + statusPill(b.status) + paymentPill(cardPaymentLabel(b)) + (b.origin && ORIGINS[b.origin] ? ' <span class="pill plain">' + esc(ORIGINS[b.origin]) + '</span>' : '') + '</dd></div>' +
+      cardDates(b) +
       (b.adults ? '<div><dt>אורחים</dt><dd>' + [adultsText(b.adults), participantsText(b.participants)].filter(Boolean).join(' · ') + '</dd></div>' : '') +
+      (b.nights && /^\d{4}-/.test(b.start || '') ? '<div><dt>לילות</dt><dd>' + esc(b.nights) + '</dd></div>' : '') +
       (b.payable ? '' : cardPrice(b)) +
       (b.price ? '<div><dt>מחיר</dt><dd>' + esc(b.price) + '</dd></div>' : '') +
-      (b.phone ? '<div><dt>טלפון</dt><dd><a href="tel:' + esc(b.phone) + '" dir="ltr">' + esc(b.phone) + '</a></dd></div>' : '') +
-      (b.email ? '<div><dt>אימייל</dt><dd dir="ltr">' + esc(b.email) + '</dd></div>' : '') +
-      (b.cancelledAt ? '<div><dt>בוטלה</dt><dd>' + esc(b.cancelledAt) + (b.cancelledBy ? ' · ביוזמת ' + esc(b.cancelledBy) : '') + '</dd></div>' : '') +
-      (b.origin && ORIGINS[b.origin] ? '<div><dt>מקור</dt><dd>' + esc(ORIGINS[b.origin]) + '</dd></div>' : '') +
-      '</dl>' + (b.payable ? moneyBlock(b) : priceBreakdown(b)) +
-      (b.notes ? '<div class="note">' + esc(b.notes) + '</div>' : '') +
+      (b.cancelledAt ? '<div class="span2"><dt>בוטלה</dt><dd>' + esc(b.cancelledAt) + (b.cancelledBy ? ' · ביוזמת ' + esc(b.cancelledBy) : '') + '</dd></div>' : '') +
+      '</dl>' +
       (state.editResult && state.editResult.id === b.id ? editResultBlock(b) : '') +
+      (editing ? editFormBlock(b) : '') +
       (b.invitePending ? '<p class="warnline">⚠ הזימון ליומן לכתובת המעודכנת עוד לא נשלח.</p><button type="button" class="btn" data-edit="invite">לשלוח את הזימון שוב</button>' : '') +
-      (state.edit && state.edit.id === b.id ? editFormBlock(b) : '') +
-      (b.kind === 'cancelled' ? '' : noteBlock(b)) +
+      (b.payable ? moneyBlock(b) : priceBreakdown(b)) +
       (b.kind === 'booking' ? '<div id="card-agreement">' + agreementBlock(b) + '</div>' : '') +
-      '<div id="card-history">' + historyBlock() + '</div>' +
+      (b.notes || b.kind !== 'cancelled' ? '<h4 class="tag">הערות</h4><div class="lst">' + (b.notes ? '<div class="ln"><span class="grow note">' + esc(b.notes) + '</span><span class="mut sm">אורח</span></div>' : '') + (b.kind === 'cancelled' ? '' : noteBlock(b)) + '</div>' : '') +
       (b.summaryPending ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה.</p>' : '') +
-      (state.cardNote ? '<p class="what">' + esc(state.cardNote) + '</p>' : '') +
+      (state.cardNote ? '<p class="what" role="status">' + esc(state.cardNote) + '</p>' : '') +
       (state.cardOffline && state.cardOffline.id === b.id && !(b.payable && pendingOf(b.id)) ? '<p class="warnline" role="status">' + esc(state.cardOffline.text) + '</p><div class="actions"><button type="button" class="btn" data-pay="reload">בדיקה שוב</button></div>' : '') +
-      '<div class="actions wrap">' +
-      (b.kind === 'booking' && b.editable && !(state.edit && state.edit.id === b.id) ? '<button type="button" class="btn" data-card="edit">עריכת ההזמנה</button>' : '') +
-      (b.kind === 'booking' && b.email && b.ref ? '<button type="button" class="btn quiet" data-card="summary"' + (state.cardSummaryBusy ? ' aria-disabled="true"' : '') + '>שליחת סיכום</button>' : '') +
+      '<details class="fd lst" id="card-more"' + (state.cardMore ? ' open' : '') + '><summary><span>' + [b.email ? 'אימייל' : '', b.phone ? 'טלפון' : '', b.origin || b.source ? 'מקור' : ''].filter(Boolean).concat(['היסטוריה']).join(', ') + '</span></summary><div class="b">' +
+        (b.phone ? '<p class="what">טלפון: <a href="tel:' + esc(b.phone) + '" class="ltr">' + esc(b.phone) + '</a></p>' : '') +
+        (b.email ? '<p class="what">אימייל: <span class="ltr">' + esc(b.email) + '</span></p>' : '') +
+        (b.origin && ORIGINS[b.origin] ? '<p class="what">מקור: ' + esc(ORIGINS[b.origin]) + '</p>' : b.source ? '<p class="what">מקור: ' + esc(({ website: 'האתר', console: 'המסוף', manual: 'יומן Google' })[b.source] || b.source) + '</p>' : '') +
+        '<div id="card-history">' + historyBlock() + '</div></div></details>' +
+      '</div><div class="fbar">' +
+      (b.kind === 'booking' && b.editable && !editing ? '<button type="button" class="btn" data-card="edit">עריכת ההזמנה</button>' : '') +
+      (b.kind === 'booking' && b.email && b.ref ? '<button type="button" class="btn" data-card="summary" aria-label="שליחת סיכום הזמנה במייל ל' + esc(b.name) + '"' + (state.cardSummaryBusy ? ' aria-disabled="true"' : '') + '>שליחת סיכום</button>' : '') +
       (b.kind === 'booking' && !b.numbered ? '<button type="button" class="btn quiet" data-card="number"' + (state.cardBusy ? ' aria-disabled="true"' : '') + '>הקצאת מספר</button>' : '') +
-      (b.whatsapp ? '<a class="btn wa icon" href="' + esc(b.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(b.name) + '">' + waIcon() + '</a>' : '') +
-      '<button type="button" class="btn quiet" data-card="close">סגירה</button></div></div>';
-    $('booking-card').innerHTML = html;
+      (listed && listed.cancellable ? '<button type="button" class="btn danger end" data-cancel="open" data-id="' + esc(b.id) + '" aria-label="ביטול ההזמנה של ' + esc(b.name) + '">ביטול</button>' : '') +
+      '</div>';
+    box.innerHTML = html;
+    var nb = box.querySelector('.fb');
+    if (nb && top) nb.scrollTop = top;
+    frameSettle();
   }
   // The internal note (backend saveNote_, History.js): the guest never sees it.
   function noteBlock(b) {
@@ -3587,14 +3665,14 @@
     focusFirst(act === 'keep-price' ? '#ef-manualPrice' : '#booking-card [data-edit="' + act + '"]');
   });
 
-  $('screen-bookings').addEventListener('input', function (e) {
+  $('frame').addEventListener('input', function (e) {
     if (e.target.id === 'note-text' && state.noteEdit) {
       state.noteEdit.text = e.target.value;
       var c = $('note-count');
       if (c) c.textContent = String(e.target.value.length);
     }
   });
-  $('screen-bookings').addEventListener('click', function (e) {
+  function onCardClick(e) {
     var noteBtn = e.target.closest('[data-note]');
     if (noteBtn && state.card) {
       var b = state.card, act = noteBtn.getAttribute('data-note');
@@ -3635,16 +3713,7 @@
     }
     var act = e.target.closest('[data-card]');
     if (!act) return;
-    if (act.getAttribute('data-card') === 'close') {
-      var opener = state.cardOpener;
-      if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return;
-      state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
-      state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; renderCard();
-      // A row redrawn while the card was open (its agreement's state changed): back to its name instead.
-      var again = !opener || document.body.contains(opener) ? null : document.querySelector('#screen-bookings [data-open-id="' + String(state.cardOpenId || '').replace(/["\\]/g, '') + '"]:not([data-agr-open])');
-      if (opener && document.body.contains(opener)) opener.focus(); else if (again) again.focus(); else focusFirst('#search-q');
-      return;
-    }
+    if (act.getAttribute('data-card') === 'close') { closeCard(); return; }
     if (act.getAttribute('data-card') === 'number' && !state.cardBusy) {
       var b = state.card;
       state.cardBusy = true;
@@ -3662,7 +3731,9 @@
         if (res.ok) { load(true); loadHistory(b); }
       });
     }
-  });
+  }
+  $('screen-bookings').addEventListener('click', onCardClick);
+  $('frame').addEventListener('click', onCardClick);
 
   /** A closed date in the bookings tab: what closed it, and a reopen button with a second tap. */
   function blockItem(b) {
@@ -4390,6 +4461,103 @@
   }
 
   $('price-add').onclick = function () { openPriceForm(null); };
+
+  // ---- The frame: one dialog for a request, a booking card or a cancellation. On a phone it is a sheet
+  // over the list (modal: the page behind is inert and keeps its scroll); on a computer a 440px panel
+  // beside the list, which stays usable. It closes by its ✕, Esc, the browser's back button and, on a
+  // phone, a tap on the dimmed list; focus goes back to the control that opened it.
+  var FRAME_SLOTS = { request: 'request-frame', card: 'booking-card', cancel: 'cancel-panel' };
+  var FRAME_TITLES = { request: 'rqx-title', card: 'card-h', cancel: 'cf-title' };
+  var frm = { kind: '', opener: null, pushed: false, skipPop: 0 };
+  function frameWide() { var app = document.querySelector('.app'); return !!app && app.clientWidth >= 760; }
+  /** Shows the frame with this kind's content; `opener` (outside the frame) gets the focus back on close. */
+  function frameOpen(kind, opener) {
+    if (opener && !$('frame').contains(opener)) frm.opener = opener;
+    else if (!frm.kind) frm.opener = document.activeElement && document.activeElement !== document.body && !$('frame').contains(document.activeElement) ? document.activeElement : null;
+    frm.kind = kind;
+    Object.keys(FRAME_SLOTS).forEach(function (k) { $(FRAME_SLOTS[k]).hidden = k !== kind; });
+    $('frame').hidden = false;
+    frameLabel();
+    frameMode();
+    // The browser's back button closes it: one history entry while it is open.
+    if (!frm.pushed) { try { history.pushState({ consoleFrame: true }, ''); frm.pushed = true; } catch (e) {} }
+  }
+  function frameLabel() {
+    var t = frm.kind && $(FRAME_TITLES[frm.kind]);
+    if (t) { $('frame').setAttribute('aria-labelledby', t.id); $('frame').removeAttribute('aria-label'); }
+    else { $('frame').removeAttribute('aria-labelledby'); $('frame').setAttribute('aria-label', 'פרטים'); }
+  }
+  /** Modal on a phone only: there the rest of the page is inert and does not scroll. */
+  function frameMode() {
+    var open = !!frm.kind, modal = open && !frameWide();
+    $('frame').setAttribute('aria-modal', String(modal));
+    $('frame-scrim').hidden = !modal;
+    document.querySelector('.app').classList.toggle('frame-wide', open && !modal);
+    document.documentElement.classList.toggle('frame-lock', modal);
+    ['header.top', 'main', 'nav.tabs'].forEach(function (sel) { var el = document.querySelector(sel); if (el) el.inert = modal; });
+  }
+  /** Hides the frame; focus goes to `focusTo` (the opener when not given) if it is still on the page. */
+  function frameHide(focusTo) {
+    var opener = frm.opener;
+    frm.kind = ''; frm.opener = null;
+    $('frame').hidden = true;
+    Object.keys(FRAME_SLOTS).forEach(function (k) { $(FRAME_SLOTS[k]).hidden = true; });
+    frameMode();
+    if (frm.pushed) { frm.pushed = false; frm.skipPop++; try { history.back(); } catch (e) { frm.skipPop--; } }
+    var to = focusTo === undefined ? opener : focusTo;
+    if (to && document.body.contains(to) && to.getClientRects().length) to.focus();
+  }
+  /** After a redraw: a kind whose content is gone gives way (a cancellation to its card, else closed). */
+  function frameSettle() {
+    if (frm.kind === 'cancel' && !state.cancel) { if (state.cardOpenId) frameOpen('card'); else frameHide(null); }
+    else if (frm.kind === 'card' && !state.cardOpenId) frameHide(null);
+    else if (frm.kind === 'request' && !state.rqOpen) frameHide(null);
+    else if (frm.kind) frameLabel();
+  }
+  /** ✕, Esc, back or the dimmed list: each kind closes its own way. False when it can't close now. */
+  function frameCloseRequest() {
+    if (frm.kind === 'card') return closeCard();
+    if (frm.kind === 'cancel') return closeCancel(false);
+    if (frm.kind === 'request') return closeRequest();
+    return true;
+  }
+  window.addEventListener('popstate', function () {
+    if (frm.skipPop) { frm.skipPop--; return; }
+    if (!frm.kind || !frm.pushed) return;
+    frm.pushed = false;
+    frameCloseRequest();
+    // Still open (it can't close now, or a cancellation went back to its card): the entry comes back.
+    if (frm.kind && !frm.pushed) { try { history.pushState({ consoleFrame: true }, ''); frm.pushed = true; } catch (e) {} }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !frm.kind || !$('health-panel').hidden) return;
+    e.preventDefault();
+    frameCloseRequest();
+  });
+  $('frame-scrim').addEventListener('click', function () { if (frm.kind) frameCloseRequest(); });
+  window.addEventListener('resize', function () { if (frm.kind) frameMode(); });
+  // The card's details fold keeps its state through the card's redraws.
+  $('booking-card').addEventListener('toggle', function (e) { if (e.target.id === 'card-more') state.cardMore = e.target.open; }, true);
+
+  /** Closes a request's frame (phase 3 fills it). */
+  function closeRequest() { state.rqOpen = null; frameHide(); return true; }
+
+  /** Closes the booking card (asking first about a payment typed in and not saved). */
+  function closeCard() {
+    var opener = state.cardOpener;
+    if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return false;
+    state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
+    state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null;
+    // An answer still on its way for this card no longer opens it.
+    state.cardSeq = (state.cardSeq || 0) + 1;
+    var openId = state.cardOpenId;
+    state.cardOpenId = null;
+    $('booking-card').innerHTML = '';
+    // A row redrawn while the card was open (its agreement's state changed): back to its name instead.
+    var again = !opener || document.body.contains(opener) ? null : document.querySelector('#screen-bookings [data-open-id="' + String(openId || '').replace(/["\\]/g, '') + '"]:not([data-agr-open])');
+    frameHide(opener && document.body.contains(opener) ? opener : again || $('search-q'));
+    return true;
+  }
 
   // ---- Tabs, header
 
