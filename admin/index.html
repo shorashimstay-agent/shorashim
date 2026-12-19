@@ -44,7 +44,7 @@
   .brand { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 400; font-size: inherit; min-width: 0; }
   .brand img { width: 28px; height: 28px; object-fit: contain; flex: none; }
   .brand .word { font-family: var(--serif); font-size: 17px; letter-spacing: .02em; color: #665548; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tools { display: flex; gap: 2px; align-items: center; }
+  .tools { display: flex; gap: 10px; align-items: center; }
   .health { font-size: 12px; color: var(--muted); gap: 5px; border-color: transparent; padding: 0 6px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #2A8F4F; box-shadow: 0 0 0 3px rgba(42,143,79,.14); display: inline-block; flex: none; }
   /* A problem is a larger dot with an "!", not only a red one (WCAG 1.4.1). */
@@ -84,6 +84,8 @@
   .ln { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 3px 8px; font-size: 13.5px; }
   .ln .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .ln .grow.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* A row holding a button is 44px tall: its button's 44px zone stays inside the row, clear of its neighbours'. */
+  .ln:has(.btn), ul.pays li:has(.btn), ul.dec li:has(.btn), .ucard:has(.btn), .state:has(.btn), #bot-panel .row:has(.btn), #health-panel .row:has(.btn) { min-height: 44px; }
   .lbl { font-size: 11px; letter-spacing: .14em; color: var(--accent); padding: 8px 8px 2px; }
 
   .banner { padding: 8px 10px; margin: 0 0 8px; font-size: 13.5px; border: 1px solid; }
@@ -118,15 +120,17 @@
   .btn.quiet { border-color: var(--line); }
   .btn.ghost { border-color: transparent; }
   .btn.ic, .btn.icon { width: 30px; min-width: 30px; padding: 0; flex: none; }
+  /* An icon button's zone is 44px wide too; the gaps beside icon buttons leave room for it (14px between two, 10px beside a text button). */
+  .btn.ic::after, .btn.icon::after { inset: -7px; }
   .btn.lg { min-height: 38px; }
   .btn.lg::after { inset: -3px -2px; }
   .btn svg { flex: none; }
   .linkish { background: none; border: 0; padding: 0; min-height: 0; font: inherit; color: inherit; text-align: start; display: inline; cursor: pointer; }
   .linkish:hover { text-decoration: underline; }
-  .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 16px 10px; align-items: center; margin-top: 8px; }
   .actions > span:empty { display: none; }
-  .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .stack { display: grid; gap: 8px; justify-items: start; }
+  .bar { display: flex; align-items: center; gap: 16px 10px; flex-wrap: wrap; }
+  .stack { display: grid; gap: 14px; justify-items: start; }
 
   /* ---- Fields: 34px, 16px text. */
   input:not([type=checkbox]):not([type=radio]), textarea, select { min-height: 34px; padding: 4px 8px; font: inherit; font-size: 16px; border: 1px solid #CFC4B4; border-radius: 2px; background: #fff; color: var(--ink); max-width: 100%; }
@@ -146,7 +150,7 @@
   .pgrid > div { min-width: 0; }
 
   /* Toggle groups: compact chips; a segmented row where there are two or three. */
-  .choices { display: flex; flex-wrap: wrap; gap: 4px; }
+  .choices { display: flex; flex-wrap: wrap; gap: 16px 4px; }
   .choices button { min-height: 28px; font-size: 12.5px; letter-spacing: 0; border-color: var(--line); background: var(--bg); padding: 2px 8px; }
   .choices button::after { inset: -8px -2px; }
   .choices button[aria-pressed="true"] { background: var(--ink); color: var(--ivory); border-color: var(--ink); }
@@ -212,7 +216,7 @@
   #frame .handle { width: 36px; height: 4px; border-radius: 2px; background: #CFC4B4; margin: 6px auto 0; flex: none; }
   .slot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .slot > article { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .fh { display: flex; align-items: center; gap: 6px; padding: 4px 10px 8px; border-bottom: 1px solid var(--line); flex: none; }
+  .fh { display: flex; align-items: center; gap: 14px; padding: 4px 10px 8px; border-bottom: 1px solid var(--line); flex: none; }
   .fh .t { flex: 1; min-width: 0; }
   .fh h3 { font-family: var(--serif); font-weight: 400; font-size: 19px; line-height: 1.15; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fh .t .sub { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -242,7 +246,7 @@
   .rq .amt { font-weight: 600; text-align: end; }
   .rq .l2 { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rq .l2.bad { color: var(--bad); white-space: normal; }
-  .rq .acts { display: flex; gap: 4px; justify-content: flex-end; position: relative; z-index: 1; }
+  .rq .acts { display: flex; gap: 10px; justify-content: flex-end; position: relative; z-index: 1; }
   .rq .nt { grid-column: 1 / -1; font-family: var(--serif); font-style: italic; font-size: 13px; color: var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   ul.dec li { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 3px 8px; font-size: 13.5px; }
   ul.dec .grow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -281,15 +285,15 @@
   .modebar small { display: block; font-size: 12px; opacity: .9; }
   .modebar .btn { color: #fff; border-color: rgba(255,255,255,.6); }
   .strip { background: var(--paper); border: 1px solid var(--line); border-top: 2px solid #1F3A5F; padding: 8px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; margin: 6px 0; }
-  .strip .acts { display: flex; gap: 4px; }
+  .strip .acts { display: flex; gap: 10px; }
   .strip b { font-weight: 600; }
   .calside > * + * { margin-top: 8px; }
-  .extra-row { display: grid; grid-template-columns: minmax(0, 1fr) 84px 30px; gap: 4px; align-items: end; }
+  .extra-row { display: grid; grid-template-columns: minmax(0, 1fr) 84px 30px; gap: 4px 10px; align-items: end; }
   .extra-row label { margin-top: 6px; }
 
   /* ---- Bookings */
   .search { margin: 0 0 8px; }
-  .search .row { display: flex; gap: 6px; flex-wrap: nowrap; }
+  .search .row { display: flex; gap: 10px; flex-wrap: nowrap; }
   .search input { flex: 1; min-width: 0; }
   .seg { display: flex; border: 1px solid var(--ink); margin: 0 0 4px; }
   .seg button { flex: 1; font-size: 12.5px; border: 0; border-inline-start: 1px solid var(--ink); border-radius: 0; background: transparent; padding: 0 6px; }
@@ -327,7 +331,7 @@
   ul.pays .voided { text-decoration: line-through; color: var(--muted); }
   ul.pays .voidbox { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex-basis: 100%; padding: 4px 0; }
   .state { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; }
-  .state .acts { margin-inline-start: auto; display: flex; gap: 4px; flex-wrap: wrap; }
+  .state .acts { margin-inline-start: auto; display: flex; gap: 16px 10px; flex-wrap: wrap; }
   ol.history { padding-inline-start: 18px; margin: 4px 0; font-size: 13px; }
   ol.history li { margin: 0 0 4px; }
   .editform h4 { font-size: 11px; font-weight: 400; letter-spacing: .14em; color: var(--accent); margin: 12px 0 0; }
@@ -349,7 +353,7 @@
   .ucard .when, .ucard .det { color: var(--muted); font-size: 12.5px; }
   .ucard.bad { background: var(--bad-bg); box-shadow: inset 3px 0 0 var(--bad); }
   .ucard.past { opacity: .7; }
-  .ucard .acts { display: flex; gap: 2px; }
+  .ucard .acts { display: flex; gap: 14px; }
   .pquote { font-size: 13.5px; line-height: 1.6; margin: 8px 0 0; padding-top: 6px; border-top: 1px solid var(--line); }
   .pquote b { font-family: var(--serif); font-weight: 400; font-size: 19px; }
 
@@ -359,7 +363,7 @@
   .kpi div + div { border-inline-start: 1px solid var(--line); }
   .kpi b { display: block; font-family: var(--serif); font-weight: 400; font-size: 18px; line-height: 1.1; }
   .kpi span { font-size: 10.5px; color: var(--muted); }
-  .modes { display: flex; flex-wrap: wrap; gap: 4px; }
+  .modes { display: flex; flex-wrap: wrap; gap: 16px 4px; }
   .modes .btn { min-height: 28px; font-size: 12.5px; background: var(--bg); border-color: var(--line); padding: 2px 8px; }
   .modes .btn::after { inset: -8px -2px; }
   .modes .btn[aria-current="true"] { background: var(--ink); color: var(--ivory); border-color: var(--ink); }
@@ -812,7 +816,8 @@
     var ago = function (m) { return m === null ? 'לא ידוע' : m < 60 ? 'לפני ' + m + ' דק׳' : 'לפני ' + Math.round(m / 60) + ' שע׳'; };
     $('health-dot').className = 'dot' + (ok ? '' : ' bad');
     $('health-word').textContent = h.staging ? 'בדיקות' : 'מערכת';
-    $('health-text').textContent = ': ' + (h.staging ? 'סביבת בדיקות · ' : '') + (ok ? 'הכול תקין' : 'יש בעיה');
+    // On staging the word itself says "בדיקות"; the state follows it once.
+    $('health-text').textContent = ': ' + (ok ? 'הכול תקין' : 'יש בעיה');
     var rows = [
       { bad: !triggersOk, html: '<div class="row"><span>טריגרים (גיליון, יומן, תזמון)</span><span class="pill ' + (triggersOk ? 'ok' : 'bad') + '">' + (triggersOk ? 'פעילים' : 'חסרים') + '</span></div>' },
       { bad: !checkedOk, html: '<div class="row"><span>בדיקת עדכון אחרונה</span><span class="pill ' + (checkedOk ? 'ok' : 'bad') + '">' + ago(checked) + '</span></div>' },
@@ -1142,6 +1147,11 @@
   function openRequest(id, opener, decision) {
     var req = state.data.requests.filter(function (x) { return x.id === id; })[0];
     if (!req) return;
+    // A card or a cancellation in the frame closes its own way first (asking about unsaved changes).
+    if (frm.kind && frm.kind !== 'request' && !frameYield()) return;
+    // Another request's edit (or this one's, when a decision is asked) is not dropped unsaved without asking.
+    var e = state.reqEdit;
+    if (e && !e.busy && (e.id !== id || decision) && JSON.stringify(e.f) !== e.start && !window.confirm(UNSAVED_CLOSE)) return;
     if (state.rqOpen !== id && state.reqEdit && !state.reqEdit.busy) state.reqEdit = null;
     state.rqOpen = id;
     if (decision) {
@@ -1158,7 +1168,7 @@
   /** Closes the request's frame; focus goes back to its row. False while its edit is being saved. */
   function closeRequest() {
     var id = state.rqOpen;
-    if (state.reqEdit && state.reqEdit.busy) return false;
+    if (state.reqEdit && state.reqEdit.id === id && state.reqEdit.busy) return false;
     if (state.reqEdit && state.reqEdit.id === id && JSON.stringify(state.reqEdit.f) !== state.reqEdit.start && !window.confirm(UNSAVED_CLOSE)) return false;
     if (state.reqEdit && state.reqEdit.id === id) state.reqEdit = null;
     if (state.confirming && state.confirming.id === id && !state.busy[id]) state.confirming = null;
@@ -2246,8 +2256,8 @@
     if (!finished && c.step === 'form' && String($('cf-reason') ? $('cf-reason').value : c.reason || '').trim() && !window.confirm(UNSAVED_CLOSE)) return false;
     state.cancel = null;
     $('cancel-panel').innerHTML = '';
-    // Not finished, or another booking's card is open under it: back to that card, as it was.
-    if (state.cardOpenId && (!finished || state.cardOpenId !== id)) {
+    // Not finished, over its own booking's card: back to that card, as it was.
+    if (!finished && state.cardOpenId && state.cardOpenId === id) {
       frameOpen('card');
       focusFirst('#booking-card [data-cancel="open"]');
       return true;
@@ -2303,6 +2313,8 @@
   function openCancel(id, opener) {
     // One cancellation at a time: while one runs, its answer must not land on another booking's form.
     if (state.cancel && state.cancel.step === 'busy') { announce('ביטול אחר עדיין מתבצע. רגע.'); return; }
+    // Only a cancellation of the open card's own booking keeps that card underneath; anything else closes first.
+    if (frm.kind && !(frm.kind === 'card' && state.cardOpenId === id) && !frameYield()) return;
     state.cancel = { id: id, step: 'form', by: '', notify: null, reason: '', error: '', requestId: '' };
     frameOpen('cancel', opener);
     renderCancel();
@@ -2415,8 +2427,10 @@
     }, function () { $('search-results').innerHTML = '<p class="warnline">אין חיבור. נסו שוב.</p>'; });
   });
   function openBooking(ref, id, opener, agreementPreview) {
-    // A payment typed in and not saved is not dropped without asking (reopening the same booking too).
-    if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return;
+    // A request or a cancellation in the frame closes its own way first; a card's unsaved payment, edit
+    // or note is not dropped without asking (reopening the same booking too).
+    if (frm.kind && frm.kind !== 'card' && !frameYield()) return;
+    if (!cardMayClose()) return;
     // A form or confirm belongs to the card it was opened on; a write in progress stays in payPending.
     state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
     var seq = state.cardSeq = (state.cardSeq || 0) + 1;
@@ -2428,11 +2442,11 @@
     state.edit = null;
     state.editResult = null;
     state.cardMore = false;
-    // A cancellation open over another booking's card gives way (not while it runs).
-    if (state.cancel && state.cancel.step !== 'busy') { state.cancel = null; renderCancel(); }
     frameOpen('card', opener || null);
     $('booking-card').innerHTML = cardShell('הזמנה', '<p class="what">טוענים…</p>');
     frameLabel();
+    // Focus moves into the frame at once (the loading heading), then to the card's heading when it loads.
+    focusFirst('#card-h');
     call('getBooking', { id: id, args: { ref: ref } }).then(function (res) {
       if (seq !== state.cardSeq) return; // a newer card was asked for
       if (!res.ok) { $('booking-card').innerHTML = cardShell('הזמנה', '<p class="warnline">ההזמנה לא נמצאה.</p>'); return; }
@@ -4721,6 +4735,8 @@
   }
   /** Hides the frame; focus goes to `focusTo` (the opener when not given) if it is still on the page. */
   function frameHide(focusTo) {
+    // Giving way to other content: the frame, its history entry and the inert page stay as they are.
+    if (frm.swapping) { frm.kind = ''; Object.keys(FRAME_SLOTS).forEach(function (k) { $(FRAME_SLOTS[k]).hidden = true; }); return; }
     var opener = frm.opener;
     frm.kind = ''; frm.opener = null;
     $('frame').hidden = true;
@@ -4762,14 +4778,35 @@
   // The card's details fold keeps its state through the card's redraws.
   $('booking-card').addEventListener('toggle', function (e) { if (e.target.id === 'card-more') state.cardMore = e.target.open; }, true);
 
+  /**
+   * Whether the open card may go: a payment typed in, an edit or an internal note not saved is not
+   * dropped without asking.
+   */
+  function cardMayClose() {
+    if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return false;
+    var editDirty = state.edit && editSnapshot(state.edit.f) !== state.edit.start;
+    var noteDirty = state.noteEdit && state.noteEdit.text !== state.noteEdit.shown;
+    return !((editDirty || noteDirty) && !window.confirm(UNSAVED_CLOSE));
+  }
+  /**
+   * Before the frame shows something else: what it holds closes its own way (its unsaved checks
+   * included), without hiding the frame. False when the owner keeps it.
+   */
+  function frameYield() {
+    if (!frm.kind) return true;
+    frm.swapping = true;
+    try {
+      if (frm.kind === 'cancel' && !closeCancel(false)) return false;
+      if (frm.kind === 'card' && !closeCard()) return false;
+      if (frm.kind === 'request' && !closeRequest()) return false;
+      return true;
+    } finally { frm.swapping = false; }
+  }
+
   /** Closes the booking card (asking first about a payment typed in and not saved). */
   function closeCard() {
     var opener = state.cardOpener;
-    if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return false;
-    // An edit or an internal note typed and not saved is not dropped without asking either.
-    var editDirty = state.edit && editSnapshot(state.edit.f) !== state.edit.start;
-    var noteDirty = state.noteEdit && state.noteEdit.text !== state.noteEdit.shown;
-    if ((editDirty || noteDirty) && !window.confirm(UNSAVED_CLOSE)) return false;
+    if (!cardMayClose()) return false;
     state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
     state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; state.noteEdit = null;
     // An answer still on its way for this card no longer opens it.
