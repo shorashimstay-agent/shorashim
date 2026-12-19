@@ -18,7 +18,7 @@ function bride(extra: Record<string, unknown> = {}) {
   };
 }
 
-async function fakeConsole(page: Page, bookings: Array<Record<string, unknown>>) {
+async function fakeConsole(page: Page, bookings: Array<Record<string, unknown>>, status: Record<string, Record<string, unknown>> = {}, slowStatus = '') {
   const calls: Array<{ op: string; id: string }> = [];
   await page.addInitScript((url) => {
     (window as any).CONSOLE_API = url;
@@ -41,7 +41,10 @@ async function fakeConsole(page: Page, bookings: Array<Record<string, unknown>>)
     const b = bookings.find((x) => x.id === body.id || x.ref === body.args?.ref);
     if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: { ...b, kind: 'booking', payments: [], payable: false } } });
     if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: { rows: [], cut: false } } });
-    if (body.op === 'agreementStatus') return route.fulfill({ json: { ok: true, agreement: { state: 'none', label: 'לא נשלח' }, eligible: true, why: '', needWedding: false } });
+    if (body.op === 'agreementStatus') {
+      if (slowStatus && body.id === slowStatus) await new Promise((r) => setTimeout(r, 1500));
+      return route.fulfill({ json: { ok: true, agreement: { state: 'none', label: 'לא נשלח' }, eligible: true, why: '', needWedding: false, ...(status[body.id] || {}) } });
+    }
     if (body.op === 'agreementPreview') return route.fulfill({ json: {
       ok: true, line: 'combined', lineLabel: 'משולב', entry: { date: '2027-01-12', time: '17:30' }, exit: { date: '2027-01-14', time: '16:00' }, ext: null,
       wedding: '2027-01-13', price: 3800, email: 'yes', warnings: [], agreement: { state: 'none', label: 'לא נשלח' },
@@ -80,4 +83,66 @@ test('a bride booking\'s row shows the agreement state, and "שליחת הסכם
   await expect(box.getByRole('button', { name: 'שליחה לחתימה' })).toBeVisible();
   expect(calls.map((c) => c.op), 'opened and previewed, nothing sent').not.toContain('agreementSend');
   expect(calls.map((c) => c.op)).toContain('agreementPreview');
+});
+
+
+const rowOf = (page: Page, ref: string) => page.locator(`#screen-bookings li[data-booking-ref="${ref}"]:has(p.ref)`);
+async function bookingsTab(page: Page) {
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+}
+
+test('the preview gets focus, not the send button; opening by the name shows the card without a preview', async ({ page }) => {
+  const calls = await fakeConsole(page, [bride()]);
+  await bookingsTab(page);
+  await rowOf(page, 'SH-ROW01').getByRole('button', { name: 'כלה בדיקה', exact: true }).click();
+  await expect(page.locator('#card-agreement')).toContainText('שליחת הסכם לחתימה');
+  expect(calls.map((c) => c.op)).not.toContain('agreementPreview');
+  await rowOf(page, 'SH-ROW01').getByRole('button', { name: 'שליחת הסכם לחתימה לכלה בדיקה' }).click();
+  await expect(page.locator('#card-agreement')).toContainText('כך ייראה ההסכם');
+  await expect(page.locator('#card-agreement .panel')).toBeFocused();
+  // a later reload of the same card's agreement (the preview's ביטול, then reopening by the name) opens no preview
+  await page.locator('#card-agreement').getByRole('button', { name: 'ביטול' }).click();
+  const previews = calls.filter((c) => c.op === 'agreementPreview').length;
+  await rowOf(page, 'SH-ROW01').getByRole('button', { name: 'כלה בדיקה', exact: true }).click();
+  await expect(page.locator('#card-agreement')).toContainText('שליחת הסכם לחתימה');
+  expect(calls.filter((c) => c.op === 'agreementPreview').length).toBe(previews);
+});
+
+test('failed and declined agreements can be sent again from the row; a stay under way keeps its state line', async ({ page }) => {
+  await fakeConsole(page, [
+    bride({ agreement: 'failed' }),
+    bride({ id: 'b-2', ref: 'SH-ROW02', name: 'כלה שסירבה', agreement: 'declined' }),
+    bride({ id: 'b-3', ref: 'SH-ROW03', name: 'כלה באירוח', agreement: 'waiting', cancellable: false }),
+    bride({ id: 'b-5', ref: 'SH-ROW05', name: 'סוג לא מוכר', stayType: 'legacy_type' }),
+  ]);
+  await bookingsTab(page);
+  await expect(rowOf(page, 'SH-ROW01')).toContainText('הסכם כלה: השליחה נכשלה');
+  await expect(rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ })).toBeVisible();
+  await expect(rowOf(page, 'SH-ROW02').getByRole('button', { name: /^שליחת הסכם/ })).toBeVisible();
+  await expect(rowOf(page, 'SH-ROW03')).toContainText('הסכם כלה: ממתין לחתימה');
+  await expect(rowOf(page, 'SH-ROW05'), 'a stay type with no agreement').not.toContainText('הסכם כלה');
+});
+
+test('a wedding date needed, or a booking that can\'t be sent: no preview, the card says what is missing', async ({ page }) => {
+  const calls = await fakeConsole(page, [bride(), bride({ id: 'b-2', ref: 'SH-ROW02', name: 'כלה לא מתאימה' })], {
+    'b-1': { needWedding: true },
+    'b-2': { eligible: false, why: 'stay_does_not_match_package' },
+  });
+  await bookingsTab(page);
+  await rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ }).click();
+  await expect(page.locator('#card-agreement').getByLabel('תאריך החתונה')).toBeVisible();
+  await rowOf(page, 'SH-ROW02').getByRole('button', { name: /^שליחת הסכם/ }).click();
+  await expect(page.locator('#card-agreement')).toContainText('לא ניתן לשלוח');
+  expect(calls.map((c) => c.op)).not.toContain('agreementPreview');
+});
+
+test('the row\'s button, then another booking opened before the answer: no preview on the other card', async ({ page }) => {
+  const calls = await fakeConsole(page, [bride(), bride({ id: 'b-2', ref: 'SH-ROW02', name: 'כלה שנייה' })], {}, 'b-1');
+  await bookingsTab(page);
+  await rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ }).click();
+  await rowOf(page, 'SH-ROW02').getByRole('button', { name: 'כלה שנייה', exact: true }).click();
+  await expect(page.locator('#card-agreement')).toContainText('שליחת הסכם לחתימה');
+  await page.waitForTimeout(2000);
+  expect(calls.map((c) => c.op)).not.toContain('agreementPreview');
 });
