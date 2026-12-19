@@ -364,16 +364,16 @@ test('prices: the server\'s own figure wins (price_changed), an agreed price is 
   assert.equal(JSON.parse(m.event('b1').extendedProperties.private.pricing).final, 3200);
 });
 
-test('a website booking: a name-only edit writes no pricing; a night added re-quotes an unagreed estimate', () => {
+test('a website booking: a name-only edit writes no pricing; a night added goes on top of its estimate, agreed on approval (owner, 19.12)', () => {
   const h = harness({ events: [booking('w1', couple(), ['2027-03-09', '2027-03-11'], { website: true })] });
   edit(h, 'w1', { name: 'דנה ל' });
   assert.equal(h.seen.patches.at(-1).body.extendedProperties.private.pricing, undefined);
   edit(h, 'w1', { checkOut: '2027-03-12' });
   const p = JSON.parse(h.event('w1').extendedProperties.private.pricing);
-  assert.deepEqual([p.base, p.addedNights, p.final, p.agreed], [3300, 0, 3300, false]);
+  assert.deepEqual([p.base, p.addedNights, p.final, p.agreed], [2100, 1200, 3300, true]);
   assert.equal(JSON.parse(h.event('w1').extendedProperties.private.request).estimate, 2100, 'a website booking keeps its site estimate');
   const card = h.ctx.getBooking_('', 'w1').booking;
-  assert.deepEqual([card.priceNow, card.priceAgreed, card.estimate], [3300, false, 2100]);
+  assert.deepEqual([card.priceNow, card.priceAgreed, card.estimate], [3300, true, 2100]);
 });
 
 test('checkEdit: the price, the conflicts (nothing expired, no lock), the nights and the summary rows without a price', () => {
@@ -566,7 +566,7 @@ test('the console overview: the price now and its fee preview from the stored pr
   const d = h.ctx.adminData_();
   const [a, b] = d.bookings;
   assert.deepEqual([a.priceNow, a.priceAgreed, a.agreedPrice, a.origin, a.cancelFees.guest.fee], [1500, true, 1500, 'whatsapp', 1500], 'under 7 days: 100% of the price now');
-  assert.deepEqual([b.priceNow, b.priceAgreed, b.agreedPrice, b.origin], [2100, false, 0, '']);
+  assert.deepEqual([b.priceNow, b.priceAgreed, b.agreedPrice, b.origin], [2100, true, 0, ''], 'an approved website booking: its estimate is agreed (owner, 19.12)');
   assert.deepEqual([d.requests[0].agreedPrice, d.requests[0].hash], [1900, h.ctx.requestHash_(pending.extendedProperties.shared)]);
 });
 

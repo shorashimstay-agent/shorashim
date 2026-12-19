@@ -359,8 +359,11 @@ test('agreementData_: a corrected time is printed, and the same corrections give
   assert.equal(fixed.d.times.out, ctx.PREP_END, 'the other end is untouched');
   assert.notEqual(ctx.agreementHash_(fixed.d), ctx.agreementHash_(plain.d));
   assert.equal(ctx.agreementHash_(ctx.agreementData_('uid1@google.com', fixed.d.fix).d), ctx.agreementHash_(fixed.d), 'the status check recomputes with the issued corrections');
-  // no agreed price: refused
+  // an approved booking's price counts as agreed, even one never marked so (owner, 19.12)
   booking.extendedProperties.private.pricing = JSON.stringify({ base: 2650, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: 2650, agreed: false });
+  assert.equal(ctx.agreementData_('uid1@google.com', {}).ok, true);
+  // no price at all: refused
+  booking.extendedProperties.private.pricing = JSON.stringify({ base: null, addedNights: 0, extras: [], discountPct: 0, manualPrice: null, final: null, agreed: false });
   assert.equal(ctx.agreementData_('uid1@google.com', {}).error, 'price_not_agreed');
 });
 
@@ -377,9 +380,9 @@ test('the status op: a live agreement is checked under its issued corrections; o
   const status = () => ctx.agreementConsoleCall_({ op: 'agreementStatus', id: 'uid1@google.com' });
   booking.extendedProperties.private.agreement = JSON.stringify({ state: 'waiting', since: Date.now(), docId: 'd1', ...issuedWith({ entryTime: '15:00' }) });
   assert.equal(status().agreement.outOfDate, false, 'the same corrections: current');
-  // the price is no longer agreed: the live agreement can't be rebuilt, so it is out of date
+  // the price is gone: the live agreement can't be rebuilt, so it is out of date
   const pricing = booking.extendedProperties.private.pricing;
-  booking.extendedProperties.private.pricing = JSON.stringify({ ...JSON.parse(pricing), agreed: false });
+  booking.extendedProperties.private.pricing = JSON.stringify({ ...JSON.parse(pricing), final: null });
   const s = status();
   assert.equal(s.agreement.outOfDate, true);
   assert.equal(s.agreement.outOfDateWhy, 'price_not_agreed');
@@ -854,4 +857,20 @@ test('the delete-failed alert is sent once, however often SignWell redelivers th
   w.ctx.agreementApply_(w.doc('o1', 'Sent', { nonce: 'x' }), 'document_sent');
   w.ctx.agreementApply_(w.store.docs.o1, 'document_sent');
   assert.equal(w.store.mails.length, before + 1);
+});
+
+
+test('an approved website booking whose only price is the site estimate can be sent an agreement (owner, 19.12)', () => {
+  const ctx = load();
+  const booking = { id: 'ev1', iCalUID: 'uid1@google.com', status: 'confirmed', created: '2026-12-11T10:00:00Z', start: { dateTime: '2027-04-12T17:30:00+03:00' }, end: { dateTime: '2027-04-13T16:00:00+03:00' },
+    extendedProperties: { shared: { source: 'website', ref: 'SH-ABC' }, private: { request: JSON.stringify({ stayType: 'bride_night_day', checkIn: '2027-04-13', start: '2027-04-12', end: '2027-04-13', name: 'כלה', phone: '0501234567', email: 'b@example.com', estimate: 3800 }) } } };
+  ctx.findBooking_ = () => JSON.parse(JSON.stringify(booking));
+  ctx.fmt_ = (d) => new Date(d).toISOString().slice(0, 10);
+  const r = ctx.agreementData_('uid1@google.com', {});
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.d.price, 3800);
+  // a pending request is not a booking: its estimate stays an estimate
+  assert.deepEqual({ ...ctx.priceOf_({ estimate: 3800 }, { status: 'pending' }) }, { amount: 3800, agreed: false });
+  // the guest's summary email keeps its opening wording
+  assert.equal(ctx.agreedBooking_({ estimate: 3800 }, { source: 'website' }), false);
 });

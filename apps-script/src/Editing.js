@@ -76,8 +76,10 @@ function editCurrent_(item) {
     range: range,
     shape: timed ? 'timed' : eventStayShape(req, range),
     editable: bookingEditable_(item, props, req),
-    pricing: pricingOf_(props),
+    pricing: bookingPricingOf_(props),
     consoleBooking: props.source === 'console',
+    // The estimate counts as agreed on any approved booking (Summary.js approvedBooking_).
+    estimateAgreed: approvedBooking_(props),
   };
 }
 
@@ -109,7 +111,7 @@ function editPlan_(cur, args, list) {
   var nowLocal = fmt_(new Date(), "yyyy-MM-dd'T'HH:mm");
   var v = validateEdit({ req: cur.req, range: cur.range, shape: cur.shape }, changes, { today: today_(), now: nowLocal });
   if (!v.ok) return v.errors.stay === 'stay_not_editable' ? { error: 'stay_not_editable' } : { error: 'invalid', fields: v.errors };
-  var current = { req: cur.req, range: cur.range, pricing: cur.pricing, estimate: Number(cur.req.estimate) || 0, consoleBooking: cur.consoleBooking };
+  var current = { req: cur.req, range: cur.range, pricing: cur.pricing, estimate: Number(cur.req.estimate) || 0, consoleBooking: cur.estimateAgreed };
   var price = priceEdit(list, current, { req: v.req, range: v.range }, changes.extras, changes.discountPct, changes.manualPrice, { choice: changes.manualChoice });
   var req = v.req;
   // The event's new dates, as itemRange_ gives them (stayedNights_ reads `nights`).
@@ -338,7 +340,7 @@ function editHistory_(ref, id, cur, plan) {
   if (oldExtra !== newExtra) add('לילות נוספים', String(oldExtra), String(newExtra));
   if (Number(oldReq.adults) !== Number(newReq.adults)) add('אורחים', String(oldReq.adults), String(newReq.adults));
   if (Number(oldReq.participants || 0) !== Number(newReq.participants || 0)) add('משתתפי יום', String(oldReq.participants || 0), String(newReq.participants || 0));
-  var seed = seedPricing(cur.pricing, Number(oldReq.estimate) || 0, cur.consoleBooking);
+  var seed = seedPricing(cur.pricing, Number(oldReq.estimate) || 0, cur.estimateAgreed);
   var p = plan.price.pricing;
   var extrasText = function (list) {
     var total = list.reduce(function (s, x) { return s + (Number(x.price) || 0); }, 0);

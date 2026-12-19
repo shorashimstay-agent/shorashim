@@ -252,7 +252,7 @@ function getBooking_(ref, id) {
   // once approved) and events made by hand in Google Calendar don't.
   card.payable = x.kind === 'booking' && payable_(x.props);
   if (card.payable) {
-    card.priceLines = priceLines({ req: x.req, range: itemRange_(x.item), pricing: pricingOf_(x.props), estimate: Number(x.req.estimate) || 0, consoleBooking: x.props.source === 'console' });
+    card.priceLines = priceLines({ req: x.req, range: itemRange_(x.item), pricing: bookingPricingOf_(x.props), estimate: Number(x.req.estimate) || 0, consoleBooking: approvedBooking_(x.props) });
     cardPayments_(card, { kind: 'booking', id: x.id, ref: x.ref, price: priceOf_(x.req, x.props) });
   }
   var pendingNow = pendingSummaries_();
