@@ -54,7 +54,7 @@
   .dot.unknown { background: none; box-shadow: none; border: 2px solid #8A8175; width: 9px; height: 9px; }
 
   /* The system status: a short list dropping down under the header, the problem first. */
-  #health-panel { position: fixed; top: 46px; inset-inline: 0; z-index: 8; background: var(--paper); border-bottom: 1px solid var(--line); box-shadow: 0 10px 24px rgba(30,29,26,.12); }
+  #health-panel { position: fixed; top: 46px; inset-inline: 0; z-index: 10; background: var(--paper); border-bottom: 1px solid var(--line); box-shadow: 0 10px 24px rgba(30,29,26,.12); }
   #health-panel h3 { margin: 0; padding: 8px 10px 2px; font-size: 11px; font-weight: 400; letter-spacing: .14em; color: var(--accent); }
 
   main { padding: 10px 10px 74px; container: main / inline-size; }
@@ -415,14 +415,17 @@
     nav.tabs button { min-height: 62px; font-size: 11px; }
     nav.tabs button[aria-current="page"]::before { top: calc(50% - 14px); left: auto; right: 0; width: 2px; height: 28px; }
     .badge { top: 6px; }
+    .wide { display: inline; }
+  }
+  /* From 1000px the frame is a 440px panel beside the list (below it, a sheet over the list, as on a phone). */
+  @container app (min-width: 1000px) {
     .scrim { background: transparent; pointer-events: none; }
     #frame { top: 46px; left: 0; right: auto; width: 440px; border-radius: 0; box-shadow: 8px 0 30px rgba(0,0,0,.16); border-inline-start: 1px solid var(--line); }
     #frame .handle { display: none; }
     .fh { padding-top: 10px; }
-    .wide { display: inline; }
   }
   /* The frame takes its place beside the list: the list keeps working, and lays itself out again. */
-  .app.frame-wide main { margin-left: 440px; }
+  .app.frame-wide main, .app.frame-wide #error:not(:empty) { margin-left: 440px; }
 
   /* Two columns when the main area is wide enough (it narrows while the frame is open). */
   @container main (min-width: 700px) {
@@ -722,7 +725,7 @@
     $('frame').hidden = true;
     frameMode();
     // Its history entry goes too; the popstate that follows is ours, not a close.
-    if (frm.pushed) { frm.pushed = false; frm.skipPop++; try { history.back(); } catch (e) { frm.skipPop--; } }
+    if (frm.pushed) frameBack();
   }
 
   function showConsole() {
@@ -2696,7 +2699,7 @@
     var renewable = st.state === 'completed' && st.outOfDate;
     var waLink = g.wa ? '<a class="btn wa" href="' + esc(g.wa) + '" target="_blank" rel="noopener" data-agr="wa">' + waIcon() + 'שליחת הקישור בוואטסאפ</a>' : '';
     if (waLink) acts.push(waLink);
-    if ((canSend || renewable) && g.eligible && g.needWedding) {
+    if ((canSend || renewable) && g.eligible && g.needWedding && !g.preview) {
       // A wedding night of more than one night: the owner names the wedding date first.
       lines += '<div class="ln"><label for="agr-wedding0" class="grow">תאריך החתונה</label><input id="agr-wedding0" type="date" value="' + esc(g.wedding || '') + '"></div>';
       acts.push('<button type="button" class="btn primary" data-agr="wedding-go"' + (renewable ? ' data-new="1"' : '') + busy + '>' + (renewable ? 'המשך לשליחת הסכם חדש' : 'המשך לשליחת הסכם') + '</button>');
@@ -2704,7 +2707,7 @@
     if (renewable && !g.needWedding) acts.push('<button type="button" class="btn" data-agr="preview-new"' + busy + '>שליחת הסכם חדש</button>');
     if (st.state === 'waiting' || st.state === 'viewed') {
       acts.push('<button type="button" class="btn quiet" data-agr="resend"' + busy + '>קישור חתימה מחדש</button>');
-      acts.push('<button type="button" class="btn ghost ic" data-agr="cancel" aria-label="ביטול ההסכם"' + busy + '>✕</button>');
+      acts.push('<button type="button" class="btn quiet" data-agr="cancel"' + busy + '>ביטול ההסכם</button>');
     }
     if (st.hasPdf) acts.push('<button type="button" class="btn quiet" data-agr="pdf"' + busy + '>הורדת ההסכם החתום</button>');
     if (st.invite && (st.state === 'waiting' || st.state === 'viewed')) lines += '<p class="' + (st.invite === 'emailed' || st.invite === 'whatsapp_sent' ? 'what' : 'warnline') + '" style="padding:2px 8px">' + esc(AGR_INVITE[st.invite] || '') + (st.invite === 'emailed' || st.invite === 'whatsapp_sent' ? '' : ': יש לשלוח בוואטסאפ.') + '</p>';
@@ -4731,6 +4734,21 @@
   var FRAME_TITLES = { request: 'rqx-title', card: 'card-h', cancel: 'cf-title' };
   var frm = { kind: '', opener: null, pushed: false, skipPop: 0 };
   function frameWide() { var app = document.querySelector('.app'); return !!app && app.clientWidth >= 760; }
+  /** The frame is a side panel from 1000px of app width; below, a modal sheet. */
+  function framePanel() { var app = document.querySelector('.app'); return !!app && app.clientWidth >= 1000; }
+  /**
+   * Drops the frame's history entry, a moment later: an open that follows in the same task takes the
+   * entry over instead, so a back never lands after a new push.
+   */
+  function frameBack() {
+    frm.pushed = false;
+    clearTimeout(frm.pendingBack);
+    frm.pendingBack = setTimeout(function () {
+      frm.pendingBack = null;
+      frm.skipPop++;
+      try { history.back(); } catch (e) { frm.skipPop--; }
+    }, 0);
+  }
   /** Shows the frame with this kind's content; `opener` (outside the frame) gets the focus back on close. */
   function frameOpen(kind, opener) {
     if (opener && !$('frame').contains(opener)) frm.opener = opener;
@@ -4741,6 +4759,8 @@
     frameLabel();
     frameMode();
     // The browser's back button closes it: one history entry while it is open.
+    // A close's back still pending (an open in the same task): it is skipped, and its entry kept.
+    if (frm.pendingBack) { clearTimeout(frm.pendingBack); frm.pendingBack = null; frm.pushed = true; }
     if (!frm.pushed) { try { history.pushState({ consoleFrame: true }, ''); frm.pushed = true; } catch (e) {} }
   }
   function frameLabel() {
@@ -4750,7 +4770,7 @@
   }
   /** Modal on a phone only: there the rest of the page is inert and does not scroll. */
   function frameMode() {
-    var open = !!frm.kind, modal = open && !frameWide();
+    var open = !!frm.kind, modal = open && !framePanel();
     $('frame').setAttribute('aria-modal', String(modal));
     $('frame-scrim').hidden = !modal;
     document.querySelector('.app').classList.toggle('frame-wide', open && !modal);
@@ -4766,7 +4786,7 @@
     $('frame').hidden = true;
     Object.keys(FRAME_SLOTS).forEach(function (k) { $(FRAME_SLOTS[k]).hidden = true; });
     frameMode();
-    if (frm.pushed) { frm.pushed = false; frm.skipPop++; try { history.back(); } catch (e) { frm.skipPop--; } }
+    if (frm.pushed) frameBack();
     var to = focusTo === undefined ? opener : focusTo;
     if (to && document.body.contains(to) && to.getClientRects().length) to.focus();
   }
