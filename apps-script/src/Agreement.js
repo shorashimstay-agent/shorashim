@@ -477,9 +477,11 @@ function agreementPruneOnce_(now) {
   var cutoff = now - AGREEMENT_ONCE_DAYS * 86400000;
   var n = 0;
   Object.keys(all).forEach(function (k) {
-    // Saved records stay for good (about 80 bytes each): a document SignWell retries after 60 days
-    // must still find its copy. Claims for alerts, emails and sightings go.
-    if (k.indexOf(AGREEMENT_ONCE_PREFIX) === 0 && k.indexOf(AGREEMENT_ONCE_PREFIX + 'saved:') !== 0 && Number(String(all[k]).split('|')[0]) < cutoff) {
+    // Only passing marks go: 404 sightings and stale in-flight claims. Saved records, the queued mark
+    // and every alert and email claim stay for good (a few dozen bytes per document): an item the
+    // reconcile keeps checking must never alert again, however long it stays.
+    var passing = k.indexOf(AGREEMENT_ONCE_PREFIX + 'gone:') === 0 || k.indexOf(AGREEMENT_ONCE_PREFIX + 'saving:') === 0;
+    if (passing && Number(String(all[k]).split('|')[0]) < cutoff) {
       p.deleteProperty(k);
       n++;
     }
@@ -537,7 +539,7 @@ function agreementDeleteDoc_(docId, ref) {
   }
   if (!r.done) {
     agreementListAdd_(AGREEMENT_PENDING_DELETES, { docId: docId, ref: ref || '' });
-    agreementAlert_('הסכם ' + (ref || '') + ': מחיקת המסמך ב-SignWell לא הושלמה ותנוסה שוב בבוקר.');
+    if (agreementClaimOnce_('alert:deleteFailed:' + docId)) agreementAlert_('הסכם ' + (ref || '') + ': מחיקת המסמך ב-SignWell לא הושלמה ותנוסה שוב בבוקר.');
   }
   return r.done;
 }
@@ -920,7 +922,18 @@ function agreementApply_(doc, type) {
       if (!savedBefore) {
         // Always through the deduplicating save; a queued document (its cancel already told the owner)
         // gets no second alert.
-        var orphan = agreementSaveSignedOnce_(docId, String(meta.ref || ''));
+        var orphan;
+        try {
+          orphan = agreementSaveSignedOnce_(docId, String(meta.ref || ''));
+        } catch (saveErr) {
+          // A busy lock: the reconcile can't see an orphan, so it is queued for it (best effort).
+          try {
+            agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: String(meta.ref || '') });
+          } catch (e) {
+            console.error('orphan not queued', e);
+          }
+          throw saveErr;
+        }
         if (orphan.fileId) agreementListRemove_(AGREEMENT_PDF_TO_SAVE, docId);
         if (!orphan.inFlight && !orphan.already) {
           if (!orphan.fileId) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: String(meta.ref || '') });
