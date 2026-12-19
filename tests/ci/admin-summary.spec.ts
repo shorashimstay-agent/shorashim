@@ -118,18 +118,24 @@ test('approval without a price sends none, and a failed summary is said plainly'
   expect(calls.find((c) => c.op === 'decide')!.args).toBeUndefined();
 });
 
+// The summary is sent from the booking's card (the redesign took it off the list row).
 test('a booking with an email has "שליחת סיכום": one call per click, the outcome announced', async ({ page }) => {
-  const calls = await fakeConsole(page, { bookings: [booking(), booking({ id: 'book-2', ref: '1004', name: 'בלי מייל', email: '' })], summary: [{ ok: true, emailed: true }, { ok: false, emailed: false, error: 'send' }] });
+  const cardOf = (b: any) => ({ ...b, kind: 'booking', status: 'מאושרת', historyKeys: [b.ref], numbered: true, payable: false });
+  const calls = await fakeConsole(page, { bookings: [booking(), booking({ id: 'book-2', ref: '1004', name: 'בלי מייל', email: '' })], found: [cardOf(booking()), cardOf(booking({ id: 'book-2', ref: '1004', name: 'בלי מייל', email: '' }))], summary: [{ ok: true, emailed: true }, { ok: false, emailed: false, error: 'send' }] });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'בלי מייל', exact: true }).click();
+  await expect(page.locator('#card-h')).toHaveText('בלי מייל');
+  await expect(page.getByRole('button', { name: /שליחת סיכום הזמנה במייל לבלי מייל/ }), 'no email, no button').toHaveCount(0);
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
   const button = page.getByRole('button', { name: 'שליחת סיכום הזמנה במייל לרון בדיקה' });
   await expect(button).toBeVisible();
-  await expect(page.getByRole('button', { name: /שליחת סיכום הזמנה במייל לבלי מייל/ }), 'no email, no button').toHaveCount(0);
   await axe(page);
   await button.click();
-  await expect(page.locator('#screen-bookings')).toContainText('סיכום ההזמנה נשלח במייל.');
+  await expect(page.locator('#booking-card')).toContainText('סיכום ההזמנה נשלח במייל.');
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true');
   await button.click();
-  await expect(page.locator('#screen-bookings')).toContainText('הסיכום לא נשלח: Google לא שלח את המייל');
+  await expect(page.locator('#booking-card')).toContainText('הסיכום לא נשלח: Google לא שלח את המייל');
   const sends = calls.filter((c) => c.op === 'sendSummary');
   expect(sends).toHaveLength(2);
   expect(sends[0].id).toBe('book-1');
@@ -213,7 +219,8 @@ test('an agreed price that is not a whole positive number is refused before appr
   await card.getByRole('button', { name: '✓ אישור' }).click();
   await card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)').fill('1500.5');
   await card.getByRole('button', { name: 'כן, לאשר' }).click();
-  await expect(card).toContainText('מחיר בשקלים שלמים, בין 1 ל-100,000');
+  // The confirmation step is in the request's frame.
+  await expect(page.locator('#request-frame')).toContainText('מחיר בשקלים שלמים, בין 1 ל-100,000');
   await expect(card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)')).toHaveAttribute('aria-invalid', 'true');
   expect(calls.filter((c) => c.op === 'decide')).toHaveLength(0);
 });
@@ -234,10 +241,11 @@ test('the agreed price is echoed as it will be stored, a price far from the esti
   await card.getByRole('button', { name: '✓ אישור' }).click();
   const price = card.getByLabel('מחיר מוסכם ב-₪ (לא חובה)');
   await price.fill('21000');
-  await expect(card).toContainText('יישמר כמחיר המוסכם: ₪21,000');
-  await expect(card).toContainText('המחיר רחוק מהערכת האתר');
+  const frame = page.locator('#request-frame');
+  await expect(frame).toContainText('יישמר כמחיר המוסכם: ₪21,000');
+  await expect(frame).toContainText('המחיר רחוק מהערכת האתר');
   await price.fill('2000');
-  await expect(card).not.toContainText('המחיר רחוק');
+  await expect(frame).not.toContainText('המחיר רחוק');
   // Typing then tapping confirm at once: the page doesn't re-render on leaving the field (Playwright's
   // click waits for a stable button, so this checks the flow, not a layout shift).
   await card.getByRole('button', { name: 'כן, לאשר' }).click();
@@ -245,15 +253,18 @@ test('the agreed price is echoed as it will be stored, a price far from the esti
   expect(calls.filter((c) => c.op === 'decide')).toHaveLength(1);
 });
 
-test('a booking with the summary button still fits a 320px phone', async ({ page }) => {
+test('a booking row and its card still fit a 320px phone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
-  await fakeConsole(page, { bookings: [booking({ cancellable: true })] });
+  await fakeConsole(page, { bookings: [booking({ cancellable: true })], found: [{ ...booking({ cancellable: true }), kind: 'booking', status: 'מאושרת', historyKeys: ['1002'], numbered: true }] });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
-  await expect(page.getByRole('button', { name: 'שליחת סיכום הזמנה במייל לרון בדיקה' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no horizontal scroll').toBe(true);
-  const who = await page.locator('#screen-bookings .item .who').first().boundingBox();
+  const who = await page.locator('#screen-bookings .bk .nm').first().boundingBox();
   expect(who!.width, 'the name keeps a readable width').toBeGreaterThan(90);
+  // The summary is sent from the card (a sheet over the list).
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'שליחת סיכום הזמנה במייל לרון בדיקה' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no horizontal scroll with the card open').toBe(true);
 });
 
 // ---- P3: search, the booking card, numbering, names on the calendar.
@@ -364,11 +375,14 @@ test('the card: the internal note is edited and saved; a stale save says what ch
   expect(saves[1].args.requestId).not.toBe(saves[0].args.requestId);
 });
 
-test('the bookings list shows the internal note apart from the guest\'s note', async ({ page }) => {
-  await fakeConsole(page, { bookings: [booking({ notes: 'מגיעים עם תינוק', internalNote: 'להכין עריסה' })] });
+// The notes moved from the list row to the booking's card.
+test('the booking card shows the internal note apart from the guest\'s note', async ({ page }) => {
+  const b = booking({ notes: 'מגיעים עם תינוק', internalNote: 'להכין עריסה' });
+  await fakeConsole(page, { bookings: [b], found: [{ ...b, kind: 'booking', status: 'מאושרת', historyKeys: ['1002'], numbered: true }] });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
-  const item = page.locator('#bookings-upcoming li').first();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  const item = page.locator('#booking-card');
   await expect(item).toContainText('מגיעים עם תינוק');
   await expect(item).toContainText('הערה פנימית: להכין עריסה');
 });
@@ -591,7 +605,7 @@ test('the bookings list shows the price now (agreed or an estimate) and a manual
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
   const items = page.locator('#bookings-upcoming li');
   await expect(items.first()).toContainText('מחיר מוסכם ₪1,890');
-  await expect(items.first().locator('.side .pill'), 'the origin pill (the labels are apart, P6)').toHaveText('WhatsApp');
+  await expect(items.first().locator('.nm .pill'), 'the origin pill (the labels are apart, P6)').toHaveText('WhatsApp');
   await expect(items.nth(1)).toContainText('הערכה ₪2,100');
   const card = await openCard(page, 'כלה', /כלה בדיקה/);
   await card.getByRole('button', { name: 'שליחת סיכום' }).click();
@@ -622,7 +636,9 @@ test('a pending request: its details and an agreed price are edited; the stale c
   let hash = 'rh1';
   const calls = await fakeConsole(page, { requests: () => [{ ...REQUEST, hash, agreedPrice: 0 }], requestEdit: [{ ok: false, error: 'stale' }, { ok: true, ref: '1001', hash: 'rh3' }] });
   await page.goto('/admin/');
-  const card = page.locator('[data-request-id="req-1"]');
+  // The request opens in the frame, where its details are edited.
+  await page.locator('#pending [data-request-id="req-1"]').getByRole('button', { name: 'דנה בדיקה' }).click();
+  const card = page.locator('#request-frame [data-request-id="req-1"]');
   await card.getByRole('button', { name: 'עריכת פרטים של דנה בדיקה' }).click();
   await expect(card.getByLabel('שם')).toBeFocused();
   await card.getByLabel('שם').fill('דנה לוי');
@@ -761,7 +777,8 @@ test('an agreed night before + prep day switched to the combined package without
 test('an amount typed as "1,500" is refused in every form, saving twice sends nothing, and the text stays as typed', async ({ page }) => {
   const calls = await fakeConsole(page, { requests: [{ ...REQUEST, hash: 'rh1', agreedPrice: 0 }], found: [coupleCard()] });
   await page.goto('/admin/');
-  const req = page.locator('[data-request-id="req-1"]');
+  await page.locator('#pending [data-request-id="req-1"]').getByRole('button', { name: 'דנה בדיקה' }).click();
+  const req = page.locator('#request-frame [data-request-id="req-1"]');
   await req.getByRole('button', { name: 'עריכת פרטים של דנה בדיקה' }).click();
   const agreed = req.getByLabel('מחיר מוסכם ב-₪ (לא חובה; ממלא מראש את האישור)');
   await agreed.fill('1,500');

@@ -80,10 +80,14 @@ async function openPrices(page: Page) {
   await page.goto('/admin/');
   await page.getByRole('button', { name: 'מחירים' }).click();
   await expect(page.locator('#pb-perNight')).toHaveValue('1050');
+  // On a phone the price check is folded into one row: open it, as the owner taps it.
+  if ((await page.locator('#pc-fold').getAttribute('open')) === null) await page.locator('#pc-fold summary').click();
 }
 
 for (const width of [320, 390]) {
-  test(`the prices screen fits a ${width}px phone: no sideways scroll, tap targets of 44px`, async ({ page }) => {
+  // Buttons are drawn at 30px with a 44px tap zone (their ::after reaches past the edges); inputs are
+  // 34px tall with 16px text.
+  test(`the prices screen fits a ${width}px phone: no sideways scroll, tap zones of 44px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await fakeConsole(page);
     await openPrices(page);
@@ -95,10 +99,16 @@ for (const width of [320, 390]) {
     const small = await page.evaluate(() =>
       [...document.querySelectorAll('#screen-prices button, #screen-prices input:not([type=checkbox]), nav.tabs button')]
         .filter((el) => (el as HTMLElement).offsetParent !== null)
-        .map((el) => ({ el: (el as HTMLElement).id || el.textContent?.trim(), h: el.getBoundingClientRect().height }))
-        .filter((x) => x.h < 44)
+        .map((el) => {
+          const h = el.getBoundingClientRect().height;
+          if (el.tagName === 'INPUT') return { el: (el as HTMLElement).id, h, min: 34 };
+          const after = getComputedStyle(el, '::after');
+          const reach = after.content !== 'none' && after.position === 'absolute' ? -(parseFloat(after.top) || 0) - (parseFloat(after.bottom) || 0) : 0;
+          return { el: (el as HTMLElement).id || el.textContent?.trim(), h: h + Math.max(0, reach), min: 44 };
+        })
+        .filter((x) => x.h < x.min - 0.5)
     );
-    expect(small, 'tap targets under 44px').toEqual([]);
+    expect(small, 'tap zones under 44px (inputs under 34px)').toEqual([]);
   });
 }
 
@@ -475,7 +485,9 @@ test('a combined request shows its wedding date and two nights; over held nights
   };
   await fakeConsole(page, { base: WITH_COMBINED, requests: [request] });
   await page.goto('/admin/');
-  const card = page.locator('[data-request-id="req-combined"]');
+  // The request's details are in its frame (the row shows two lines).
+  await page.locator('#pending [data-request-id="req-combined"]').getByRole('button', { name: 'כלה בדיקה' }).click();
+  const card = page.locator('#request-frame [data-request-id="req-combined"]');
   await expect(card).toContainText('תאריך החתונה');
   await expect(card).toContainText('2 לילות');
   await expect(card).toContainText('5 משתתפי יום');

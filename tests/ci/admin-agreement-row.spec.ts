@@ -1,5 +1,5 @@
-// The bride agreement on the booking list row (admin/index.html agreementRowLine / agreementRowButton,
-// owner 19.12.2026): the state on every bride booking's row, and "שליחת הסכם" that opens the card at the
+// The bride agreement on the booking list row (admin/index.html bookingItem / agreementRowButton,
+// owner 19.12.2026): the state on every bride booking's row ("הסכם: …"), and ✍ that opens the card at the
 // agreement's preview without sending anything. Against a fake backend; accessibility checked with axe.
 // The staging suite (tests/e2e/agreement.spec.ts) covers the real send.
 import { expect, test, type Page } from '@playwright/test';
@@ -81,12 +81,12 @@ test('a bride booking\'s row shows the agreement state, and "שליחת הסכם
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
   const row = (ref: string) => page.locator(`#screen-bookings li[data-booking-ref="${ref}"]:has(p.ref)`);
-  await expect(row('SH-ROW01')).toContainText('הסכם כלה: לא נשלח');
-  await expect(row('SH-ROW02')).toContainText('הסכם כלה: ממתין לחתימה');
+  await expect(row('SH-ROW01')).toContainText('הסכם: לא נשלח');
+  await expect(row('SH-ROW02')).toContainText('הסכם: ממתין לחתימה');
   await expect(row('SH-ROW02').getByRole('button', { name: /שליחת הסכם/ }), 'already waiting: no send button').toHaveCount(0);
   await expect(row('SH-ROW03')).toContainText('אין עדיין מחיר להסכם');
   await expect(row('SH-ROW03').getByRole('button', { name: /שליחת הסכם/ })).toHaveCount(0);
-  await expect(row('SH-ROW04'), 'a couple stay has no agreement').not.toContainText('הסכם כלה');
+  await expect(row('SH-ROW04'), 'a couple stay has no agreement').not.toContainText('הסכם:');
   await axe(page);
   await row('SH-ROW01').getByRole('button', { name: 'שליחת הסכם לחתימה לכלה בדיקה' }).click();
   const box = page.locator('#card-agreement');
@@ -132,11 +132,11 @@ test('failed and declined agreements can be sent again from the row; a stay unde
     bride({ id: 'b-5', ref: 'SH-ROW05', name: 'סוג לא מוכר', stayType: 'legacy_type' }),
   ]);
   await bookingsTab(page);
-  await expect(rowOf(page, 'SH-ROW01')).toContainText('הסכם כלה: השליחה נכשלה');
+  await expect(rowOf(page, 'SH-ROW01')).toContainText('הסכם: השליחה נכשלה');
   await expect(rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ })).toBeVisible();
   await expect(rowOf(page, 'SH-ROW02').getByRole('button', { name: /^שליחת הסכם/ })).toBeVisible();
-  await expect(rowOf(page, 'SH-ROW03')).toContainText('הסכם כלה: ממתין לחתימה');
-  await expect(rowOf(page, 'SH-ROW05'), 'a stay type with no agreement').not.toContainText('הסכם כלה');
+  await expect(rowOf(page, 'SH-ROW03')).toContainText('הסכם: ממתין לחתימה');
+  await expect(rowOf(page, 'SH-ROW05'), 'a stay type with no agreement').not.toContainText('הסכם:');
 });
 
 test('a wedding date needed, or a booking that can\'t be sent: no preview, the card says what is missing', async ({ page }) => {
@@ -178,7 +178,7 @@ test('after "שליחה לחתימה" in the card, the row shows the new state w
   await rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ }).click();
   await page.locator('#card-agreement').getByRole('button', { name: 'שליחה לחתימה' }).click();
   await expect(page.locator('#card-agreement')).toContainText('ממתין לחתימה');
-  await expect(rowOf(page, 'SH-ROW01')).toContainText('הסכם כלה: ממתין לחתימה');
+  await expect(rowOf(page, 'SH-ROW01')).toContainText('הסכם: ממתין לחתימה');
   await expect(rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ })).toHaveCount(0);
   expect(calls.filter((c) => c.op === 'agreementPreview').length, 'one preview: the reload after the send took no auto-preview').toBe(1);
   expect(calls.filter((c) => c.op === 'agreementSend').length).toBe(1);
@@ -186,7 +186,7 @@ test('after "שליחה לחתימה" in the card, the row shows the new state w
   page.once('dialog', (d) => d.accept());
   await page.locator('#card-agreement').getByRole('button', { name: 'ביטול ההסכם' }).click();
   await expect(page.locator('#card-agreement')).toContainText('ההסכם בוטל.');
-  await expect(rowOf(page, 'SH-ROW01')).toContainText('הסכם כלה: בוטל');
+  await expect(rowOf(page, 'SH-ROW01')).toContainText('הסכם: בוטל');
   await page.waitForLoadState('networkidle');
   await expect(page.locator('#card-agreement')).not.toContainText('כך ייראה ההסכם');
   expect(calls.filter((c) => c.op === 'agreementPreview').length).toBe(1);
