@@ -473,18 +473,20 @@
     <div id="error"></div>
 
     <section class="screen" id="screen-requests" aria-labelledby="h-requests">
-      <div class="head">
-        <span class="etag">01 · בקשות</span>
-        <h2 id="h-requests">בקשות</h2>
-        <p class="sub" id="requests-sub">טוען…</p>
-        <div class="stats" id="stats"></div>
+      <div class="ttl"><h2 id="h-requests">בקשות</h2><p class="sum" id="requests-sub">טוען…</p></div>
+      <div class="cols">
+        <div class="ca">
+          <div id="linked-note"></div>
+          <div id="attention"></div>
+          <div id="results"></div>
+          <h3 class="grp">ממתינות לאישור <span class="n" id="pending-n"></span></h3>
+          <div id="pending" class="lst"></div>
+        </div>
+        <div class="cb">
+          <h3 class="grp">החלטות אחרונות</h3>
+          <ul class="lst dec" id="decisions"></ul>
+        </div>
       </div>
-      <div id="linked-note"></div>
-      <div id="results"></div>
-      <h3 class="tag">ממתינות לאישור</h3>
-      <div id="pending"></div>
-      <h3 class="tag">החלטות אחרונות</h3>
-      <ul class="list" id="decisions"></ul>
     </section>
 
     <section class="screen" id="screen-calendar" aria-labelledby="h-calendar" hidden>
@@ -1020,43 +1022,134 @@
       (far ? '<p class="warnline">⚠ המחיר רחוק מהערכת האתר (' + money(estimate) + '). כדאי לבדוק שאין טעות הקלדה.</p>' : '');
   }
 
-  function requestCard(r, index) {
+  /** A date for a row: its weekday and day.month, the numbers kept left to right. */
+  function heShort(d) { var dt = parse(d); return DOW[dt.getDay()] + ' <span class="ltr">' + dt.getDate() + '.' + (dt.getMonth() + 1) + '</span>'; }
+  /** A request's stay for its row: arrival → departure, with the hours when the stay has them. */
+  function rowDates(r) {
+    if (r.stay && r.stay.start && r.stay.end) {
+      var at = function (t) { return heShort(t.slice(0, 10)) + ' <span class="ltr">' + esc(t.slice(11)) + '</span>'; };
+      return at(r.stay.start) + ' ← ' + at(r.stay.end);
+    }
+    return heShort(r.start) + ' ← ' + heShort(r.end);
+  }
+  function nightsShort(n) { return n === 0 ? 'ללא לינה' : n + ' ל׳'; }
+  function guestsShort(r) {
+    var a = Number(r.adults) || 0, p = Number(r.participants) || 0;
+    if (a === 2 && !p) return 'זוג';
+    return (a ? a + (p ? '' : ' מבוגרים') : '') + (p ? (a ? ' + ' : '') + p + ' משת׳' : '');
+  }
+  /** Time left on a request's hold, short; the full sentence for screen readers. */
+  function holdPill(r) {
+    if (!r.holding) return '<span class="pill bad" title="פג תוקף השמירה"><span aria-hidden="true">פג</span><span class="sr-only">פג תוקף השמירה</span></span>';
+    var hours = Math.max(1, Math.round((Date.parse(r.holdUntil) - Date.now()) / 3600000));
+    return '<span class="pill ' + (hours <= 6 ? 'warn' : 'plain') + '" title="התאריכים שמורים עוד ' + hours + ' שעות"><span aria-hidden="true">' + hours + ' ש׳</span><span class="sr-only">התאריכים שמורים עוד ' + hours + ' שעות</span></span>';
+  }
+
+  /** A pending request as a two-line row: the small actions on it; its name opens it in the frame. */
+  function requestRow(r, index) {
+    var conflict = r.conflicts && r.conflicts.length;
+    return '<article class="rq card' + (conflict ? ' conflict' : '') + (state.linkedId === r.id ? ' linked' : '') + (state.rqOpen === r.id ? ' open' : '') + '" data-request-id="' + esc(r.id) + '" aria-labelledby="req-name-' + index + '">' +
+      '<div class="l1">' + holdPill(r) + ' <button type="button" class="linkish name" id="req-name-' + index + '" data-action="open" aria-haspopup="dialog">' + esc(r.name) + '</button> · ' + esc(r.stayLabel) + '</div>' +
+      '<div class="amt">' + money(r.agreedPrice || r.estimate) + '</div>' +
+      (conflict ? '<div class="l2 bad">⚠ הלילות <span class="ltr">' + r.conflicts.map(heFull).join(', ') + '</span> כבר תפוסים. אפשר רק לדחות.</div>'
+        : '<div class="l2">' + rowDates(r) + ' · ' + nightsShort(r.nights) + '<span class="opt"> · ' + guestsShort(r) + '</span></div>') +
+      '<div class="acts">' + (r.whatsapp ? '<a class="btn wa ic" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(r.name) + '">' + waIcon() + '</a>' : '') +
+      '<button type="button" class="btn danger" data-action="decline">דחייה</button>' +
+      '<button type="button" class="btn primary" data-action="approve"' + (conflict ? ' disabled' : '') + '>✓ אישור</button></div>' +
+      (r.notes ? '<div class="nt">“' + esc(r.notes) + '”</div>' : '') + '</article>';
+  }
+
+  /** The open request in the frame: everything about it, its confirmation step or its edit, and the actions in the bar. */
+  function requestFrame(r) {
     var busy = state.busy[r.id];
     var conflict = r.conflicts && r.conflicts.length;
     var confirming = state.confirming && state.confirming.id === r.id ? state.confirming.decision : null;
-    var html = '<article class="card' + (conflict ? ' conflict' : '') + (state.linkedId === r.id ? ' linked' : '') + '" data-request-id="' + esc(r.id) + '" aria-labelledby="req-name-' + index + '">' +
-      '<div class="row"><h4 class="name" id="req-name-' + index + '">' + esc(r.name) + '</h4><span class="ref">' + esc(r.ref) + '</span></div>' +
-      '<div class="kind">' + esc(r.stayLabel) + '</div>' +
-      '<dl class="meta">' + datesMeta(r) +
+    var editing = state.reqEdit && state.reqEdit.id === r.id;
+    var stamp = function (t) { var d = new Date(t); return isNaN(d) ? '' : d.toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+    var html = '<article class="rqx" data-request-id="' + esc(r.id) + '" aria-labelledby="rqx-title">' +
+      '<div class="fh"><div class="t"><h3 id="rqx-title" tabindex="-1">' + esc(r.name) + '</h3><span class="sub">' + esc(r.stayLabel) + ' · <span class="ref">' + esc(r.ref) + '</span></span></div>' +
+      frameContact(r, '<button type="button" class="btn ghost ic" data-action="close" aria-label="סגירה">✕</button>') + '</div><div class="fb">' +
+      '<p class="lead">' + rowDates(r) + ' · ' + nightsText(r.nights) + ' · ' + guestsShort(r) + ' · <b>' + money(r.estimate) + '</b> הערכה</p>' +
+      '<div class="lst"><dl class="meta kv" style="border:0;background:none">' + datesMeta(r) +
       '<div><dt>אורחים</dt><dd>' + [adultsText(r.adults), participantsText(r.participants), nightsText(r.nights)].filter(Boolean).join(' · ') + '</dd></div>' +
       '<div><dt>הערכת מחיר</dt><dd>' + money(r.estimate) + '</dd></div>' +
       (r.agreedPrice ? '<div><dt>מחיר מוסכם</dt><dd>' + money(r.agreedPrice) + '</dd></div>' : '') +
-      '<div><dt>טלפון</dt><dd><a href="tel:' + esc(r.phone) + '" dir="ltr">' + esc(r.phone) + '</a></dd></div>' +
-      '<div><dt>אימייל</dt><dd dir="ltr">' + (r.email ? esc(r.email) : '—') + '</dd></div>' +
+      '<div><dt>טלפון</dt><dd><a href="tel:' + esc(r.phone) + '" class="ltr">' + esc(r.phone) + '</a></dd></div>' +
+      '<div><dt>אימייל</dt><dd class="ltr" style="text-align:start">' + (r.email ? esc(r.email) : '—') + '</dd></div>' +
+      (r.createdAt && stamp(r.createdAt) ? '<div><dt>התקבלה</dt><dd>' + esc(stamp(r.createdAt)) + '</dd></div>' : '') +
       (r.campaign ? '<div><dt>מקור</dt><dd>' + esc(r.campaign) + '</dd></div>' : '') + '</dl>' +
-      (r.notes ? '<div class="note">' + esc(r.notes) + '</div>' : '') +
-      (r.internalNote ? '<div class="note">הערה פנימית: ' + esc(r.internalNote) + '</div>' : '') +
-      (conflict ? '<p class="warnline">⚠ הלילות ' + r.conflicts.map(heFull).join(', ') + ' כבר תפוסים. אפשר רק לדחות.</p>' : '') +
-      '<div class="row" style="margin-bottom:10px">' + holdText(r) + '</div>';
-    if (state.reqEdit && state.reqEdit.id === r.id) return html + requestEditForm(r, index) + '</article>';
-    if (confirming) {
+      (r.notes ? '<div class="ln"><span class="grow note">“' + esc(r.notes) + '”</span></div>' : '') +
+      (r.internalNote ? '<div class="ln"><span class="grow note">הערה פנימית: ' + esc(r.internalNote) + '</span></div>' : '') +
+      '<div class="ln"><span class="grow">' + holdText(r) + '</span>' +
+      (r.hash && (!r.status || r.status === 'pending' || r.status === 'expired') && !editing ? '<button type="button" class="btn quiet" data-action="edit" aria-label="עריכת פרטים של ' + esc(r.name) + '">עריכת פרטים</button>' : '') + '</div></div>' +
+      (conflict ? '<p class="warnline">⚠ הלילות <span class="ltr">' + r.conflicts.map(heFull).join(', ') + '</span> כבר תפוסים. אפשר רק לדחות.</p>' : '');
+    var bar = '';
+    if (editing) html += requestEditForm(r, 0);
+    else if (confirming) {
       var approve = confirming === 'approve';
       html += '<div class="confirm" role="group" aria-label="אישור הפעולה"><p>' + (approve ? 'לאשר' : 'לדחות') + ' את הבקשה של ' + esc(r.name) + '?</p>' +
-        (approve ? '<label for="agreed-' + index + '">מחיר מוסכם ב-₪ (לא חובה)</label>' +
-          '<input id="agreed-' + index + '" data-agreed type="number" inputmode="numeric" min="1" step="1" value="' + esc(state.confirming.agreed || '') + '" aria-describedby="agreed-hint-' + index + (state.confirming.agreedError ? ' agreed-err-' + index + '" aria-invalid="true"' : '"') + (busy ? ' disabled' : '') + '>' +
-          (state.confirming.agreedError ? '<p class="fielderr" id="agreed-err-' + index + '">' + esc(state.confirming.agreedError) + '</p>' : '') +
+        (approve ? '<label for="agreed-0">מחיר מוסכם ב-₪ (לא חובה)</label>' +
+          '<input id="agreed-0" data-agreed type="number" inputmode="numeric" min="1" step="1" value="' + esc(state.confirming.agreed || '') + '" aria-describedby="agreed-hint-0' + (state.confirming.agreedError ? ' agreed-err-0" aria-invalid="true"' : '"') + (busy ? ' disabled' : '') + '>' +
+          (state.confirming.agreedError ? '<p class="fielderr" id="agreed-err-0">' + esc(state.confirming.agreedError) + '</p>' : '') +
           '<div data-agreed-echo>' + agreedEcho(Number(state.confirming.agreed), r.estimate) + '</div>' +
-          '<p class="hint" id="agreed-hint-' + index + '">יישמר בהזמנה ויופיע כאן ובכרטיס ההזמנה. המחיר ותנאי הביטול לא מופיעים בהודעות לאורח/ת (במייל יש רק קישור לתנאים); אותם מסכמים בשיחה.</p>' : '') +
-        '<div class="actions two"><button type="button" class="btn ' + (approve ? 'primary' : 'danger primary') + '" data-action="confirm" ' + (busy ? 'disabled' : '') + '>' +
-        (busy ? 'שומרים…' : approve ? 'כן, לאשר' : 'כן, לדחות') + '</button>' +
-        '<button type="button" class="btn quiet" data-action="cancel" ' + (busy ? 'disabled' : '') + '>ביטול</button></div></div>';
+          '<p class="hint" id="agreed-hint-0">יישמר בהזמנה ויופיע כאן ובכרטיס ההזמנה. המחיר ותנאי הביטול לא מופיעים בהודעות לאורח/ת (במייל יש רק קישור לתנאים); אותם מסכמים בשיחה.</p>' : '') + '</div>';
+      bar = '<button type="button" class="btn ' + (approve ? 'primary' : 'danger primary') + '" data-action="confirm" ' + (busy ? 'disabled' : '') + '>' + (busy ? 'שומרים…' : approve ? 'כן, לאשר' : 'כן, לדחות') + '</button>' +
+        '<button type="button" class="btn quiet" data-action="cancel" ' + (busy ? 'disabled' : '') + '>חזרה</button>' +
+        (approve ? '<button type="button" class="btn danger end" data-action="decline"' + (busy ? ' disabled' : '') + '>דחייה</button>' : '');
     } else {
-      html += '<div class="actions"><button type="button" class="btn primary" data-action="approve"' + (conflict ? ' disabled' : '') + '>✓ אישור</button>' +
-        '<button type="button" class="btn danger" data-action="decline">דחייה</button>' +
-        (r.whatsapp ? '<a class="btn wa icon" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(r.name) + '">' + waIcon() + '</a>' : '<span></span>') + '</div>' +
-        (r.hash && (!r.status || r.status === 'pending' || r.status === 'expired') ? '<button type="button" class="btn quiet" data-action="edit" style="margin-top:8px" aria-label="עריכת פרטים של ' + esc(r.name) + '">עריכת פרטים</button>' : '');
+      bar = '<button type="button" class="btn primary" data-action="approve"' + (conflict ? ' disabled' : '') + '>✓ אישור</button>' +
+        '<button type="button" class="btn danger end" data-action="decline">דחייה</button>';
     }
-    return html + '</article>';
+    return html + '</div><div class="fbar">' + bar + '</div></article>';
+  }
+
+  /** Draws the open request into the frame, or lets the frame close when it is gone (decided, refreshed away). */
+  function renderRequestFrame() {
+    var box = $('request-frame');
+    var r = state.rqOpen && state.data && state.data.requests.filter(function (x) { return x.id === state.rqOpen; })[0];
+    if (r && state.results.some(function (x) { return x.id === r.id; })) r = null;
+    if (!r) {
+      if (state.rqOpen && state.reqEdit && state.reqEdit.id === state.rqOpen) state.reqEdit = null;
+      state.rqOpen = null;
+      box.innerHTML = '';
+      frameSettle();
+      return;
+    }
+    var scroller = box.querySelector('.fb'), top = scroller ? scroller.scrollTop : 0;
+    box.innerHTML = requestFrame(r);
+    var nb = box.querySelector('.fb');
+    if (nb && top) nb.scrollTop = top;
+    frameSettle();
+  }
+
+  /** Opens a request in the frame (`decision`: straight at its confirmation step). */
+  function openRequest(id, opener, decision) {
+    var req = state.data.requests.filter(function (x) { return x.id === id; })[0];
+    if (!req) return;
+    if (state.rqOpen !== id && state.reqEdit && !state.reqEdit.busy) state.reqEdit = null;
+    state.rqOpen = id;
+    if (decision) {
+      if (state.reqEdit && state.reqEdit.id === id && !state.reqEdit.busy) state.reqEdit = null;
+      state.confirming = { id: id, decision: decision, agreed: decision === 'approve' && req.agreedPrice ? String(req.agreedPrice) : '', prefilled: decision === 'approve' ? req.agreedPrice || 0 : 0 };
+    } else if (state.confirming && state.confirming.id !== id && !state.busy[state.confirming.id]) state.confirming = null;
+    frameOpen('request', opener);
+    renderRequests();
+    var next = decision ? document.querySelector('#request-frame [data-action="confirm"]') : null;
+    if (next && !next.disabled) next.focus();
+    else focusFirst('#rqx-title');
+  }
+
+  /** Closes the request's frame; focus goes back to its row. False while its edit is being saved. */
+  function closeRequest() {
+    var id = state.rqOpen;
+    if (state.reqEdit && state.reqEdit.busy) return false;
+    if (state.reqEdit && state.reqEdit.id === id) state.reqEdit = null;
+    if (state.confirming && state.confirming.id === id && !state.busy[id]) state.confirming = null;
+    state.rqOpen = null;
+    frameHide(null);
+    renderRequests();
+    if (id) focusFirst('#pending [data-request-id="' + CSS.escape(id) + '"] .name');
+    return true;
   }
 
   // A pending request's limited edit (backend updateRequest_, apps-script/src/Editing.js): the guest's
@@ -1068,15 +1161,15 @@
       return '<label for="' + id + '">' + label + '</label><input id="' + id + '" data-rq="' + key + '" type="' + type + '" value="' + esc(f[key]) + '"' + (attrs || '') + (busy ? ' readonly' : '') +
         (err[key] ? ' aria-invalid="true" aria-describedby="' + id + '-err"' : '') + '>' + (err[key] ? '<p class="fielderr" id="' + id + '-err">' + esc(err[key]) + '</p>' : '');
     };
-    return '<div class="blockform" role="group" aria-label="עריכת פרטי הבקשה">' +
-      field('name', 'שם', 'text', ' maxlength="80" autocomplete="off"') +
-      field('phone', 'טלפון', 'tel', ' dir="ltr" autocomplete="off"') +
+    return '<div class="panel blockform" role="group" aria-label="עריכת פרטי הבקשה">' +
+      '<div class="fld"><div>' + field('name', 'שם', 'text', ' maxlength="80" autocomplete="off"') + '</div><div>' +
+      field('phone', 'טלפון', 'tel', ' dir="ltr" autocomplete="off"') + '</div></div>' +
       field('email', 'מייל (לא חובה)', 'email', ' dir="ltr" autocomplete="off"') +
       '<label for="rq-notes-' + index + '">הערות האורח/ת</label><textarea id="rq-notes-' + index + '" data-rq="notes" maxlength="' + NOTES_MAX + '"' + (busy ? ' readonly' : '') + '>' + esc(f.notes) + '</textarea>' +
       field('agreedPrice', 'מחיר מוסכם ב-₪ (לא חובה; ממלא מראש את האישור)', 'text', NUMERIC) +
       '<p class="hint">התאריכים לא משתנים כאן: לשינוי תאריכים דוחים את הבקשה ומזמינים מחדש. ההיסטוריה רושמת אילו שדות השתנו, בלי הערכים.</p>' +
       (e.error ? '<p class="warnline" role="alert">' + esc(e.error) + '</p>' : '') +
-      '<div class="actions two"><button type="button" class="btn primary" data-action="edit-save"' + (busy ? ' aria-disabled="true"' : '') + '>' + (busy ? 'שומרים…' : 'שמירת הפרטים') + '</button>' +
+      '<div class="actions stick"><button type="button" class="btn primary" data-action="edit-save"' + (busy ? ' aria-disabled="true"' : '') + '>' + (busy ? 'שומרים…' : 'שמירת הפרטים') + '</button>' +
       '<button type="button" class="btn quiet" data-action="edit-cancel"' + (busy ? ' aria-disabled="true"' : '') + '>ביטול</button></div></div>';
   }
 
@@ -1190,31 +1283,76 @@
     });
     var soon = d.bookings.filter(function (b) { return b.start >= d.today && b.start <= addDays(d.today, 7); }).length +
       d.channels.filter(function (c) { return c.start >= d.today && c.start <= addDays(d.today, 7); }).length;
-    var hour = new Date().getHours();
-    $('h-requests').textContent = hour < 12 ? 'בוקר טוב' : hour < 18 ? 'צהריים טובים' : 'ערב טוב';
-    $('requests-sub').textContent = he(d.today) + ' · ' + (pending.length ? (pending.length === 1 ? 'בקשה אחת מחכה לך' : pending.length + ' בקשות מחכות לך') : 'אין בקשות ממתינות');
-    $('stats').innerHTML =
-      '<div class="stat"><b>' + pending.length + '</b><span>בקשות ממתינות</span></div>' +
-      '<div class="stat"><b>' + soon + '</b><span>הגעות ב-7 הימים הקרובים</span></div>' +
-      '<div class="stat"><b>' + Math.round((Object.keys(taken).length / daysInMonth) * 100) + '%</b><span>תפוסת ' + MONTHS[Number(month.slice(5, 7)) - 1] + '</span></div>';
+    // The three numbers as one line beside the title.
+    $('requests-sub').textContent = [pending.length ? (pending.length === 1 ? 'בקשה אחת ממתינה' : pending.length + ' ממתינות') : 'אין בקשות ממתינות',
+      soon === 1 ? 'הגעה אחת ב-7 ימים' : soon + ' הגעות ב-7 ימים',
+      Math.round((Object.keys(taken).length / daysInMonth) * 100) + '% תפוסת ' + MONTHS[Number(month.slice(5, 7)) - 1]].join(' · ');
     $('results').innerHTML = state.results.map(resultPanel).join('');
     var shown = pending.filter(function (r) { return !state.results.some(function (x) { return x.id === r.id; }); });
-    $('pending').innerHTML = shown.length ? shown.map(requestCard).join('') : '<p class="empty">אין בקשות שמחכות להחלטה.</p>';
+    $('pending-n').textContent = shown.length ? String(shown.length) : '';
+    $('pending').innerHTML = shown.length ? shown.map(requestRow).join('') : '<p class="empty">אין בקשות שמחכות להחלטה.</p>';
     $('decisions').innerHTML = d.decisions.length
       ? d.decisions.map(function (x) {
           var approved = x.result === 'approved';
           var at = new Date(x.at);
-          return '<li class="item" data-decision-ref="' + esc(x.ref) + '"><div class="date"><b>' + at.getDate() + '</b><span>' + MONTHS[at.getMonth()].slice(0, 3) + '׳</span></div>' +
-            '<div><p class="who">' + esc(x.name) + '</p><p class="what">' + stayText(x) + ' · ' + esc(x.stayLabel) + (x.campaignSource ? ' · מקור: ' + esc(x.campaignSource) : '') + '</p></div>' +
-            '<div class="side"><span class="pill ' + (approved ? 'ok' : 'bad') + '">' + (approved ? 'אושרה' : 'נדחתה') + '</span>' +
-            (x.whatsapp ? '<a class="btn wa icon" href="' + esc(x.whatsapp) + '" target="_blank" rel="noopener" aria-label="' + (approved ? 'שליחת אישור' : 'שליחת דחייה') + ' ב-WhatsApp ל' + esc(x.name) + '">' + waIcon() + '</a>' : '') + '</div></li>';
+          return '<li data-decision-ref="' + esc(x.ref) + '"><span class="mut sm ltr">' + at.getDate() + '.' + (at.getMonth() + 1) + '</span>' +
+            '<span class="grow">' + esc(x.name) + ' · ' + shortRange(x.start, x.end) + ' · ' + esc(x.stayLabel) + (x.campaignSource ? ' · מקור: ' + esc(x.campaignSource) : '') + '</span>' +
+            '<span class="sm ' + (approved ? 't-ok">✓ אושרה' : 't-bad">✕ נדחתה') + '</span>' +
+            (x.whatsapp ? '<a class="btn wa ic" href="' + esc(x.whatsapp) + '" target="_blank" rel="noopener" aria-label="' + (approved ? 'שליחת אישור' : 'שליחת דחייה') + ' ב-WhatsApp ל' + esc(x.name) + '">' + waIcon() + '</a>' : '<span class="sp"></span>') + '</li>';
         }).join('')
       : '<li class="empty">אין החלטות מ-3 הימים האחרונים.</li>';
     var badge = $('badge');
     badge.hidden = !pending.length;
     badge.textContent = pending.length;
     $('badge-sr').textContent = pending.length ? ', ' + pending.length + ' ממתינות' : '';
+    renderAttention();
+    renderRequestFrame();
   }
+
+  /** Two dates as one short range ("22–23.12", or "30.12–2.1"), left to right. */
+  function shortRange(a, b) {
+    if (!/^\d{4}-/.test(a || '') || !/^\d{4}-/.test(b || '')) return esc((a || '') + (b ? '–' + b : ''));
+    var x = parse(a), y = parse(b);
+    var dm = function (t) { return t.getDate() + '.' + (t.getMonth() + 1); };
+    return '<span class="ltr">' + (x.getMonth() === y.getMonth() ? x.getDate() : dm(x)) + '–' + dm(y) + '</span>';
+  }
+
+  /**
+   * "דורש טיפול": what needs the owner now, from the overview: a request whose hold ends within 6
+   * hours, a stay within 7 days of arrival with a balance, an agreement waiting for the bride or
+   * stuck, and a problem in the system or the bot. Hidden when there is none.
+   */
+  function renderAttention() {
+    var d = state.data, items = [], now = Date.now();
+    var time = function (t) { return new Date(t).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }); };
+    d.requests.forEach(function (r) {
+      var left = (Date.parse(r.holdUntil) - now) / 3600000;
+      if (r.holding && left > 0 && left <= 6) items.push({ tone: 'warn', pill: Math.max(1, Math.round(left)) + ' ש׳', text: 'הבקשה של ' + esc(r.name) + ' פגה ב-<span class="ltr">' + time(r.holdUntil) + '</span>', attr: 'data-att-request="' + esc(r.id) + '"' });
+    });
+    d.bookings.forEach(function (b) {
+      var guest = (b.kind === 'website' || b.kind === 'phone') && b.ref;
+      if (!guest || b.end < d.today) return;
+      if (b.payable && b.start >= d.today && b.start <= addDays(d.today, 7) && b.priceNow !== null && b.priceNow !== undefined && b.paid !== null && b.paid !== undefined && b.priceNow - b.paid > 0) {
+        items.push({ tone: 'bad', pill: money0(b.priceNow - b.paid), text: esc(b.name) + ' מגיעים ' + heShort(b.start) + ', ' + (b.paid ? 'נשארה יתרה' : 'לא שולם'), attr: 'data-open-ref="' + esc(b.ref) + '" data-open-id="' + esc(b.id) + '"' });
+      }
+      if (AGR_ATTENTION[b.agreement]) items.push({ tone: 'plain', pill: 'הסכם', text: esc(b.name) + ' · ' + esc(AGR_ATTENTION[b.agreement]), attr: 'data-open-ref="' + esc(b.ref) + '" data-open-id="' + esc(b.id) + '"' });
+    });
+    if (state.healthOk === false) items.push({ tone: 'bad', pill: 'מערכת', text: 'יש בעיה במערכת', attr: 'data-att="health"' });
+    var bot = botHealth(d.health && d.health.bot);
+    if (bot.tone === 'bad') items.push({ tone: 'bad', pill: 'בוט', text: 'הבוט: ' + esc(bot.text), attr: 'data-att="bot"' });
+    $('attention').innerHTML = items.length ? '<h3 class="sr-only">דורש טיפול</h3><div class="lst att">' + items.map(function (x) {
+      return '<button type="button" ' + x.attr + '><span class="pill ' + x.tone + '">' + x.pill + '</span><span class="txt">' + x.text + '</span></button>';
+    }).join('') + '</div>' : '';
+  }
+  $('attention').addEventListener('click', function (e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.hasAttribute('data-att-request')) return openRequest(btn.getAttribute('data-att-request'), btn);
+    if (btn.hasAttribute('data-open-ref')) { state.cardNote = ''; return openBooking(btn.getAttribute('data-open-ref'), btn.getAttribute('data-open-id'), btn, false); }
+    var what = btn.getAttribute('data-att');
+    if (what === 'health') { toggleHealth(true); focusFirst('#health-panel button'); }
+    if (what === 'bot') document.querySelector('nav.tabs button[data-tab="bot"]').click();
+  });
 
   /** Brings the request from the email link into view, or says what became of it. */
   function showLinked() {
@@ -1268,24 +1406,23 @@
         if (state.confirming && state.confirming.id === id) state.confirming = null;
         var kind = res.ok ? res.result : res.error;
         state.results.unshift({ id: id, name: r.name, email: r.email, kind: kind, invited: res.invited, emailed: res.emailed, emailError: res.emailError, agreedIgnored: res.agreedIgnored, agreedKept: res.agreedKept, whatsapp: res.whatsapp, nights: res.nights });
-        // If the owner is working on another card, put the focus back on the same control there after the
-        // re-render; otherwise on this card's result.
+        // If the owner is working on another request (open in the frame), the focus stays on the same
+        // control there after the re-render; otherwise it goes to this request's result.
         var active = document.activeElement;
-        var otherCard = active && active.closest ? active.closest('[data-request-id]') : null;
-        var keep = otherCard && otherCard.getAttribute('data-request-id') !== id
-          ? '[data-request-id="' + CSS.escape(otherCard.getAttribute('data-request-id')) + '"] ' + (active.hasAttribute('data-agreed') ? '[data-agreed]' : active.getAttribute('data-action') ? '[data-action="' + CSS.escape(active.getAttribute('data-action')) + '"]' : '')
-          : '';
+        var other = state.rqOpen && state.rqOpen !== id && active && active.closest && active.closest('#request-frame');
+        var keep = other ? '#request-frame ' + (active.hasAttribute('data-agreed') ? '[data-agreed]' : active.getAttribute('data-action') ? '[data-action="' + CSS.escape(active.getAttribute('data-action')) + '"]' : '') : '';
+        if (state.rqOpen === id) { state.rqOpen = null; frameHide(null); }
         renderRequests();
         var panel = document.querySelector('[data-result-for="' + CSS.escape(id) + '"] .title');
         announce(panel ? panel.textContent : '');
-        var back = keep && !/\] $/.test(keep) ? document.querySelector(keep) : null;
+        var back = keep && !/ $/.test(keep) ? document.querySelector(keep) : null;
         if (back) back.focus();
         else if (panel) { panel.setAttribute('tabindex', '-1'); panel.focus(); }
         load(true);
       });
   }
 
-  $('screen-requests').addEventListener('input', function (e) {
+  $('request-frame').addEventListener('input', function (e) {
     var rq = e.target.getAttribute('data-rq');
     if (rq && state.reqEdit) {
       state.reqEdit.f[rq] = e.target.value;
@@ -1310,7 +1447,9 @@
     }
   });
 
-  $('screen-requests').addEventListener('click', function (e) {
+  // The rows' and the frame's clicks. A row's approve or decline opens the frame at its confirmation
+  // step, so nothing is decided in one tap.
+  function onRequestsClick(e) {
     var btn = e.target.closest('button');
     if (!btn) return;
     var dismiss = btn.getAttribute('data-dismiss');
@@ -1323,18 +1462,24 @@
     if (!card) return;
     var id = card.getAttribute('data-request-id');
     var action = btn.getAttribute('data-action');
+    var inFrame = !!btn.closest('#request-frame');
     var req = state.data.requests.filter(function (x) { return x.id === id; })[0];
+    if (!inFrame) {
+      if (action === 'open' || action === 'approve' || action === 'decline') openRequest(id, btn, action === 'open' ? '' : action);
+      return;
+    }
+    if (action === 'close') { closeRequest(); return; }
     if (action === 'edit' && req) {
       state.confirming = null;
       state.reqEdit = requestEditState(req);
       renderRequests();
-      return focusFirst('[data-request-id="' + CSS.escape(id) + '"] [data-rq="name"]');
+      return focusFirst('#request-frame [data-rq="name"]');
     }
     if (action === 'edit-cancel') {
       if (state.reqEdit && state.reqEdit.busy) return;
       state.reqEdit = null;
       renderRequests();
-      return focusFirst('[data-request-id="' + CSS.escape(id) + '"] [data-action="edit"]');
+      return focusFirst('#request-frame [data-action="edit"]');
     }
     if (action === 'edit-save') {
       if (state.reqEdit && !state.reqEdit.busy && req) saveRequestEdit(req);
@@ -1344,12 +1489,12 @@
     else if (action === 'cancel') state.confirming = null;
     else if (action === 'confirm') {
       var agreed = state.confirming.agreed;
-      var fieldNow = document.querySelector('[data-request-id="' + CSS.escape(id) + '"] [data-agreed]');
+      var fieldNow = document.querySelector('#request-frame [data-agreed]');
       state.confirming.agreedBad = !!(fieldNow && fieldNow.validity && fieldNow.validity.badInput);
       if (state.confirming.decision === 'approve' && (state.confirming.agreedBad || agreed !== undefined && agreed !== '' && !(Number(agreed) >= 1 && Number(agreed) <= PHONE_PRICE_MAX && Math.floor(Number(agreed)) === Number(agreed)))) {
         state.confirming.agreedError = 'מחיר בשקלים שלמים, בין 1 ל-' + PHONE_PRICE_MAX.toLocaleString('en-US') + ' (או להשאיר ריק).';
         renderRequests();
-        var field = document.querySelector('[data-request-id="' + CSS.escape(id) + '"] [data-agreed]');
+        var field = document.querySelector('#request-frame [data-agreed]');
         if (field) field.focus();
         announce(state.confirming.agreedError);
         return;
@@ -1358,10 +1503,12 @@
     }
     else return;
     renderRequests();
-    var next = document.querySelector('[data-request-id="' + CSS.escape(id) + '"] [data-action="' + (action === 'cancel' ? 'approve' : 'confirm') + '"]');
+    var next = document.querySelector('#request-frame [data-action="' + (action === 'cancel' ? 'approve' : 'confirm') + '"]');
     if (next && !next.disabled) next.focus();
-    else { var d = document.querySelector('[data-request-id="' + CSS.escape(id) + '"] [data-action="decline"]'); if (d) d.focus(); }
-  });
+    else { var d = document.querySelector('#request-frame [data-action="decline"]'); if (d) d.focus(); }
+  }
+  $('screen-requests').addEventListener('click', onRequestsClick);
+  $('request-frame').addEventListener('click', onRequestsClick);
 
   // ---- Calendar
 
@@ -1872,12 +2019,10 @@
       b.start = null; b.end = null; b.phoneOnly = false;
       renderCalendar();
     } else if (action === 'open-request') {
+      // The request opens in the frame, over the calendar; the selection is let go.
       state.block = null;
-      state.linkedId = btn.getAttribute('data-id');
-      document.querySelector('nav.tabs button[data-tab="requests"]').click();
-      renderRequests();
-      var card = document.querySelector('[data-request-id="' + CSS.escape(state.linkedId) + '"]');
-      if (card) card.scrollIntoView({ block: 'start' });
+      renderCalendar();
+      openRequest(btn.getAttribute('data-id'), $('block-start'));
     } else if (action === 'back') {
       if (b.replaceId) { state.block = null; renderCalendar(); return; }
       b.step = 'pick';
@@ -4538,9 +4683,6 @@
   window.addEventListener('resize', function () { if (frm.kind) frameMode(); });
   // The card's details fold keeps its state through the card's redraws.
   $('booking-card').addEventListener('toggle', function (e) { if (e.target.id === 'card-more') state.cardMore = e.target.open; }, true);
-
-  /** Closes a request's frame (phase 3 fills it). */
-  function closeRequest() { state.rqOpen = null; frameHide(); return true; }
 
   /** Closes the booking card (asking first about a payment typed in and not saved). */
   function closeCard() {
