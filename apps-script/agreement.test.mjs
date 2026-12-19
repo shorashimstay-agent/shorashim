@@ -547,7 +547,7 @@ test('a delete is never blind: when SignWell can’t be read, nothing is deleted
   w.doc('d1', 'Sent');
   assert.equal(w.ctx.agreementCancel_('uid1@google.com').ok, true);
   assert.deepEqual(w.store.deleted, []);
-  assert.deepEqual(queued[0], ['agreement:pendingDeletes', 'd1']);
+  assert.deepEqual(JSON.parse(JSON.stringify(queued[0])), ['agreement:pendingDeletes', { docId: 'd1', ref: '1042' }]);
   // a document SignWell no longer has counts as deleted
   w.ctx.signwellGet_ = () => ({ code: 404 });
   assert.equal(w.ctx.agreementDeleteDoc_('d1', '1042'), true);
@@ -780,4 +780,29 @@ test('a save is recorded even when the lock is busy or the claim cleanup fails a
   assert.match(w.store.props.get('agreement:once:saved:d5'), /\|file-1$/);
   assert.deepEqual({ ...w.ctx.agreementSaveSignedOnce_('d5', '1042') }, { fileId: 'file-1', already: true });
   assert.equal(saves, 1);
+});
+
+test('saved records are never pruned; a signed document on the delete list leaves it; a queued mark never blocks the save', () => {
+  const w = world();
+  // a saved record 61 days old survives the prune; an old alert claim goes
+  w.store.props.set('agreement:once:saved:old', String(Date.now() - 61 * 86400000) + '|file-old');
+  w.store.props.set('agreement:once:alert:orphan:old', String(Date.now() - 61 * 86400000));
+  w.ctx.agreementPruneOnce_(Date.now());
+  assert.ok(w.store.props.get('agreement:once:saved:old'));
+  assert.equal(w.store.props.get('agreement:once:alert:orphan:old'), undefined);
+  // a signed document on the delete list: kept, off the list
+  w.doc('s1', 'Completed');
+  w.store.props.set('agreement:once:saved:s1', Date.now() + '|f');
+  assert.equal(w.ctx.agreementDeleteDocQuiet_('s1', '7'), true);
+  assert.ok(!w.store.deleted.includes('s1'));
+  // a queued mark whose list entry was lost: the orphan path still saves (once), with no second alert
+  let saves = 0;
+  w.ctx.agreementSaveSigned_ = () => { saves++; return 'file-q'; };
+  w.store.props.set('agreement:once:agreement:queued:q2', String(Date.now()));
+  w.store.booking = null;
+  const before = w.store.mails.length;
+  w.ctx.agreementApply_(w.doc('q2', 'Completed'), 'document_completed');
+  w.ctx.agreementApply_(w.store.docs.q2, 'document_completed');
+  assert.equal(saves, 1);
+  assert.equal(w.store.mails.length, before, 'the cancel already told the owner');
 });
