@@ -386,7 +386,7 @@
   /* ---- Small phone (under 360px): words go to screen readers, the optional bits drop. */
   @container app (max-width: 359px) {
     .health .w, .brand .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
-    .opt { display: none; }
+    .opt, .bk .sb .opt { display: none; }
     .day .pr { display: none; }
     .bk { grid-template-columns: 30px minmax(0, 1fr) auto 30px; gap: 0 6px; }
     .kpi { grid-template-columns: 1fr 1fr; }
@@ -1068,7 +1068,7 @@
     var conflict = r.conflicts && r.conflicts.length;
     return '<article class="rq card' + (conflict ? ' conflict' : '') + (state.linkedId === r.id ? ' linked' : '') + (state.rqOpen === r.id ? ' open' : '') + '" data-request-id="' + esc(r.id) + '" aria-labelledby="req-name-' + index + '">' +
       '<div class="l1">' + holdPill(r) + ' <button type="button" class="linkish name" id="req-name-' + index + '" data-action="open" aria-haspopup="dialog">' + esc(r.name) + '</button> · ' + esc(r.stayLabel) + '</div>' +
-      '<div class="amt">' + money(r.agreedPrice || r.estimate) + '</div>' +
+      '<div class="amt"><span class="sr-only">' + (r.agreedPrice ? 'מחיר מוסכם ' : 'הערכת מחיר ') + '</span>' + money(r.agreedPrice || r.estimate) + '</div>' +
       (conflict ? '<div class="l2 bad">⚠ הלילות <span class="ltr">' + r.conflicts.map(heFull).join(', ') + '</span> כבר תפוסים. אפשר רק לדחות.</div>'
         : '<div class="l2">' + rowDates(r) + ' · ' + nightsShort(r.nights) + '<span class="opt"> · ' + guestsShort(r) + '</span></div>') +
       '<div class="acts">' + (r.whatsapp ? '<a class="btn wa ic" href="' + esc(r.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(r.name) + '">' + waIcon() + '</a>' : '') +
@@ -2032,7 +2032,6 @@
     } else if (action === 'continue') {
       b.step = 'form';
       b.form = b.form || newForm('block');
-      if (b.form.kind === 'phone') { b.form.kind = 'block'; b.form.errors = {}; }
       renderCalendar();
       focusFirst('#block-panel [data-choice="kind"][aria-pressed="true"]');
     } else if (action === 'continue-booking') {
@@ -2109,7 +2108,9 @@
     var sb = '<span>' + [nightsShort(Number(b.nights) || 0), b.stayLabel, b.participants ? b.participants + ' משת׳' : ''].filter(Boolean).map(esc).join(' · ') + '</span>' +
       (b.ref ? '<span class="opt"> · </span><p class="ref opt">' + (/^\d+$/.test(b.ref) ? '#' : '') + esc(b.ref) + '</p>' : '') +
       (b.phone ? '<span class="wide"> · <span class="ltr">' + esc(b.phone) + '</span></span>' : '');
-    var amount = b.priceNow !== undefined ? (b.priceNow === null ? '' : money0(b.priceNow)) : priceText(b);
+    // The amount, said as agreed or an estimate (an estimate is drawn muted).
+    var amount = b.priceNow !== undefined ? (b.priceNow === null ? '' : '<span class="sr-only">' + (b.priceAgreed ? 'מחיר מוסכם ' : 'הערכה ') + '</span>' + money0(b.priceNow)) : esc(priceText(b));
+    var estimated = b.priceNow !== undefined && b.priceNow !== null && !b.priceAgreed;
     var status = '';
     var agr = agreementRow(b);
     if (agr && ['completed', 'completing', 'signed_pdf_pending'].indexOf(b.agreement) < 0) {
@@ -2123,7 +2124,7 @@
     var act = agreementRowButton(b) || (b.whatsapp ? '<a class="btn wa ic" href="' + esc(b.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(b.name) + '">' + waIcon() + '</a>' : '');
     return '<li class="bk" data-booking-ref="' + esc(b.ref) + '">' + dayTile(b.stay ? b.stay.start.slice(0, 10) : b.start) +
       '<div class="mid"><div class="nm">' + name + (origin ? ' <span class="pill plain">' + esc(origin) + '</span>' : '') + '</div><div class="sb">' + sb + '</div></div>' +
-      '<div class="money">' + (amount ? '<b>' + amount + '</b>' : '') + status + '</div><div class="act">' + act + '</div>' +
+      '<div class="money">' + (amount ? '<b' + (estimated ? ' class="t-plain" title="הערכה"' : '') + '>' + amount + '</b>' : '') + status + '</div><div class="act">' + act + '</div>' +
       (b.summaryPending ? '<p class="rwarn">⚠ שליחת סיכום ההזמנה לא הושלמה. אפשר לשלוח שוב מהכרטיס.</p>' : '') + '</li>';
   }
 

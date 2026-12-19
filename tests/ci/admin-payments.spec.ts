@@ -509,7 +509,8 @@ test('a cancelled booking: no payment label anywhere; its card shows the fee fix
   expect(calls.find((c) => c.op === 'addPayment')!).toMatchObject({ id: 'gone-1', args: { kind: 'refund', amount: 500 } });
 });
 
-test('the lists: both labels in text on upcoming and past stays; checkout day is still upcoming; closings have none; at 320px nothing overflows', async ({ page }) => {
+// The rows carry one status, the payment's ("תשלום:" for screen readers); "הזמנה: מאושרת" lives in the card.
+test('the lists: the payment label on upcoming and past stays; checkout day is still upcoming; closings have none; at 320px nothing overflows', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await fakeConsole(page, { bookings: [
     listItem(),
@@ -521,11 +522,9 @@ test('the lists: both labels in text on upcoming and past stays; checkout day is
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
   const upcoming = page.locator('#bookings-upcoming');
   const today = upcoming.locator('li', { hasText: 'יוצאים היום' });
-  await expect(today, 'checkout day is still upcoming').toContainText('הזמנה: מאושרת');
-  await expect(today).toContainText('תשלום: שולמה במלואה');
+  await expect(today, 'checkout day is still upcoming').toContainText('תשלום: שולמה במלואה');
   await expect(upcoming.locator('li', { hasText: 'רון בדיקה' })).toContainText('תשלום: שולמה מקדמה');
   const past = page.locator('#bookings-past li', { hasText: 'יצאו אתמול' });
-  await expect(past).toContainText('הזמנה: הסתיימה');
   await expect(past).toContainText('תשלום: ממתינה לתשלום');
   await expect(page.locator('#blocks')).not.toContainText('תשלום:');
   await expect(page.locator('#payments-warn')).toBeHidden();
@@ -538,7 +537,7 @@ test('a failed ledger read on the lists says so once, and shows no payment label
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
   await expect(page.locator('#payments-warn')).toBeVisible();
-  await expect(page.locator('#bookings-upcoming')).toContainText('הזמנה: מאושרת');
+  await expect(page.locator('#bookings-upcoming')).toContainText('רון בדיקה');
   await expect(page.locator('#bookings-upcoming')).not.toContainText('תשלום:');
 });
 
@@ -546,6 +545,8 @@ test('the cancel dialog shows what was paid and the credit to return beside the 
   await fakeConsole(page, { bookings: [listItem({ paid: 1500 })] });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  // Cancelling starts from the booking's card.
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
   await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
   await expect(page.locator('#cf-paid')).toContainText('שולם עד כה: ₪1,500.');
   await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
@@ -558,6 +559,8 @@ test('paid below the guest’s fee: the cancel dialog says what was paid and mar
   await fakeConsole(page, { bookings: [listItem({ paid: 300 })] });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  // Cancelling starts from the booking's card.
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
   await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
   await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
   await expect(page.locator('#cf-fee')).toContainText('₪900');
@@ -589,6 +592,8 @@ test('a price of 0 (a 100% discount): the cancel dialog says a fee of ₪0, as t
   await fakeConsole(page, { bookings: [listItem({ priceNow: 0, paid: 0, payment: { key: 'full', label: 'שולמה במלואה', tone: 'ok' }, cancelFees: nullFees })] });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  // Cancelling starts from the booking's card.
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
   await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
   await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
   await expect(page.locator('#cf-fee')).toContainText('סכום: ₪0.');
@@ -600,6 +605,8 @@ test('the cancel dialog names the 25% band, and a band the page does not know sh
   await fakeConsole(page, { bookings: [listItem({ cancelFees: quarter })] });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  // Cancelling starts from the booking's card.
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
   await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
   await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
   await expect(page.locator('#cf-fee')).toContainText('25% ממחיר ההזמנה: נותרו 15 עד 29 ימים עד יום תחילת האירוח.');
@@ -612,6 +619,8 @@ test('a fee band from a newer backend shows its percent, never "undefined"', asy
   await fakeConsole(page, { bookings: [listItem({ cancelFees: unknown })] });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  // Cancelling starts from the booking's card.
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
   await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
   await page.locator('#cancel-panel [data-choice="by"][data-value="guest"]').click();
   await expect(page.locator('#cf-fee')).toContainText('40% ממחיר ההזמנה.');

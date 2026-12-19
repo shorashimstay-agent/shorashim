@@ -300,7 +300,8 @@ test('O10: closing dates in the console blocks them on the site at once, and reo
   await page.getByRole('button', { name: /סגירת תאריכים/ }).click();
   await (await calendarDay(page, start)).click();
   await (await calendarDay(page, end)).click();
-  await page.getByRole('button', { name: 'המשך' }).click();
+  // The chosen nights' strip: "סגירה" opens the form (as a closing; the kind can still change).
+  await page.locator('[data-block="continue"]').click();
 
   // The phone booking's suggested price is the site's own estimate, from the published list.
   await page.locator('#block-panel [data-choice="kind"]', { hasText: 'הזמנה ידנית' }).click();
@@ -478,6 +479,8 @@ test('O13: cancelling bookings logs them, frees the nights, and emails the guest
 
   await openConsole(page);
   await page.getByRole('button', { name: 'הזמנות', exact: true }).click();
+  // Cancelling starts from the booking's card.
+  await page.locator('#bookings-upcoming').getByRole('button', { name: r.name, exact: true }).click();
   await page.getByRole('button', { name: `ביטול ההזמנה של ${r.name}` }).click();
   const form = page.locator('#cancel-form');
   const confirm = form.getByRole('button', { name: 'כן, לבטל את ההזמנה' });
