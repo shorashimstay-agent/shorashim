@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { buildPriceList } from '../shared/rules.js';
+import { buildPriceList, priceEdit, seedPricing } from '../shared/rules.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BASE = { perNight: 1050, weekendPerNight: 1200, thirdGuestPercent: 35, bride_day: 1850, bride_night_day: 2650, wedding_night: 1150, bride_day_wedding_night: 2750 };
@@ -737,4 +737,55 @@ test('edit conflicts are footprints: a running stay drops the closed zones alrea
   // A guest at 13:00 on the departure day meets the cleaning, which is still ahead.
   h.ctx.blockingEvents_ = () => [{ allDay: false, start: '2027-03-10T13:00', end: '2027-03-10T14:00' }];
   assert.deepEqual([...h.ctx.editConflicts_(old, next, 'b1', '2027-03-09T10:00', false).nights], ['2027-03-09']);
+});
+
+test('an estimate-only website booking whose estimate is not today\'s list quote: the page and the server price a date edit the same, and it saves (owner, 19.12)', () => {
+  const h = harness({ events: [booking('w2', couple({ estimate: 1900 }), ['2027-03-09', '2027-03-11'], { website: true })] });
+  const { card, changes } = form(h, 'w2');
+  assert.equal(card.estimateAgreed, true);
+  assert.equal(card.pricing, null);
+  // the page's preview, as admin/index.html editCurrent and estimateAgreed seed it
+  const pageCurrent = { req: card.request, range: card.range, pricing: card.pricing || null, estimate: Number(card.estimate) || 0, consoleBooking: card.estimateAgreed };
+  const target = { ...changes, checkOut: '2027-03-12' };
+  const v = h.ctx.validateEdit({ req: card.request, range: card.range, shape: card.stayShape }, target, { today: '2027-01-01', now: '2027-01-01T10:00' });
+  const page = priceEdit(h.ctx.currentPrices_('').prices, pageCurrent, { req: v.req, range: v.range }, target.extras, target.discountPct, target.manualPrice, {});
+  const r = h.ctx.updateBooking_('w2', { hash: card.hash, changes: target, requestId: 'r-w2' });
+  assert.equal(r.ok, true, r.error);
+  const p = JSON.parse(h.event('w2').extendedProperties.private.pricing);
+  assert.equal(p.final, page.pricing.final, 'the same price on the page and on the server');
+  assert.deepEqual([p.base, p.final, p.agreed], [1900, 1900 + 1200, true], 'the night goes on top of the agreed estimate');
+  assert.equal(seedPricing(null, 1900, card.estimateAgreed).agreed, true);
+});
+
+test('a phone booking saved without a price stays "dates held" after a stay edit re-quotes it', () => {
+  const h = harness({ events: [booking('c2', couple({ estimate: 0 }), ['2027-03-09', '2027-03-11'])] });
+  edit(h, 'c2', { checkOut: '2027-03-12' });
+  const ev = h.event('c2');
+  const p = JSON.parse(ev.extendedProperties.private.pricing);
+  assert.equal(p.agreed, false);
+  const card = h.ctx.getBooking_('', 'c2').booking;
+  assert.equal(card.priceAgreed, false, 'a list quote the owner never set is not agreed');
+  const req = JSON.parse(ev.extendedProperties.private.request);
+  const props = { ...ev.extendedProperties.shared, ...ev.extendedProperties.private };
+  assert.match(h.ctx.summaryContent_(req, props).lines[1], /^שמרנו עבורכם את התאריכים/);
+});
+
+test('a website booking\'s summary email: "אושרה" on its estimate, "שמחים לאשר" once an edit stores its agreed price, never a price', () => {
+  const h = harness({ events: [booking('w3', couple(), ['2027-03-09', '2027-03-11'], { website: true })] });
+  const opening = () => {
+    const ev = h.event('w3');
+    return h.ctx.summaryContent_(JSON.parse(ev.extendedProperties.private.request), { ...ev.extendedProperties.shared, ...ev.extendedProperties.private }).lines[1];
+  };
+  assert.equal(opening(), 'ההזמנה שלכם בשורשים אושרה. הפרטים מופיעים למטה.');
+  edit(h, 'w3', { checkOut: '2027-03-12' });
+  assert.equal(opening(), 'שמחים לאשר את ההזמנה שלכם בשורשים. הפרטים מופיעים למטה.');
+});
+
+test('a pending request, as requestProps_ stores it, keeps its estimate as an estimate', () => {
+  const h = harness();
+  const req = couple({ estimate: 3800 });
+  const parts = h.ctx.requestProps_(req, '', '2026-12-19T08:00:00Z');
+  const props = parts.shared ? { ...parts.shared, ...(parts.private || {}) } : parts;
+  assert.equal(h.ctx.approvedBooking_(props), false);
+  assert.deepEqual({ ...h.ctx.priceOf_(req, props) }, { amount: 3800, agreed: false });
 });
