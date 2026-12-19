@@ -444,7 +444,19 @@ function agreementSaveSignedOnce_(docId, ref) {
   } finally {
     // The record first and without the lock (one property write is atomic, and a busy lock must
     // never lose it); then the in-flight claim goes, best effort (it goes stale on its own).
-    if (fileId) p.setProperty(savedKey, Date.now() + '|' + fileId);
+    if (fileId) {
+      var recorded = false;
+      for (var i = 0; i < 3 && !recorded; i++) {
+        try {
+          if (i) Utilities.sleep(500);
+          p.setProperty(savedKey, Date.now() + '|' + fileId);
+          recorded = true;
+        } catch (e) {
+          console.error('saved record not written', e);
+        }
+      }
+      if (!recorded) logEvent_('agreement.record_failed', { ref: ref, id: fileId, why: 'saved record' }, 'system');
+    }
     try {
       p.deleteProperty(savingKey);
     } catch (e) {
@@ -461,7 +473,9 @@ function agreementPruneOnce_(now) {
   var cutoff = now - AGREEMENT_ONCE_DAYS * 86400000;
   var n = 0;
   Object.keys(all).forEach(function (k) {
-    if (k.indexOf(AGREEMENT_ONCE_PREFIX) === 0 && Number(String(all[k]).split('|')[0]) < cutoff) {
+    // Saved records stay for good (about 80 bytes each): a document SignWell retries after 60 days
+    // must still find its copy. Claims for alerts, emails and sightings go.
+    if (k.indexOf(AGREEMENT_ONCE_PREFIX) === 0 && k.indexOf(AGREEMENT_ONCE_PREFIX + 'saved:') !== 0 && Number(String(all[k]).split('|')[0]) < cutoff) {
       p.deleteProperty(k);
       n++;
     }
@@ -503,10 +517,9 @@ function agreementDeleteDoc_(docId, ref) {
   if (now.code === 404) return true;
   var status = now.code === 200 && now.json ? String(now.json.status || '') : '';
   if (signwellStateOf_(status) === 'completing') {
-    if (agreementClaimOnce_('agreement:queued:' + docId)) {
-      agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: ref || '' });
-      agreementAlert_('הסכם ' + (ref || '') + ' נחתם לפני שבוטל; המסמך החתום לא נמחק והעותק יישמר.');
-    }
+    // Queued first (the list dedupes), then the claim, which only gates the alert.
+    if (!agreementSeen_('saved:' + docId)) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: ref || '' });
+    if (agreementClaimOnce_('agreement:queued:' + docId)) agreementAlert_('הסכם ' + (ref || '') + ' נחתם לפני שבוטל; המסמך החתום לא נמחק והעותק יישמר.');
     return false;
   }
   var unsigned = ['Draft', 'Created', 'Sending', 'Sent', 'Pending', 'Viewed', 'Declined', 'Expired', 'Canceled', 'Bounced', 'Blocked', 'Error'];
@@ -519,7 +532,7 @@ function agreementDeleteDoc_(docId, ref) {
     }
   }
   if (!r.done) {
-    agreementListAdd_(AGREEMENT_PENDING_DELETES, docId);
+    agreementListAdd_(AGREEMENT_PENDING_DELETES, { docId: docId, ref: ref || '' });
     agreementAlert_('הסכם ' + (ref || '') + ': מחיקת המסמך ב-SignWell לא הושלמה ותנוסה שוב בבוקר.');
   }
   return r.done;
@@ -900,11 +913,14 @@ function agreementApply_(doc, type) {
       // Queued by a cancellation (agreementDeleteDoc_): the morning cleanup saves it, once.
       // Saved already (by the completion before the booking went, or an earlier delivery) or queued for
       // the reconcile: nothing more, not even an alert.
-      if (!savedBefore && !agreementSeen_('agreement:queued:' + docId)) {
+      if (!savedBefore) {
+        // Always through the deduplicating save; a queued document (its cancel already told the owner)
+        // gets no second alert.
         var orphan = agreementSaveSignedOnce_(docId, String(meta.ref || ''));
+        if (orphan.fileId) agreementListRemove_(AGREEMENT_PDF_TO_SAVE, docId);
         if (!orphan.inFlight && !orphan.already) {
           if (!orphan.fileId) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: String(meta.ref || '') });
-          if (agreementClaimOnce_('alert:orphan:' + docId)) agreementAlert_('הסכם חתום התקבל להזמנה ' + (meta.ref || '') + ' שכבר אינה פעילה' + (orphan.fileId ? '; העותק נשמר.' : '; שמירת העותק נכשלה.'));
+          if (!agreementSeen_('agreement:queued:' + docId) && agreementClaimOnce_('alert:orphan:' + docId)) agreementAlert_('הסכם חתום התקבל להזמנה ' + (meta.ref || '') + ' שכבר אינה פעילה' + (orphan.fileId ? '; העותק נשמר.' : '; שמירת העותק נכשלה.'));
         }
       }
     } else if (['Draft', 'Created', 'Sent', 'Pending'].indexOf(doc.status) >= 0) {
@@ -1007,14 +1023,19 @@ function agreementComplete_(id, docId, ref, props) {
   var req = requestOf_(props);
   var email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(req.email || '')) ? String(req.email) : '';
   // The bride's copy and the owner's alert, once each, whatever retries or reconciles follow.
-  var file = null;
+  // The bride's copy: a failure here never stops the owner's alert below.
   try {
-    file = email && agreementClaimOnce_('email:signed:' + docId) ? agreementOwnFile_(fileId) : null;
-  } catch (e) {
-    console.error('signed copy for the email not read', e);
-  }
-  if (file) {
-    guestEmail_(email, 'he', 'ההסכם החתום שלך מול שורשים', ['שלום ' + (req.name || '') + ',', 'תודה! מצורף העתק ההסכם החתום.', '', 'נתראה בקרוב,', 'שורשים'], { attachments: [file.getBlob()] });
+    var file = null;
+    try {
+      file = email && agreementClaimOnce_('email:signed:' + docId) ? agreementOwnFile_(fileId) : null;
+    } catch (e) {
+      console.error('signed copy for the email not read', e);
+    }
+    if (file) {
+      guestEmail_(email, 'he', 'ההסכם החתום שלך מול שורשים', ['שלום ' + (req.name || '') + ',', 'תודה! מצורף העתק ההסכם החתום.', '', 'נתראה בקרוב,', 'שורשים'], { attachments: [file.getBlob()] });
+    }
+  } catch (mailErr) {
+    console.error('signed copy email failed', mailErr);
   }
   if (agreementClaimOnce_('alert:signed:' + docId)) agreementAlert_('הסכם להזמנה ' + ref + ' נחתם' + (email ? ' והעותק נשלח למזמין/ה במייל.' : '; למזמין/ה אין מייל: אפשר להוריד את העותק מכרטיס ההזמנה ולשלוח בוואטסאפ.'));
 }
@@ -1244,8 +1265,9 @@ function agreementReconcile_(now) {
     if (!inBudget() || !docId) return;
     agreementReconcileItem_(function () {
       var id = String(docId && docId.docId ? docId.docId : docId);
-      // Off the list only once it is gone (deleted, or 404): a failure leaves it for the next run.
-      if (agreementDeleteDocQuiet_(id)) {
+      // Off the list once it is gone (deleted, or 404) or signed (kept, its copy saved or queued); a
+      // failure leaves it for the next run.
+      if (agreementDeleteDocQuiet_(id, docId && docId.ref ? String(docId.ref) : '')) {
         agreementListRemove_(AGREEMENT_PENDING_DELETES, id);
         report.deleted++;
       }
@@ -1268,43 +1290,43 @@ function agreementReconcileItem_(fn) {
 
 /** One open agreement: as the webhook would, from a fresh GET. */
 function agreementReconcileOne_(o, now, report) {
-    var got;
-    try {
-      got = signwellGet_(o.docId);
-    } catch (e) {
+  var got;
+  try {
+    got = signwellGet_(o.docId);
+  } catch (e) {
+    return;
+  }
+  report.checked++;
+  var goneKey = AGREEMENT_ONCE_PREFIX + 'gone:' + o.docId;
+  var props = PropertiesService.getScriptProperties();
+  if (got.code === 200 && got.json) {
+    props.deleteProperty(goneKey);
+    var meta = got.json.metadata || {};
+    // The same check as the webhook: this environment's documents only.
+    if (String(meta.env || '') !== agreementEnv_() || !!got.json.test_mode !== signwellConfig_().testMode) return;
+    agreementApply_(got.json, 'reconcile');
+  } else if (got.code === 404 && (o.state === 'waiting' || o.state === 'viewed')) {
+    // Deleted at SignWell (not by us: our own cancel moves the state first). One 404 may be an
+    // outage: only a second one, on a run at least AGREEMENT_RECONCILE_MS after the first, cancels.
+    var firstGone = Number(props.getProperty(goneKey)) || 0;
+    if (!firstGone) {
+      props.setProperty(goneKey, String(now));
       return;
     }
-    report.checked++;
-    var goneKey = AGREEMENT_ONCE_PREFIX + 'gone:' + o.docId;
-    var props = PropertiesService.getScriptProperties();
-    if (got.code === 200 && got.json) {
-      props.deleteProperty(goneKey);
-      var meta = got.json.metadata || {};
-      // The same check as the webhook: this environment's documents only.
-      if (String(meta.env || '') !== agreementEnv_() || !!got.json.test_mode !== signwellConfig_().testMode) return;
-      agreementApply_(got.json, 'reconcile');
-    } else if (got.code === 404 && (o.state === 'waiting' || o.state === 'viewed')) {
-      // Deleted at SignWell (not by us: our own cancel moves the state first). One 404 may be an
-      // outage: only a second one, on a run at least AGREEMENT_RECONCILE_MS after the first, cancels.
-      var firstGone = Number(props.getProperty(goneKey)) || 0;
-      if (!firstGone) {
-        props.setProperty(goneKey, String(now));
-        return;
-      }
-      if (now - firstGone < AGREEMENT_RECONCILE_MS) return;
-      var r = agreementCas_(o.id, function (x) {
-        if (x.docId !== o.docId || ['waiting', 'viewed'].indexOf(x.state) < 0) return null;
-        return agreementSet_(x, 'cancelled', { reason: 'deleted at SignWell' });
-      });
-      props.deleteProperty(goneKey);
-      if (r.ok) {
-        report.gone++;
-        agreementAlert_('הסכם להזמנה ' + o.ref + ' נמחק ב-SignWell ולכן סומן כמבוטל.');
-      }
-    } else if (got.code === 404 && (o.state === 'completing' || o.state === 'signed_pdf_pending')) {
-      // Signed, its copy not saved, and gone at SignWell: nothing more can be fetched. Told once.
-      if (agreementClaimOnce_('alert:pendingGone:' + o.docId)) agreementAlert_('הסכם להזמנה ' + o.ref + ' נחתם, אבל המסמך כבר לא קיים ב-SignWell והעותק החתום לא נשמר. כדאי לבדוק בחשבון SignWell.');
+    if (now - firstGone < AGREEMENT_RECONCILE_MS) return;
+    var r = agreementCas_(o.id, function (x) {
+      if (x.docId !== o.docId || ['waiting', 'viewed'].indexOf(x.state) < 0) return null;
+      return agreementSet_(x, 'cancelled', { reason: 'deleted at SignWell' });
+    });
+    props.deleteProperty(goneKey);
+    if (r.ok) {
+      report.gone++;
+      agreementAlert_('הסכם להזמנה ' + o.ref + ' נמחק ב-SignWell ולכן סומן כמבוטל.');
     }
+  } else if (got.code === 404 && (o.state === 'completing' || o.state === 'signed_pdf_pending')) {
+    // Signed, its copy not saved, and gone at SignWell: nothing more can be fetched. Told once.
+    if (agreementClaimOnce_('alert:pendingGone:' + o.docId)) agreementAlert_('הסכם להזמנה ' + o.ref + ' נחתם, אבל המסמך כבר לא קיים ב-SignWell והעותק החתום לא נשמר. כדאי לבדוק בחשבון SignWell.');
+  }
 }
 
 /** A Script Property list (pending deletes, PDFs to save), or []. */
@@ -1321,7 +1343,7 @@ function agreementListRead_(key) {
  * agreementDeleteDoc_ for the reconcile: a delete that still can't be done goes back on the list, but
  * the owner was already alerted the first time.
  */
-function agreementDeleteDocQuiet_(docId) {
+function agreementDeleteDocQuiet_(docId, ref) {
   var got;
   try {
     got = signwellGet_(docId);
@@ -1331,8 +1353,9 @@ function agreementDeleteDocQuiet_(docId) {
   if (got.code === 404) return true;
   var status = got.code === 200 && got.json ? String(got.json.status || '') : '';
   if (signwellStateOf_(status) === 'completing') {
-    if (!agreementSeen_('saved:' + docId)) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: '' });
-    return false;
+    // Signed: never deleted. It leaves the delete list; its copy is saved already or queued now.
+    if (!agreementSeen_('saved:' + docId)) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: ref || '' });
+    return true;
   }
   var unsigned = ['Draft', 'Created', 'Sending', 'Sent', 'Pending', 'Viewed', 'Declined', 'Expired', 'Canceled', 'Bounced', 'Blocked', 'Error'];
   var r = { done: false };
