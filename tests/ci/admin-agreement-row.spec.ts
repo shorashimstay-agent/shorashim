@@ -20,6 +20,7 @@ function bride(extra: Record<string, unknown> = {}) {
 
 async function fakeConsole(page: Page, bookings: Array<Record<string, unknown>>, status: Record<string, Record<string, unknown>> = {}, slowStatus = '') {
   const calls: Array<{ op: string; id: string }> = [];
+  const sent = new Set<string>();
   await page.addInitScript((url) => {
     (window as any).CONSOLE_API = url;
     localStorage.setItem('shorashim-console-token', 'ci-session');
@@ -43,7 +44,12 @@ async function fakeConsole(page: Page, bookings: Array<Record<string, unknown>>,
     if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: { rows: [], cut: false } } });
     if (body.op === 'agreementStatus') {
       if (slowStatus && body.id === slowStatus) await new Promise((r) => setTimeout(r, 1500));
+      if (sent.has(body.id)) return route.fulfill({ json: { ok: true, agreement: { state: 'waiting', label: 'ממתין לחתימה', invite: 'emailed', sentAt: new Date().toISOString() }, eligible: true, why: '', needWedding: false } });
       return route.fulfill({ json: { ok: true, agreement: { state: 'none', label: 'לא נשלח' }, eligible: true, why: '', needWedding: false, ...(status[body.id] || {}) } });
+    }
+    if (body.op === 'agreementSend') {
+      sent.add(body.id);
+      return route.fulfill({ json: { ok: true, state: 'waiting', invite: 'emailed', whatsapp: 'https://wa.me/972507654321?text=x' } });
     }
     if (body.op === 'agreementPreview') return route.fulfill({ json: {
       ok: true, line: 'combined', lineLabel: 'משולב', entry: { date: '2027-01-12', time: '17:30' }, exit: { date: '2027-01-14', time: '16:00' }, ext: null,
@@ -141,8 +147,23 @@ test('the row\'s button, then another booking opened before the answer: no previ
   const calls = await fakeConsole(page, [bride(), bride({ id: 'b-2', ref: 'SH-ROW02', name: 'כלה שנייה' })], {}, 'b-1');
   await bookingsTab(page);
   await rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ }).click();
+  const late = page.waitForResponse((r) => r.request().postData()?.includes('"agreementStatus"') && r.request().postData()?.includes('"b-1"') || false);
   await rowOf(page, 'SH-ROW02').getByRole('button', { name: 'כלה שנייה', exact: true }).click();
   await expect(page.locator('#card-agreement')).toContainText('שליחת הסכם לחתימה');
-  await page.waitForTimeout(2000);
+  await late; // the first booking's answer has arrived, after the second card opened
+  await expect(page.locator('#card-h')).toHaveText('כלה שנייה');
   expect(calls.map((c) => c.op)).not.toContain('agreementPreview');
+});
+
+
+test('after "שליחה לחתימה" in the card, the row shows the new state without a refresh, and the card\'s reload opens no second preview', async ({ page }) => {
+  const calls = await fakeConsole(page, [bride()]);
+  await bookingsTab(page);
+  await rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ }).click();
+  await page.locator('#card-agreement').getByRole('button', { name: 'שליחה לחתימה' }).click();
+  await expect(page.locator('#card-agreement')).toContainText('ממתין לחתימה');
+  await expect(rowOf(page, 'SH-ROW01')).toContainText('הסכם כלה: ממתין לחתימה');
+  await expect(rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ })).toHaveCount(0);
+  expect(calls.filter((c) => c.op === 'agreementPreview').length, 'one preview: the reload after the send took no auto-preview').toBe(1);
+  expect(calls.filter((c) => c.op === 'agreementSend').length).toBe(1);
 });

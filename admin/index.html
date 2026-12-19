@@ -1769,7 +1769,7 @@
   function agreementRowLine(b) {
     if (!agreementRow(b)) return '';
     var label = AGR_ROW_LABELS[b.agreement] || b.agreement;
-    return '<p class="what">הסכם כלה: <strong>' + esc(label) + '</strong>' + (AGR_ROW_SENDABLE.indexOf(b.agreement) >= 0 && !(b.priceAgreed && b.priceNow !== null) ? ' · אין עדיין מחיר להסכם' : '') + '</p>';
+    return '<p class="what">הסכם כלה: <strong>' + esc(label) + '</strong>' + (b.cancellable && AGR_ROW_SENDABLE.indexOf(b.agreement) >= 0 && !(b.priceAgreed && b.priceNow !== null) ? ' · אין עדיין מחיר להסכם' : '') + '</p>';
   }
   function agreementRowButton(b) {
     // Sent before the stay starts (cancellable), as the card offers it in practice.
@@ -2179,16 +2179,29 @@
       state.agrKeep = null;
       state.agr = res.ok ? { id: b.id, status: res.agreement, eligible: res.eligible, why: res.why, needWedding: !!res.needWedding, msg: keep.msg, msgBad: keep.msgBad, wa: keep.wa } : { id: b.id, error: res.error };
       var auto = agrAutoTake(b);
+      var st = res.ok && res.agreement ? res.agreement.state : '';
+      if (res.ok) agrRowSync(b.id, st);
+      // Straight to the preview when it can be sent; otherwise the block says why, or asks the wedding date.
+      var preview = auto && res.ok && res.eligible && !res.needWedding && AGR_ROW_SENDABLE.indexOf(st || 'none') >= 0;
+      // Focus moves once: to the preview when one follows, else to the block.
       if (auto) state.agr.focus = true;
-      showAgreement();
+      if (!preview) showAgreement();
       if (auto) {
         var box = $('card-agreement');
         if (box && box.scrollIntoView) box.scrollIntoView({ block: 'start' });
-        var st = res.ok && res.agreement ? res.agreement.state : '';
-        // Straight to the preview when it can be sent; otherwise the block says why, or asks the wedding date.
-        if (res.ok && res.eligible && !res.needWedding && AGR_ROW_SENDABLE.indexOf(st || 'none') >= 0) { state.agr.focus = true; agrPreview(false); }
+        if (preview) agrPreview(false);
       }
     }, function () { if (seq === state.agrSeq) { agrAutoTake(b); state.agr = { id: b.id, error: 'network' }; showAgreement(); } });
+  }
+  // The row follows the card: after a send, a cancel or any reload, the list shows the state the card read.
+  function agrRowSync(id, st) {
+    var d = state.data;
+    if (!d || !d.bookings) return;
+    var row = d.bookings.filter(function (x) { return x.id === id; })[0];
+    var now = st === 'none' ? '' : st || '';
+    if (!row || row.agreement === undefined || row.agreement === now) return;
+    row.agreement = now;
+    renderBookings();
   }
   // Whether this load is the auto-preview the row's button asked for; asked once, so taken either way.
   function agrAutoTake(b) {
