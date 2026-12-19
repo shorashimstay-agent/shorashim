@@ -1170,14 +1170,25 @@ function agreementReconcile_(now) {
       return;
     }
     report.checked++;
+    var goneKey = AGREEMENT_ONCE_PREFIX + 'gone:' + o.docId;
+    var props = PropertiesService.getScriptProperties();
     if (got.code === 200 && got.json) {
+      props.deleteProperty(goneKey);
       agreementApply_(got.json, 'reconcile');
     } else if (got.code === 404 && (o.state === 'waiting' || o.state === 'viewed')) {
-      // Deleted at SignWell (not by us: our own cancel moves the state first).
+      // Deleted at SignWell (not by us: our own cancel moves the state first). One 404 may be an
+      // outage: only a second one, on a run at least AGREEMENT_RECONCILE_MS after the first, cancels.
+      var firstGone = Number(props.getProperty(goneKey)) || 0;
+      if (!firstGone) {
+        props.setProperty(goneKey, String(now));
+        return;
+      }
+      if (now - firstGone < AGREEMENT_RECONCILE_MS) return;
       var r = agreementCas_(o.id, function (x) {
         if (x.docId !== o.docId || ['waiting', 'viewed'].indexOf(x.state) < 0) return null;
         return agreementSet_(x, 'cancelled', { reason: 'deleted at SignWell' });
       });
+      props.deleteProperty(goneKey);
       if (r.ok) {
         report.gone++;
         agreementAlert_('הסכם להזמנה ' + o.ref + ' נמחק ב-SignWell ולכן סומן כמבוטל.');
