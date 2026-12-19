@@ -47,6 +47,11 @@ async function fakeConsole(page: Page, bookings: Array<Record<string, unknown>>,
       if (sent.has(body.id)) return route.fulfill({ json: { ok: true, agreement: { state: 'waiting', label: 'ממתין לחתימה', invite: 'emailed', sentAt: new Date().toISOString() }, eligible: true, why: '', needWedding: false } });
       return route.fulfill({ json: { ok: true, agreement: { state: 'none', label: 'לא נשלח' }, eligible: true, why: '', needWedding: false, ...(status[body.id] || {}) } });
     }
+    if (body.op === 'agreementCancel') {
+      sent.delete(body.id);
+      status[body.id] = { agreement: { state: 'cancelled', label: 'בוטל' } };
+      return route.fulfill({ json: { ok: true, state: 'cancelled' } });
+    }
     if (body.op === 'agreementSend') {
       sent.add(body.id);
       return route.fulfill({ json: { ok: true, state: 'waiting', invite: 'emailed', whatsapp: 'https://wa.me/972507654321?text=x' } });
@@ -103,6 +108,8 @@ test('the preview gets focus, not the send button; opening by the name shows the
   await bookingsTab(page);
   await rowOf(page, 'SH-ROW01').getByRole('button', { name: 'כלה בדיקה', exact: true }).click();
   await expect(page.locator('#card-agreement')).toContainText('שליחת הסכם לחתימה');
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('#card-agreement')).not.toContainText('כך ייראה ההסכם');
   expect(calls.map((c) => c.op)).not.toContain('agreementPreview');
   await rowOf(page, 'SH-ROW01').getByRole('button', { name: 'שליחת הסכם לחתימה לכלה בדיקה' }).click();
   await expect(page.locator('#card-agreement')).toContainText('כך ייראה ההסכם');
@@ -112,6 +119,8 @@ test('the preview gets focus, not the send button; opening by the name shows the
   const previews = calls.filter((c) => c.op === 'agreementPreview').length;
   await rowOf(page, 'SH-ROW01').getByRole('button', { name: 'כלה בדיקה', exact: true }).click();
   await expect(page.locator('#card-agreement')).toContainText('שליחת הסכם לחתימה');
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('#card-agreement')).not.toContainText('כך ייראה ההסכם');
   expect(calls.filter((c) => c.op === 'agreementPreview').length).toBe(previews);
 });
 
@@ -140,6 +149,8 @@ test('a wedding date needed, or a booking that can\'t be sent: no preview, the c
   await expect(page.locator('#card-agreement').getByLabel('תאריך החתונה')).toBeVisible();
   await rowOf(page, 'SH-ROW02').getByRole('button', { name: /^שליחת הסכם/ }).click();
   await expect(page.locator('#card-agreement')).toContainText('לא ניתן לשלוח');
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('#card-agreement')).not.toContainText('כך ייראה ההסכם');
   expect(calls.map((c) => c.op)).not.toContain('agreementPreview');
 });
 
@@ -152,6 +163,8 @@ test('the row\'s button, then another booking opened before the answer: no previ
   await expect(page.locator('#card-agreement')).toContainText('שליחת הסכם לחתימה');
   await late; // the first booking's answer has arrived, after the second card opened
   await expect(page.locator('#card-h')).toHaveText('כלה שנייה');
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('#card-agreement')).not.toContainText('כך ייראה ההסכם');
   expect(calls.map((c) => c.op)).not.toContain('agreementPreview');
 });
 
@@ -166,4 +179,15 @@ test('after "שליחה לחתימה" in the card, the row shows the new state w
   await expect(rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ })).toHaveCount(0);
   expect(calls.filter((c) => c.op === 'agreementPreview').length, 'one preview: the reload after the send took no auto-preview').toBe(1);
   expect(calls.filter((c) => c.op === 'agreementSend').length).toBe(1);
+  // cancelled: the reload reads a sendable state, and still no preview opens unasked
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#card-agreement').getByRole('button', { name: 'ביטול ההסכם' }).click();
+  await expect(page.locator('#card-agreement')).toContainText('ההסכם בוטל.');
+  await expect(rowOf(page, 'SH-ROW01')).toContainText('הסכם כלה: בוטל');
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('#card-agreement')).not.toContainText('כך ייראה ההסכם');
+  expect(calls.filter((c) => c.op === 'agreementPreview').length).toBe(1);
+  // closing the card: focus back on the booking's row (its name), though the row was redrawn
+  await page.locator('#booking-card').getByRole('button', { name: 'סגירה' }).first().click();
+  await expect(rowOf(page, 'SH-ROW01').getByRole('button', { name: 'כלה בדיקה', exact: true })).toBeFocused();
 });
