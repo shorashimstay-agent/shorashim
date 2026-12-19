@@ -32,7 +32,7 @@ const DECISIONS = [
 ];
 const PAYMENTS = [300, 400, 200].map((amount, i) => ({ id: `p${i}`, date: '2026-12-1' + i, amount, kind: 'payment', voids: '', voided: false, by: 'מסוף · שרי' }));
 
-async function fakeConsole(page: Page, opts: { healthy?: boolean; slowCard?: number } = {}) {
+async function fakeConsole(page: Page, opts: { healthy?: boolean; slowCard?: number; needWedding?: boolean } = {}) {
   // expired: every call from then on answers as a session that ended.
   const ctl = { expired: false };
   await page.addInitScript((url) => {
@@ -64,7 +64,11 @@ async function fakeConsole(page: Page, opts: { healthy?: boolean; slowCard?: num
       return route.fulfill({ json: { ok: true, booking: { ...b, kind: 'booking', ...ledger, historyKeys: [b!.ref], numbered: true, internalNote: '' } } });
     }
     if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: { rows: [], cut: false } } });
-    if (body.op === 'agreementStatus') return route.fulfill({ json: { ok: true, agreement: { state: 'none', label: 'לא נשלח' }, eligible: true, why: '', needWedding: false } });
+    if (body.op === 'agreementStatus') return route.fulfill({ json: { ok: true, agreement: { state: 'none', label: 'לא נשלח' }, eligible: true, why: '', needWedding: !!opts.needWedding } });
+    if (body.op === 'agreementPreview') return route.fulfill({ json: {
+      ok: true, lineLabel: 'לילה לפני + יום כלה', entry: { date: '2027-02-04', time: '15:00' }, exit: { date: '2027-02-05', time: '16:00' }, ext: null,
+      wedding: body.args?.wedding || '2027-02-05', price: 2650, email: 'yes', warnings: [], agreement: { state: 'none', label: 'לא נשלח' },
+    } });
     if (body.op === 'cancelBooking') return route.fulfill({ json: { ok: true, result: 'cancelled', name: b!.name, start: b!.start, end: b!.end, nights: 1, ref: b!.ref, snapshot: true, emailed: false, fee: { band: 'ours', percent: 0, fee: 0 }, paid: 0 } });
     if (body.op === 'sendSummary') return route.fulfill({ json: { ok: true, emailed: true } });
     return route.fulfill({ json: { ok: false, error: 'bad_request' } });
@@ -422,4 +426,52 @@ test('on a computer the frame closes with the tab, asking first about an unsaved
   // "קרובות" counts the closed dates it lists, too (none here: two stays).
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
   await expect(page.locator('#n-upcoming')).toHaveText('2');
+});
+
+test('between the rail and 1000px the frame is still a modal sheet; from 1000px a panel beside the list', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  const name = page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true });
+  await name.click();
+  await expect(page.locator('#card-h')).toHaveText('רון בדיקה');
+  expect(await frameState(page)).toEqual({ modal: 'true', mainInert: true, navInert: true, statusInert: false, errorInert: false });
+  await expect(page.locator('#frame-scrim')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(name).toBeFocused();
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await name.click();
+  await expect(page.locator('#card-h')).toHaveText('רון בדיקה');
+  expect((await frameState(page)).modal).toBe('false');
+  await expect(page.locator('#frame-scrim')).toBeHidden();
+});
+
+test('on a computer the system status opens above the frame, and its log-out button can be reached', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(page.locator('#card-h')).toHaveText('רון בדיקה');
+  await page.locator('#health-btn').click();
+  const panel = page.locator('#health-panel');
+  await expect(panel).toBeVisible();
+  const on = (sel: string) => page.locator(sel).evaluate((el) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && el.contains(hit); });
+  expect(await on('#health-panel'), 'the panel\'s centre is the panel').toBe(true);
+  const logout = panel.getByRole('button', { name: 'ניתוק מכל המכשירים' });
+  await expect(logout).toBeVisible();
+  expect(await on('#logout-all'), 'nothing covers the log-out button').toBe(true);
+});
+
+test('a wedding date asked first: once the preview is open, the date field is gone', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await fakeConsole(page, { healthy: true, needWedding: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'כלה ממתינה', exact: true }).click();
+  await page.locator('#agr-wedding0').fill('2027-02-05');
+  await page.locator('#card-agreement').getByRole('button', { name: 'המשך לשליחת הסכם' }).click();
+  await expect(page.locator('#card-agreement')).toContainText('כך ייראה ההסכם');
+  await expect(page.locator('#agr-wedding0')).toHaveCount(0);
 });
