@@ -127,10 +127,14 @@ function approvedBooking_(props) {
   return !!props && (props.source === 'website' || props.source === 'console');
 }
 
-/** A booking's stored pricing, agreed when the booking is approved and it has a price. */
+/**
+ * A booking's stored pricing, agreed when it is an approved website booking with a price. A console
+ * booking's pricing already says whether it is agreed (createPricing): a phone booking saved without
+ * a price holds the dates, and a list quote an edit later gives it stays unagreed.
+ */
 function bookingPricingOf_(props) {
   var p = pricingOf_(props);
-  if (!p || !approvedBooking_(props)) return p;
+  if (!p || !props || props.source !== 'website') return p;
   var hasFinal = Object.prototype.hasOwnProperty.call(p, 'addedNights') ? p.final !== null && p.final !== undefined && p.final !== '' : Number(p.final) > 0;
   if (hasFinal) p.agreed = true;
   return p;
@@ -176,8 +180,9 @@ function decisionWhatsapp_(d) {
  * amount is what was agreed). It decides the email's opening line; the price itself is never sent.
  */
 function agreedBooking_(req, props) {
-  // The email's opening keeps its wording: a price set on approval or a console booking's, as before
-  // the owner's rule that approval makes an estimate agreed (that rule is for the console and fees).
+  // By the stored flag, as before the owner's rule (19.12.2026) that an approved booking's price is
+  // agreed: a website booking with only its estimate opens with "אושרה"; one whose price was set on
+  // approval or by an edit, with "שמחים לאשר". Both confirm the booking; neither states a price.
   return priceAmount(pricingOf_(props), Number(req && req.estimate) || 0, !!(props && props.source === 'console')).agreed;
 }
 

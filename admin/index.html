@@ -2749,13 +2749,20 @@
     try { return new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Jerusalem' }).replace(' ', 'T').slice(0, 16); } catch (e) { return state.data.today + 'T12:00'; }
   }
 
+  // Whether a booking's estimate counts as agreed, as the server seeds it (Editing.js editCurrent_):
+  // any approved booking, website or console (owner, 19.12.2026). An older server sends no flag and
+  // seeds only a console booking's.
+  function estimateAgreed(b) {
+    return b.estimateAgreed !== undefined ? !!b.estimateAgreed : b.source === 'console';
+  }
+
   function editCurrent(b) {
-    return { req: b.request, range: b.range, pricing: b.pricing || null, estimate: Number(b.estimate) || 0, consoleBooking: b.source === 'console' };
+    return { req: b.request, range: b.range, pricing: b.pricing || null, estimate: Number(b.estimate) || 0, consoleBooking: estimateAgreed(b) };
   }
 
   /** The form's state for a card: its target state now, extras, discount and manual price from the stored pricing as seeded. */
   function editStart(b) {
-    var e = b.edit, p = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+    var e = b.edit, p = seedPricing(b.pricing || null, Number(b.estimate) || 0, estimateAgreed(b));
     return {
       stayType: e.stayType, checkIn: e.checkIn, checkOut: e.checkOut, extraNights: e.extraNights, adults: e.adults, participants: e.participants,
       name: e.name, phone: e.phone, email: e.email, notes: e.notes,
@@ -3003,7 +3010,7 @@
     // manual total itself, which the add/keep choice replaces.
     var onlyManualWrong = !pv.p.ok && Object.keys(pv.p.errors).every(function (k) { return k === 'manualPrice'; });
     if (!pv.p.ok && !onlyManualWrong) return '<div id="edit-choices"></div>';
-    var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+    var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, estimateAgreed(b));
     var changed = pv.p.stayChanged || pv.p.extrasChanged;
     // The add/keep pair is about a manual total the booking already has.
     if (seed.manualPrice !== null && (pv.p.needs === 'manual_choice' || (onlyManualWrong && changed) || f.manualChoice === 'add' || f.manualChoice === 'keep')) {
@@ -3049,7 +3056,7 @@
 
   /** What the stay and services add since the card was loaded: the "add to the manual price" amount. */
   function manualAdditions(b, pv) {
-    var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+    var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, estimateAgreed(b));
     return (pv.p.pricing.addedNights - seed.addedNights) + (pv.p.lines.extrasTotal - seed.extras.reduce(function (s2, x) { return s2 + (Number(x.price) || 0); }, 0));
   }
 
@@ -3061,7 +3068,7 @@
     var f = ed.f;
     if (!f.manualChoice) return;
     if (f.manualChoice === 'add') {
-      var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+      var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, estimateAgreed(b));
       f.manualPrice = String(seed.manualPrice + manualAdditions(b, editPreview(b, ed)));
       var field = $('ef-manualPrice');
       if (field) field.value = f.manualPrice;
@@ -3334,7 +3341,7 @@
       focusFirst(at >= 0 ? '#ef-xl-' + at : '#booking-card [data-edit="add-extra"]');
       return;
     }
-    var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, b.source === 'console');
+    var seed = seedPricing(b.pricing || null, Number(b.estimate) || 0, estimateAgreed(b));
     if (act === 'manual-add') { ed.f.manualChoice = 'add'; ed.f.manualPrice = String(seed.manualPrice + Number(btn.getAttribute('data-add'))); }
     else if (act === 'manual-keep') { ed.f.manualChoice = 'keep'; ed.f.manualPrice = String(seed.manualPrice); }
     else if (act === 'keep-price') { ed.f.manualChoice = 'kept'; ed.f.manualPrice = String(btn.getAttribute('data-price')); }

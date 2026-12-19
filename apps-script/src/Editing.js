@@ -77,6 +77,7 @@ function editCurrent_(item) {
     shape: timed ? 'timed' : eventStayShape(req, range),
     editable: bookingEditable_(item, props, req),
     pricing: bookingPricingOf_(props),
+    // Whether an edit rewrites the request's estimate with the new price (console bookings only).
     consoleBooking: props.source === 'console',
     // The estimate counts as agreed on any approved booking (Summary.js approvedBooking_).
     estimateAgreed: approvedBooking_(props),
@@ -516,6 +517,8 @@ function editInfo_(item) {
     priceNow: price.amount,
     priceAgreed: price.agreed,
     pricing: cur.pricing,
+    // The page seeds its price preview the way the server does (editPlan_), so the two agree.
+    estimateAgreed: cur.estimateAgreed,
     editable: cur.editable,
     stayShape: cur.shape,
     edit: cur.editable ? editForm(cur.req, cur.range) : null,
