@@ -141,8 +141,8 @@ A page for the owner, made for the phone, at **https://shorashimstay.com/admin**
   the statutory 5% / ₪100 when the booking was confirmed at most 14 days ago and at least 7 days
   that are not Saturdays are left (holidays are not known, so this is guidance). The system charges
   nothing; `overview` gives each cancellable booking its `cancelFees` as of now, by the guest and by
-  us, so the console does not compute them itself. A website booking's price is the site's estimate,
-  so the console and the log mark it as one. `apps-script/code.test.mjs` runs Code.js in Node with
+  us, so the console does not compute them itself. An approved booking's price counts as agreed, the
+  site's estimate included (owner, 19.12.2026); only a pending request's estimate is marked as one. `apps-script/code.test.mjs` runs Code.js in Node with
   stand-ins for Google's services, to test the log line's fate on a failed delete and that `setup`
   keeps ביטולים.
 - **The page is public and holds no secrets.** It calls this web app's `console` action. `login`

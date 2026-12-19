@@ -2169,7 +2169,8 @@ function cancelBooking_(id, args) {
 
 /**
  * The ביטולים line's price cell (its column stays as it was): "₪N (מוסכם)", with the discount noted
- * when there is one, or "₪N (הערכה)" for a site estimate nobody priced; empty without a price.
+ * when there is one, or "₪N (הערכה)" for a price not agreed (since 19.12.2026 an approved website
+ * booking's estimate is agreed, so this is a phone booking's list quote); empty without a price.
  */
 function cancelPriceCell_(price, pricing) {
   if (price.amount === null) return '';
