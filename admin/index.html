@@ -241,7 +241,8 @@
   .rq.linked { box-shadow: inset 3px 0 0 var(--accent); background: #FFFDF8; }
   .rq.open { background: #FFFDF8; box-shadow: inset 3px 0 0 var(--accent); }
   .rq .l1 { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .rq .name { font-weight: 600; font-size: inherit; }
+  /* The name is static, so its overlay (::after) fills the row: a tap anywhere on the row opens it. */
+  .rq .name { font-weight: 600; font-size: inherit; position: static; }
   .rq .name::after { content: ''; position: absolute; inset: 0; }
   .rq .amt { font-weight: 600; text-align: end; }
   .rq .l2 { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -306,6 +307,7 @@
   .bk .dt span { font-size: 10.5px; color: var(--muted); }
   .bk .mid { min-width: 0; }
   .bk .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bk .nm .open { position: static; }
   .bk .nm .open::after { content: ''; position: absolute; inset: 0; }
   .bk .sb { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bk .sb p { display: inline; }
@@ -695,6 +697,7 @@
   }
 
   function showLogin(message) {
+    frameTeardown();
     document.body.classList.add('locked-out');
     document.querySelectorAll('.screen, #health-panel').forEach(function (s) { s.hidden = true; });
     $('login').hidden = false;
@@ -702,6 +705,24 @@
     $('login-error').innerHTML = message ? '<div class="banner err">' + esc(message) + '</div>' : '';
     $('password').value = '';
     $('password').focus();
+  }
+
+  /**
+   * The session ended (or every device was logged out): the frame goes at once, without asking, with
+   * everything it held, so the login is not left inside an inert page.
+   */
+  function frameTeardown() {
+    if (typeof frm === 'undefined' || !frm) return;
+    state.cancel = null; state.rqOpen = null; state.reqEdit = null;
+    state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
+    state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; state.noteEdit = null; state.cardOpenId = null;
+    state.cardSeq = (state.cardSeq || 0) + 1;
+    Object.keys(FRAME_SLOTS).forEach(function (k) { $(FRAME_SLOTS[k]).innerHTML = ''; $(FRAME_SLOTS[k]).hidden = true; });
+    frm.kind = ''; frm.opener = null; frm.swapping = false;
+    $('frame').hidden = true;
+    frameMode();
+    // Its history entry goes too; the popstate that follows is ours, not a close.
+    if (frm.pushed) { frm.pushed = false; frm.skipPop++; try { history.back(); } catch (e) { frm.skipPop--; } }
   }
 
   function showConsole() {
@@ -2253,6 +2274,8 @@
     if (!c) return true;
     if (c.step === 'busy') return false;
     var id = c.id;
+    // The result step is finished whichever way it closes (Esc, back, the dimmed list).
+    finished = finished || c.step === 'result';
     if (!finished && c.step === 'form' && String($('cf-reason') ? $('cf-reason').value : c.reason || '').trim() && !window.confirm(UNSAVED_CLOSE)) return false;
     state.cancel = null;
     $('cancel-panel').innerHTML = '';
@@ -3929,7 +3952,7 @@
     var pill = KIND_PILL[b.kind] || KIND_PILL.manual;
     var side = '', confirm = '';
     if (!b.reopenable) side = '<span class="pill ' + pill[0] + '">' + pill[1] + '</span>';
-    else if (state.dayConfirm === 'list:' + b.id) confirm = '<div class="note2 bar" role="group" aria-label="אישור הפתיחה"><span class="grow">לפתוח את ' + range(b.start, b.end) + '?</span><button type="button" class="btn danger primary" data-list="reopen" data-id="' + esc(b.id) + '"' + (state.dayBusy === b.id ? ' disabled>פותחים…' : '>כן, לפתוח') + '</button><button type="button" class="btn quiet" data-list="cancel">לא</button></div>';
+    else if (state.dayConfirm === 'list:' + b.id) confirm = '<div class="note2 bar" role="group" aria-label="אישור הפתיחה"><span class="grow">לפתוח את ' + range(b.start, b.end) + '?</span><button type="button" class="btn danger primary" data-list="reopen" data-id="' + esc(b.id) + '"' + (state.dayBusy === b.id ? ' disabled>פותחים…' : '>כן, לפתוח') + '</button><button type="button" class="btn quiet" data-list="cancel" data-id="' + esc(b.id) + '">לא</button></div>';
     else side = '<button type="button" class="btn quiet" data-list="ask" data-id="' + esc(b.id) + '" aria-label="פתיחת ' + esc(range(b.start, b.end)) + '">פתיחה</button>';
     return '<li class="bk" data-block-id="' + esc(b.id) + '">' + dayTile(b.start) + '<div class="mid"><div class="nm">' + esc(who) + '</div><div class="sb">' + what + '</div></div>' +
       '<div class="money">' + side + '</div><span></span>' + confirm + '</li>';
@@ -3942,7 +3965,7 @@
     var list = btn.closest('#bookings-upcoming') ? '#bookings-upcoming' : '#blocks';
     var action = btn.getAttribute('data-list'), id = btn.getAttribute('data-id');
     if (action === 'ask') { state.dayConfirm = 'list:' + id; renderBookings(); focusFirst(list + ' [data-list="reopen"]'); return; }
-    if (action === 'cancel') { state.dayConfirm = null; renderBookings(); focusFirst(list + ' [data-block-id] [data-list="ask"]'); return; }
+    if (action === 'cancel') { state.dayConfirm = null; renderBookings(); focusFirst(list + ' [data-list="ask"][data-id="' + CSS.escape(id) + '"]'); return; }
     state.dayBusy = id;
     renderBookings();
     reopen(id).then(function (res) { return res; }, function () { return { ok: false }; }).then(function (res) {
@@ -3997,7 +4020,7 @@
     $('payments-warn').hidden = !d.paymentsError;
     $('bookings-upcoming').innerHTML = withClosed.length ? byMonth(withClosed, function (b) { return b.kind === 'block' || b.kind === 'hold' ? blockItem(b) : bookingItem(b); }) : '<p class="empty">אין הזמנות קרובות.</p>';
     $('bookings-past').innerHTML = past.length ? byMonth(past, bookingItem) : '<p class="empty">אין שהיות מ-30 הימים האחרונים.</p>';
-    $('n-upcoming').textContent = upcoming.length;
+    $('n-upcoming').textContent = withClosed.length;
     $('n-blocks').textContent = closed.length;
     $('n-past').textContent = past.length;
     showBookingsSeg();
@@ -4824,6 +4847,9 @@
 
   document.querySelectorAll('nav.tabs button').forEach(function (b) {
     b.addEventListener('click', function () {
+      // On a computer the frame closes with the tab, its own way (unsaved changes asked about); kept, the tab stays.
+      for (var i = 0; frm.kind && i < 3; i++) if (!frameCloseRequest()) return;
+      if (frm.kind) return;
       state.tab = b.getAttribute('data-tab');
       document.querySelectorAll('nav.tabs button').forEach(function (x) {
         if (x === b) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current');

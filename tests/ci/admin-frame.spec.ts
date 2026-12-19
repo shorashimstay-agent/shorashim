@@ -33,6 +33,8 @@ const DECISIONS = [
 const PAYMENTS = [300, 400, 200].map((amount, i) => ({ id: `p${i}`, date: '2026-12-1' + i, amount, kind: 'payment', voids: '', voided: false, by: 'מסוף · שרי' }));
 
 async function fakeConsole(page: Page, opts: { healthy?: boolean; slowCard?: number } = {}) {
+  // expired: every call from then on answers as a session that ended.
+  const ctl = { expired: false };
   await page.addInitScript((url) => {
     (window as any).CONSOLE_API = url;
     localStorage.setItem('shorashim-console-token', 'ci-session');
@@ -42,6 +44,7 @@ async function fakeConsole(page: Page, opts: { healthy?: boolean; slowCard?: num
     const req = route.request();
     if (req.method() === 'GET') return route.fulfill({ json: { ok: true, free: true, conflicts: [] } });
     const body = JSON.parse(req.postData() ?? '{}');
+    if (ctl.expired) return route.fulfill({ json: { ok: false, error: 'unauthorized' } });
     const now = new Date().toISOString();
     if (body.op === 'overview') {
       return route.fulfill({ json: {
@@ -62,8 +65,11 @@ async function fakeConsole(page: Page, opts: { healthy?: boolean; slowCard?: num
     }
     if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: { rows: [], cut: false } } });
     if (body.op === 'agreementStatus') return route.fulfill({ json: { ok: true, agreement: { state: 'none', label: 'לא נשלח' }, eligible: true, why: '', needWedding: false } });
+    if (body.op === 'cancelBooking') return route.fulfill({ json: { ok: true, result: 'cancelled', name: b!.name, start: b!.start, end: b!.end, nights: 1, ref: b!.ref, snapshot: true, emailed: false, fee: { band: 'ours', percent: 0, fee: 0 }, paid: 0 } });
+    if (body.op === 'sendSummary') return route.fulfill({ json: { ok: true, emailed: true } });
     return route.fulfill({ json: { ok: false, error: 'bad_request' } });
   });
+  return ctl;
 }
 
 async function axe(page: Page) {
@@ -335,4 +341,85 @@ test('no tap zone reaches over a neighbouring control: request and decision rows
   expect(await overlaps(page), 'the manual booking form').toEqual([]);
   await page.locator('nav.tabs').getByRole('button', { name: 'בוט' }).click();
   expect(await overlaps(page), 'the bot').toEqual([]);
+});
+
+test('a session that ends with the card open: the frame goes, the page is not inert, and the login has the focus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const ctl = await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(page.locator('#card-h')).toHaveText('רון בדיקה');
+  await page.waitForLoadState('networkidle');
+  ctl.expired = true;
+  await page.getByRole('button', { name: 'שליחת סיכום הזמנה במייל לרון בדיקה' }).click();
+  await expect(page.getByRole('heading', { name: 'כניסה למסוף' })).toBeVisible();
+  await expect(page.locator('#frame')).toBeHidden();
+  expect(await page.evaluate(() => document.querySelector('main')!.inert)).toBe(false);
+  await expect(page.locator('#password')).toBeFocused();
+  await expect(page.locator('#booking-card')).toBeEmpty();
+});
+
+test('a tap anywhere on a row opens it, and the row\'s own buttons keep their job', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  // A request row: the amount, far from the name.
+  const rq = page.locator('#pending [data-request-id="req-1"]');
+  // A tap there (the mouse at that point: the name's overlay takes it, as it should).
+  const tap = async (target: ReturnType<Page['locator']>) => { const r = (await target.boundingBox())!; await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); };
+  await tap(rq.locator('.amt'));
+  await expect(page.locator('#rqx-title')).toHaveText('דנה בדיקה');
+  await page.keyboard.press('Escape');
+  // Its approve still asks to confirm, in the frame.
+  await rq.getByRole('button', { name: '✓ אישור' }).click();
+  await expect(page.locator('#request-frame [data-action="confirm"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  // A booking row: its nights and package line.
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  const row = page.locator('#bookings-upcoming li[data-booking-ref="1002"]');
+  await tap(row.locator('.sb'));
+  await expect(page.locator('#card-h')).toHaveText('רון בדיקה');
+  await page.keyboard.press('Escape');
+  // Its WhatsApp link is on top of the row's overlay.
+  const wa = row.getByRole('link', { name: /WhatsApp/ });
+  expect(await wa.evaluate((a) => { const r = a.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && a.contains(hit); })).toBe(true);
+});
+
+test('Esc on a finished cancellation closes the frame and does not bring back the cancelled booking\'s card', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await page.getByRole('button', { name: 'ביטול ההזמנה של רון בדיקה' }).click();
+  await page.locator('#cancel-panel [data-choice="by"][data-value="us"]').click();
+  await page.locator('#cancel-panel [data-choice="notify"][data-value="no"]').click();
+  await page.getByRole('button', { name: 'כן, לבטל את ההזמנה' }).click();
+  await expect(page.locator('#cancel-result')).toContainText('בוטלה');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#frame')).toBeHidden();
+  await expect(page.locator('#card-h')).toHaveCount(0);
+});
+
+test('on a computer the frame closes with the tab, asking first about an unsaved note; kept, the tab stays', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await page.locator('#booking-card [data-note="edit"]').click();
+  await page.locator('#note-text').fill('פרחים');
+  const calendar = page.locator('nav.tabs').getByRole('button', { name: 'יומן' });
+  page.once('dialog', (d) => d.dismiss());
+  await calendar.click();
+  await expect(page.locator('#card-h')).toHaveText('רון בדיקה');
+  await expect(page.locator('nav.tabs [data-tab="bookings"]')).toHaveAttribute('aria-current', 'page');
+  page.once('dialog', (d) => d.accept());
+  await calendar.click();
+  await expect(page.locator('#frame')).toBeHidden();
+  await expect(calendar).toHaveAttribute('aria-current', 'page');
+  // "קרובות" counts the closed dates it lists, too (none here: two stays).
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await expect(page.locator('#n-upcoming')).toHaveText('2');
 });
