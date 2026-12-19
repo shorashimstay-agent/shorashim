@@ -432,6 +432,12 @@ function agreementSaveSignedOnce_(docId, ref) {
   try {
     var saved = p.getProperty(savedKey);
     if (saved) return { fileId: String(saved).split('|')[1] || '', already: true };
+    // Saved by the code before durable records (its 6-hour cache claim): not again. Deploy window only.
+    try {
+      if (CacheService.getScriptCache().get('agreement:savedOrphan:' + docId)) return { fileId: '', already: true };
+    } catch (e) {
+      // no cache: carry on
+    }
     var saving = Number(p.getProperty(savingKey)) || 0;
     if (saving && Date.now() - saving < AGREEMENT_SAVING_STALE_MS) return { inFlight: true };
     p.setProperty(savingKey, String(Date.now()));
@@ -1005,7 +1011,7 @@ function agreementComplete_(id, docId, ref, props) {
       if (x.docId !== docId || x.state !== 'completing') return null;
       return agreementSet_(x, 'signed_pdf_pending');
     });
-    agreementAlert_('הסכם ' + ref + ' נחתם; שמירת העותק החתום נכשלה ותנוסה שוב בבוקר.');
+    if (agreementClaimOnce_('alert:saveFailed:' + docId)) agreementAlert_('הסכם ' + ref + ' נחתם; שמירת העותק החתום נכשלה ותנוסה שוב בבוקר.');
     return;
   }
   try {
@@ -1247,10 +1253,22 @@ function agreementReconcile_(now) {
     if (!inBudget() || !e || !e.docId) return;
     agreementReconcileItem_(function () {
       var got = signwellGet_(e.docId);
+      var qGoneKey = AGREEMENT_ONCE_PREFIX + 'gone:' + e.docId;
+      var qProps = PropertiesService.getScriptProperties();
       if (got.code === 404) {
+        // As with an open agreement: one 404 may be an outage; a second, 6+ hours later, drops it.
+        var qFirst = Number(qProps.getProperty(qGoneKey)) || 0;
+        if (!qFirst) {
+          qProps.setProperty(qGoneKey, String(now));
+          return;
+        }
+        if (now - qFirst < AGREEMENT_RECONCILE_MS) return;
         agreementListRemove_(AGREEMENT_PDF_TO_SAVE, e.docId);
+        qProps.deleteProperty(qGoneKey);
+        if (agreementClaimOnce_('alert:queuedGone:' + e.docId)) agreementAlert_('הסכם ' + (e.ref || '') + ' נחתם, אבל המסמך כבר לא קיים ב-SignWell והעותק החתום לא נשמר. כדאי לבדוק בחשבון SignWell.');
         return;
       }
+      qProps.deleteProperty(qGoneKey);
       if (got.code !== 200 || !got.json || signwellStateOf_(got.json.status) !== 'completing') return;
       var r = agreementSaveSignedOnce_(e.docId, String(e.ref || ''));
       if (r.fileId) agreementListRemove_(AGREEMENT_PDF_TO_SAVE, e.docId);
