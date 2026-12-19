@@ -653,9 +653,9 @@ test('once-claims are durable and pruned after their time', () => {
   assert.equal(w.ctx.agreementClaimOnce_('k1'), false);
   w.store.cache.clear();
   assert.equal(w.ctx.agreementClaimOnce_('k1'), false, 'not the cache');
-  w.store.props.set('agreement:once:old', String(Date.now() - 61 * 86400000));
+  w.store.props.set('agreement:once:gone:old', String(Date.now() - 61 * 86400000));
   assert.equal(w.ctx.agreementPruneOnce_(Date.now()), 1);
-  assert.equal(w.ctx.agreementSeen_('old'), false);
+  assert.equal(w.ctx.agreementSeen_('gone:old'), false);
   assert.equal(w.ctx.agreementSeen_('k1'), true);
 });
 
@@ -787,9 +787,11 @@ test('saved records are never pruned; a signed document on the delete list leave
   // a saved record 61 days old survives the prune; an old alert claim goes
   w.store.props.set('agreement:once:saved:old', String(Date.now() - 61 * 86400000) + '|file-old');
   w.store.props.set('agreement:once:alert:orphan:old', String(Date.now() - 61 * 86400000));
+  w.store.props.set('agreement:once:gone:old', String(Date.now() - 61 * 86400000));
   w.ctx.agreementPruneOnce_(Date.now());
   assert.ok(w.store.props.get('agreement:once:saved:old'));
-  assert.equal(w.store.props.get('agreement:once:alert:orphan:old'), undefined);
+  assert.ok(w.store.props.get('agreement:once:alert:orphan:old'), 'alert claims stay: never alerted again');
+  assert.equal(w.store.props.get('agreement:once:gone:old'), undefined, 'a 404 sighting is passing');
   // a signed document on the delete list: kept, off the list
   w.doc('s1', 'Completed');
   w.store.props.set('agreement:once:saved:s1', Date.now() + '|f');
@@ -841,4 +843,15 @@ test('when the saved record cannot be written, the in-flight claim stays, so no 
   assert.ok(w.store.props.get('agreement:once:saving:d6'), 'the claim stays');
   assert.equal(w.ctx.agreementSaveSignedOnce_('d6', '1').inFlight, true);
   assert.equal(saves, 1);
+});
+
+
+test('the delete-failed alert is sent once, however often SignWell redelivers the orphan', () => {
+  const w = world();
+  w.ctx.signwellDelete_ = () => ({ done: false });
+  w.setState({ state: 'waiting', docId: 'd1' });
+  const before = w.store.mails.length;
+  w.ctx.agreementApply_(w.doc('o1', 'Sent', { nonce: 'x' }), 'document_sent');
+  w.ctx.agreementApply_(w.store.docs.o1, 'document_sent');
+  assert.equal(w.store.mails.length, before + 1);
 });
