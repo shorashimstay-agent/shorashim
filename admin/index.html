@@ -490,24 +490,29 @@
     </section>
 
     <section class="screen" id="screen-calendar" aria-labelledby="h-calendar" hidden>
-      <span class="etag">02 · יומן</span>
-      <div id="select-bar"></div>
-      <div class="month">
-        <button type="button" id="prev-month" aria-label="החודש הקודם">›</button>
-        <h2 id="h-calendar">יומן</h2>
-        <button type="button" id="next-month" aria-label="החודש הבא">‹</button>
+      <div class="cols c21">
+        <div class="ca">
+          <div class="month">
+            <button type="button" class="btn quiet ic" id="prev-month" aria-label="החודש הקודם">›</button>
+            <h2 id="h-calendar">יומן</h2>
+            <button type="button" class="btn quiet ic" id="next-month" aria-label="החודש הבא">‹</button>
+          </div>
+          <div class="grid" id="cal" role="group" aria-labelledby="h-calendar"></div>
+          <ul class="legend">
+            <li><i style="background:#1E1D1A"></i>הזמנה</li>
+            <li><i style="background:repeating-linear-gradient(135deg,#E4DCCD 0 3px,#FBF9F5 3px 6px);border:1px dashed #7B6045"></i>בקשה</li>
+            <li><i style="background:#CFC4B4"></i>סגור</li>
+            <li><i style="background:#DCE6F0"></i>ערוץ</li>
+            <li><i style="background:#FBF9F5;border:1.5px dashed #8C7A62"></i>שמירה זמנית</li>
+          </ul>
+          <div id="block-start-row" class="row"><button type="button" class="btn" id="block-start">＋ סגירת תאריכים / הזמנה</button></div>
+        </div>
+        <div class="cb calside">
+          <div id="select-bar"></div>
+          <div id="block-panel" aria-live="polite"></div>
+          <div id="day-panel" class="panel" aria-live="polite" hidden></div>
+        </div>
       </div>
-      <div class="grid" id="cal" role="group" aria-labelledby="h-calendar"></div>
-      <ul class="legend">
-        <li><i style="background:#1E1D1A"></i>הזמנה מהאתר</li>
-        <li><i style="background:repeating-linear-gradient(135deg,#E9E2D6,#E9E2D6 3px,#F6F2EA 3px,#F6F2EA 6px)"></i>בקשה ממתינה</li>
-        <li><i style="background:#DCE6F0"></i>ערוצים</li>
-        <li><i style="background:#CFC4B4"></i>סגור / ידני</li>
-        <li><i style="background:#FBF9F5;border:1.5px dashed #8C7A62"></i>שמירה זמנית</li>
-      </ul>
-      <div id="block-start-row" class="row" style="margin:14px 0 0"><button type="button" class="btn primary" id="block-start" style="flex:1">＋ סגירת תאריכים</button></div>
-      <div id="block-panel" aria-live="polite"></div>
-      <div id="day-panel" class="panel" aria-live="polite" hidden></div>
     </section>
 
     <section class="screen" id="screen-bookings" aria-labelledby="h-bookings" hidden>
@@ -1562,15 +1567,24 @@
         if (date >= b.start && date < end) { cls = k.length ? 'clash' : 'sel'; label += ' · נבחר'; pressed = true; }
         else if (b.end && date === b.end) { cls += ' co'; mark = '<span class="mark" aria-hidden="true">יציאה</span>'; label += ' · יום היציאה'; }
       }
-      if (cls.indexOf('block') === 0 || cls.indexOf('tent') === 0) mark = mark || '<span class="mark" aria-hidden="true">🔒</span>';
+      var locked = cls.indexOf('block') === 0 || cls.indexOf('tent') === 0;
+      if (locked) mark = mark || '<span class="mark" aria-hidden="true">🔒</span>';
       // The guest's first name on a booked or held night (dashboard only; the label above has the full name).
       // A stay made by hand in Google Calendar has no name field: its title, without the 'שורשים · ' prefix.
       var guest = k.length && (k[0].booking ? k[0].booking.name || String(k[0].booking.title || '').replace(/^שורשים · /, '') : k[0].request ? k[0].request.name : '');
-      if (guest) mark += '<span class="mark who" aria-hidden="true">' + esc(String(guest).split(' ')[0].slice(0, 10)) + '</span>';
-      html += '<button type="button" class="day ' + cls + (date === d.today ? ' today' : '') + (date < d.today ? ' past' : '') + '" data-date="' + date + '" aria-label="' + esc(label) + '" aria-pressed="' + pressed + '">' + day + mark + '</button>';
+      guest = guest ? String(guest).split(' ')[0].slice(0, 10) : '';
+      if (guest && !(locked && guest === '🔒')) mark += '<span class="who" aria-hidden="true">' + esc(guest) + (k[0].request ? '?' : '') + '</span>';
+      // A free night to come shows its price (the site's, from the same list).
+      if (!k.length && date >= d.today && !mark) {
+        var night = estimatePrice('couple', 1, 2, d.priceList || d.prices || null, date);
+        if (night) { mark = '<span class="pr" aria-hidden="true">' + Number(night).toLocaleString('en-US') + '</span>'; label += ' · ₪' + Number(night).toLocaleString('en-US') + ' ללילה'; }
+      }
+      html += '<button type="button" class="day ' + cls + (date === d.today ? ' today' : '') + (date < d.today ? ' past' : '') + '" data-date="' + date + '" aria-label="' + esc(label) + '" aria-pressed="' + pressed + '"><span class="n">' + day + '</span>' + mark + '</button>';
     }
     $('cal').innerHTML = html;
-    $('select-bar').innerHTML = picking
+    // While picking: the bar says what to tap; once the nights are chosen (and free) the strip takes its place.
+    var chosen = picking && b.start && b.end && !clashesOf(b, kinds).length;
+    $('select-bar').innerHTML = picking && !chosen
       ? '<div class="modebar" role="status"><div><p>בחירת לילות</p><small>' + (!b.start || b.end ? 'לחצי על הלילה הראשון' : 'עכשיו לחצי על יום היציאה') + '</small></div><button type="button" class="btn" data-block="cancel">ביטול</button></div>'
       : '';
     $('block-start-row').hidden = !!b;
@@ -1748,9 +1762,13 @@
       if (!b.start || !b.end) { el.innerHTML = ''; return; }
       var n = daysBetweenDates(b.start, b.end), clashes = clashesOf(b, kinds);
       if (!clashes.length) {
-        el.innerHTML = '<div class="panel"><h3>' + nightsText(n) + ' · ' + he(b.start) + ' – יציאה ' + he(b.end) + '</h3>' +
-          '<p class="what">' + (n === 1 ? 'הלילה של ' + heFull(b.start) + ' ייסגר.' : 'הלילות מ-' + heFull(b.start) + ' עד ' + heFull(addDays(b.end, -1)) + ' ייסגרו.') + ' ' + heFull(b.end) + ' נשאר פתוח לכניסה של האורח הבא.</p>' +
-          '<button type="button" class="btn primary" data-block="continue" style="width:100%;margin-top:6px">המשך</button></div>';
+        // The chosen nights as a two-line strip: the dates and the price, then הזמנה / סגירה / ✕.
+        var quote = suggestPrice({ stayType: 'couple', adults: 2 }, b.start, b.end);
+        el.innerHTML = '<div class="strip" role="group" aria-labelledby="strip-t"><div><b id="strip-t">' + shortRange(b.start, b.end) + ' · ' + nightsShort(n) + '</b>' +
+          '<p class="mut sm">' + (quote ? 'זוגית ' + money(quote) + ' · ' : '') + 'פנוי</p>' +
+          '<p class="sr-only">' + (n === 1 ? 'הלילה של ' + heFull(b.start) + ' נבחר.' : 'הלילות מ-' + heFull(b.start) + ' עד ' + heFull(addDays(b.end, -1)) + ' נבחרו.') + ' ' + heFull(b.end) + ' נשאר פתוח לכניסה של האורח הבא.</p></div>' +
+          '<div class="acts"><button type="button" class="btn primary" data-block="continue-booking">הזמנה</button><button type="button" class="btn" data-block="continue">סגירה</button>' +
+          '<button type="button" class="btn ghost ic" data-block="cancel" aria-label="ביטול הבחירה">✕</button></div></div>';
         return;
       }
       var first = clashes[0].date;
@@ -1797,8 +1815,8 @@
       html += '<span class="label" id="bf-origin-l">מאיפה ההזמנה</span><div class="choices" role="group" aria-labelledby="bf-origin-l">' +
         Object.keys(ORIGINS).map(function (o) { return choice('origin', o, f.origin, esc(ORIGINS[o])); }).join('') + '</div>' +
         (f.origin !== 'phone' ? input('originNote', 'פרט קצר על המקור (לא חובה, פנימי)', 'text', f.originNote, e.originNote, ' maxlength="' + ORIGIN_NOTE_MAX + '" autocomplete="off"') : '') +
-        input('name', 'שם האורח', 'text', f.name, e.name, ' maxlength="80" autocomplete="off"') +
-        input('phone', 'טלפון', 'tel', f.phone, e.phone, ' dir="ltr" autocomplete="off"') +
+        '<div class="fld"><div>' + input('name', 'שם האורח', 'text', f.name, e.name, ' maxlength="80" autocomplete="off"') + '</div><div>' +
+        input('phone', 'טלפון', 'tel', f.phone, e.phone, ' dir="ltr" autocomplete="off"') + '</div></div>' +
         '<span class="label" id="bf-stay-l">מסלול</span><div class="choices" role="group" aria-labelledby="bf-stay-l">' +
         // Only the packages that can fit (stayChoicesFor): over a held night, those arriving at 08:00 on
         // the wedding day; on a Friday or holiday eve, the Friday packages only.
@@ -1808,8 +1826,8 @@
         '<span class="label" id="bf-adults-l">מבוגרים</span><div class="choices" role="group" aria-labelledby="bf-adults-l">' +
         [1, 2, 3].map(function (a) { return choice('adults', a, f.adults, String(a)); }).join('') + '</div>' +
         (WEDDING[f.stayType] ? input('participants', 'משתתפי יום, כולל הכלה (לא חובה, עד ' + MAX_DAY_PARTICIPANTS + ')', 'text', f.participants, e.participants, NUMERIC) : '') +
-        input('price', 'מחיר מוסכם ב-₪' + (suggested ? ' (מחושב: ' + money(suggested) + ')' : ''), 'text', parseWhole(f.price).empty ? (suggested || '') : f.price, e.price, NUMERIC) +
-        input('discountPct', 'הנחה ב-% (לא חובה)', 'text', f.discountPct, e.discountPct, NUMERIC) +
+        '<div class="fld"><div>' + input('price', 'מחיר מוסכם ב-₪' + (suggested ? ' (מחושב: ' + money(suggested) + ')' : ''), 'text', parseWhole(f.price).empty ? (suggested || '') : f.price, e.price, NUMERIC) + '</div><div>' +
+        input('discountPct', 'הנחה ב-% (לא חובה)', 'text', f.discountPct, e.discountPct, NUMERIC) + '</div></div>' +
         '<p class="hint" id="bf-total">' + manualTotalText(total, parseWhole(f.price).empty && suggested) + '</p>' +
         input('email', 'מייל (לא חובה): לזימון ליומן ולסיכום ההזמנה', 'email', f.email, e.email, ' dir="ltr" autocomplete="off"') +
         '<label class="check"><input type="checkbox" id="bf-summary" data-check="sendSummary"' + (f.sendSummary ? ' checked' : '') + '> לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)</label>';
@@ -2001,6 +2019,15 @@
     } else if (action === 'continue') {
       b.step = 'form';
       b.form = b.form || newForm('block');
+      if (b.form.kind === 'phone') { b.form.kind = 'block'; b.form.errors = {}; }
+      renderCalendar();
+      focusFirst('#block-panel [data-choice="kind"][aria-pressed="true"]');
+    } else if (action === 'continue-booking') {
+      // The strip's "הזמנה": the same form, as a manual booking.
+      b.step = 'form';
+      b.form = b.form || newForm('phone');
+      b.form.kind = 'phone';
+      b.form.errors = {};
       renderCalendar();
       focusFirst('#block-panel [data-choice="kind"][aria-pressed="true"]');
     } else if (action === 'continue-phone') {
