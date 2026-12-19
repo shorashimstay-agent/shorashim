@@ -548,29 +548,27 @@
     </section>
 
     <section class="screen" id="screen-prices" aria-labelledby="h-prices" hidden>
-      <div class="head">
-        <span class="etag">05 · מחירים</span>
-        <h2 id="h-prices">מחירים</h2>
-        <p class="sub" id="prices-sub">מחירי הלינה הזוגית, החבילות והעדכונים לפי תאריכים. כל שמירה מתעדכנת באתר מיד, בלי פרסום מחדש.</p>
-      </div>
+      <div class="ttl"><h2 id="h-prices">מחירים</h2><p class="sum" id="prices-sub">מתעדכן באתר מיד</p></div>
       <div id="prices-alerts"></div>
-      <h3 class="tag">מחירי בסיס</h3>
-      <form class="card pform" id="prices-base" novalidate></form>
-      <h3 class="tag">בדיקת מחיר</h3>
-      <form class="card pform" id="prices-check" novalidate></form>
-      <h3 class="tag">עדכונים לפי תאריכים</h3>
-      <div class="row" style="margin:0 0 12px"><button type="button" class="btn primary" id="price-add" style="flex:1">＋ הוספת עדכון</button></div>
-      <div id="price-form-slot"></div>
-      <div id="price-updates"></div>
+      <div class="cols">
+        <div class="ca">
+          <h3 class="grp">מחירי בסיס</h3>
+          <form class="pform" id="prices-base" novalidate></form>
+        </div>
+        <div class="cb">
+          <h3 class="grp">עדכונים לפי תאריכים <span class="n" id="updates-n"></span></h3>
+          <div id="price-form-slot"></div>
+          <div id="price-updates" class="lst"></div>
+          <div class="row" style="margin:6px 0 0"><button type="button" class="btn" id="price-add">＋ הוספת עדכון</button></div>
+          <details class="fd lst" id="pc-fold" style="margin-top:10px"><summary>בדיקת מחיר</summary><div class="b"><form class="pform" id="prices-check" novalidate></form></div></details>
+        </div>
+      </div>
     </section>
 
     <section class="screen" id="screen-bot" aria-labelledby="h-bot" hidden>
-      <div class="head">
-        <span class="etag">06 · בוט</span>
-        <h2 id="h-bot">הבוט</h2>
-        <p class="sub">מצב בוט הוואטסאפ ויומן האירועים האחרונים שלו, כפי שהוא מדווח (עד 20 דקות אחורה). בלי תוכן הודעות.</p>
-      </div>
-      <div id="bot-panel" class="panel"></div>
+      <div class="ttl"><h2 id="h-bot">הבוט</h2><p class="sum" id="bot-sum"></p></div>
+      <p class="sr-only">מצב בוט הוואטסאפ ויומן האירועים האחרונים שלו, כפי שהוא מדווח (עד 20 דקות אחורה). בלי תוכן הודעות.</p>
+      <div id="bot-panel"></div>
     </section>
   </main>
 
@@ -837,7 +835,6 @@
     needsHuman: 'ממתינה לך', deferred: 'ממתינה לניסיון חוזר', answered: 'נענתה', observed: 'התקבלה', sending: 'נשלחת',
     sent: 'נשלחה', unconfirmed: 'לא אושרה שליחה', failed: 'השליחה נכשלה', not_sent: 'לא נשלחה', blocked: 'נחסמה'
   };
-  var BOT_COMMANDS = [['כבה', '#כבה'], ['טיוטות בלבד', '#טיוטות'], ['טיוטות + תזכורות', '#תזכורות'], ['הצעות לאישור', '#הצעות'], ['פעיל', '#פעיל'], ['מצב', '#מצב']];
   function botAge(ms) {
     if (!isFinite(ms)) return '—';
     var min = Math.round((Date.now() - ms) / 60000);
@@ -871,7 +868,7 @@
     try { renderBotPanel(); } catch (err) {
       $('bot-dot').className = 'dot bad';
       $('bot-text').textContent = ': דיווח לא תקין';
-      $('bot-panel').innerHTML = '<h3>הבוט</h3><p class="muted">הדיווח האחרון של הבוט לא תקין.</p>';
+      $('bot-panel').innerHTML = '<p class="muted">הדיווח האחרון של הבוט לא תקין.</p>';
     }
   }
   var BOT_EVENTS = { in: 'הודעה התקבלה', out: 'תשובה נשלחה', hand: 'הועבר אליך', alert: 'התראה נשלחה', cmd: 'פקודה', mode: 'מצב שונה',
@@ -928,36 +925,52 @@
       }).join('') +
       (count > 12 ? '<div class="row gt-check-item"><span class="muted">ועוד ' + esc(count - 12) + '</span></div>' : '');
   }
+  // The mode commands as one toggle group: the current mode is marked (each opens WhatsApp with its command).
+  var BOT_MODE_CMD = [['OFF', 'כבוי', '#כבה'], ['SHADOW', 'טיוטות', '#טיוטות'], ['REMIND', 'טיוטות + תזכורות', '#תזכורות'], ['ASSIST', 'הצעות לאישור', '#הצעות'], ['LIVE', 'פעיל', '#פעיל']];
+  function botCmd(cmd) { return 'https://wa.me/' + WHATSAPP_NUMBER + '?text=' + encodeURIComponent(cmd); }
   function renderBotPanel() {
     var bot = state.data.health && state.data.health.bot;
     var h = botHealth(bot);
     $('bot-dot').className = 'dot' + (h.tone === 'ok' ? '' : ' ' + h.tone);
     $('bot-text').textContent = ': ' + h.text;
     var s = bot && bot.status;
-    var buttons = '<div class="row" style="margin-top:14px;justify-content:flex-start">' + BOT_COMMANDS.map(function (c) {
-      return '<a class="btn quiet" href="https://wa.me/' + WHATSAPP_NUMBER + '?text=' + encodeURIComponent(c[1]) + '" target="_blank" rel="noopener">' + esc(c[0]) + '</a>';
-    }).join(' ') + '</div><p class="muted" style="margin-top:6px">הכפתורים פותחים וואטסאפ עם הפקודה; יש לשלוח מאחד ממספרי הבעלים.</p>';
+    var modes = function (current) {
+      return '<div class="modes" role="group" aria-label="מצב הבוט">' + BOT_MODE_CMD.map(function (m) {
+        return '<a class="btn" href="' + botCmd(m[2]) + '" target="_blank" rel="noopener"' + (m[0] === current ? ' aria-current="true"' : '') + '>' + esc(m[1]) + '</a>';
+      }).join('') + '</div><p class="hint">הכפתורים פותחים וואטסאפ עם הפקודה; יש לשלוח מאחד ממספרי הבעלים.</p>';
+    };
+    var statusRow = '<div class="row"><span>שליחת המצב לוואטסאפ</span><a class="btn quiet" href="' + botCmd('#מצב') + '" target="_blank" rel="noopener">מצב</a></div>';
     if (!s) {
-      $('bot-panel').innerHTML = '<h3>הבוט</h3><p class="muted">לא התקבל דיווח מהבוט.</p>' + gtCheckRows() + buttons;
+      $('bot-sum').textContent = '';
+      $('bot-panel').innerHTML = '<p class="muted">לא התקבל דיווח מהבוט.</p>' + (gtCheckRows() ? '<div class="lst" style="margin-top:8px">' + gtCheckRows() + '</div>' : '') +
+        '<h3 class="grp">מצב</h3>' + modes('') + '<div class="lst" style="margin-top:8px">' + statusRow + '</div>';
       return;
     }
     var c = (s.counts && typeof s.counts === 'object') ? s.counts : {};
-    $('bot-panel').innerHTML = '<h3>הבוט</h3>' +
-      '<div class="row"><span>מצב</span><span class="pill ' + (h.tone === 'bad' ? 'bad' : h.tone === 'ok' ? 'ok' : 'plain') + '">' + esc(BOT_MODES[s.mode] || s.mode) + '</span></div>' +
-      '<div class="row"><span>נקבע</span><span>' + esc(botTime(s.modeSetAt)) + ' · ' + esc(botSetBy(s.modeSetBy)) + '</span></div>' +
-      '<div class="row"><span>דיווח אחרון</span><span class="pill ' + (h.text === 'לא מדווח' ? 'bad' : 'plain') + '">' + esc(botAge(Date.parse(bot.receivedAt))) + '</span></div>' +
-      '<div class="row"><span>וואטסאפ</span><span class="pill ' + (s.whatsapp === 'ready' ? 'ok' : 'bad') + '">' +
-        esc(({ ready: 'מחובר', sync: 'מוריד הודעות מהטלפון', connecting: 'מתחבר', loading: 'נטען', loggedOut: 'מנותק – נדרש קישור מחדש' })[s.whatsapp] || s.whatsapp) +
-        (s.whatsapp !== 'ready' && s.whatsappSince ? ' · ' + esc(botAge(s.whatsappSince)) : '') + '</span></div>' +
-      '<div class="row"><span>ניסוח תשובות</span><span class="pill ' + (s.drafting && s.drafting.state === 'failing' ? 'bad' : 'ok') + '">' + (s.drafting && s.drafting.state === 'failing' ? 'נכשל' : 'תקין') + '</span></div>' +
-      '<div class="row"><span>ממתינות לך · לניסיון חוזר · לא אושרו · נענו היום</span><span>' + [c.needsHuman, c.deferred, c.unconfirmed, c.answeredToday].map(function (n) { return esc(n || 0); }).join(' · ') + '</span></div>' +
-      (s.lastInboundAt ? '<div class="row"><span>הודעה אחרונה מאורח</span><span>' + esc(botAge(s.lastInboundAt)) + '</span></div>' : '') +
+    var num = function (n) { n = Number(n); return isFinite(n) ? n : 0; };
+    var received = Date.parse(bot.receivedAt);
+    $('bot-sum').textContent = 'דיווח ' + botAge(received);
+    var wa = ({ ready: 'מחובר', sync: 'מוריד הודעות מהטלפון', connecting: 'מתחבר', loading: 'נטען', loggedOut: 'מנותק – נדרש קישור מחדש' })[s.whatsapp] || s.whatsapp;
+    var drafting = s.drafting && s.drafting.state === 'failing' ? 'נכשל' : 'תקין';
+    var log = botLog(s);
+    var queue = botList('בתור', s.queue);
+    $('bot-panel').innerHTML = '<div class="cols"><div class="ca">' +
+      '<div class="lst"><div class="ln"><span class="dot' + (h.tone === 'ok' ? '' : ' ' + h.tone) + '"></span><span class="grow"><b>' + esc(h.text) + '</b> · וואטסאפ ' + esc(wa) + ' · ניסוח ' + drafting + '</span></div>' +
+      '<div class="kpi"><div><b>' + num(c.needsHuman) + '</b><span>ממתינות לך</span></div><div><b>' + num(c.deferred) + '</b><span>ניסיון חוזר</span></div><div><b>' + num(c.unconfirmed) + '</b><span>לא אושרו</span></div><div><b>' + num(c.answeredToday) + '</b><span>נענו היום</span></div></div></div>' +
+      '<h3 class="grp">מצב <span class="n">· ' + esc(BOT_MODES[s.mode] || s.mode) + (s.modeSetAt ? ' · נקבע ' + esc(botTime(s.modeSetAt)) : '') + ' · ' + esc(botSetBy(s.modeSetBy)) + '</span></h3>' + modes(s.mode) +
+      '</div><div class="cb"><h3 class="grp">פרטים</h3><div class="lst">' +
+      '<div class="row"><span>דיווח אחרון</span><span class="pill ' + (h.text === 'לא מדווח' ? 'bad' : 'plain') + '">' + esc(botAge(received)) + '</span></div>' +
+      '<div class="row"><span>וואטסאפ</span><span class="pill ' + (s.whatsapp === 'ready' ? 'ok' : 'bad') + '">' + esc(wa) + (s.whatsapp !== 'ready' && s.whatsappSince ? ' · ' + esc(botAge(s.whatsappSince)) : '') + '</span></div>' +
+      '<div class="row"><span>הודעה אחרונה מאורח</span><span class="muted">' + esc(s.lastInboundAt ? botAge(s.lastInboundAt) : '—') + '</span></div>' +
       (typeof s.leftUnread === 'number' ? '<div class="row"><span>שיחות שנשארו לא נקראות עבורך</span><span>' + esc(s.leftUnread) + '</span></div>' : '') +
       // ASSIST (bot decision R15): suggestions waiting for the owner's #שלח / #ערוך / #דלג.
       (s.assist && typeof s.assist.pending === 'number' && (s.assist.pending || s.mode === 'ASSIST') ? '<div class="row"><span>הצעות ממתינות לאישורך</span><span>' + esc(s.assist.pending) + '</span></div>' : '') +
       botGroundTruth(s, bot.receivedAt) + gtCheckRows() +
       (typeof s.visitsLastHour === 'number' ? '<div class="row"><span>פתיחות שיחה בשעה האחרונה</span><span>' + esc(s.visitsLastHour) + '</span></div>' : '') +
-      botList('בתור', s.queue) + botLog(s) + buttons;
+      statusRow +
+      (queue ? '<details class="fd"><summary>בתור</summary><div class="b">' + queue + '</div></details>' : '') +
+      (log ? '<details class="fd"><summary>יומן אירועים</summary><div class="b">' + log + '</div></details>' : '') +
+      '</div></div></div>';
   }
 
   // ---- Requests
@@ -3976,6 +3989,8 @@
     ['perNight', 'לילה א׳–ד׳ (₪)'], ['weekendPerNight', 'לילה ה׳–ש׳ (₪)'], ['thirdGuestPercent', 'אורח שלישי (% מהלינה)'],
     ['bride_day', 'יום כלה (₪)'], ['bride_night_day', 'לילה לפני + יום כלה (₪)'], ['wedding_night', 'ליל כלולות (₪)'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות (₪)'], ['bride_combined', 'המסלול המשולב (₪)'],
   ];
+  // The base prices' labels in their table (the groups say ₪ per night or per package).
+  var BASE_SHORT = { perNight: 'א׳–ד׳', weekendPerNight: 'ה׳–ש׳', thirdGuestPercent: 'אורח שלישי, % מהלינה', bride_day: 'יום כלה', bride_night_day: 'לילה לפני + יום כלה', wedding_night: 'ליל כלולות', bride_day_wedding_night: 'יום התארגנות + ליל כלולות', bride_combined: 'המסלול המשולב' };
   var HE_DAY = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
   var UPDATE_ERRORS = {
     name: 'צריך שם לעדכון.', name_long: 'השם ארוך מדי (עד 60 תווים).', from: 'בחרו תאריך התחלה.', to: 'בחרו תאריך סיום.',
@@ -4025,6 +4040,7 @@
   function renderPrices() {
     var p = state.prices;
     if (!p) return;
+    if (!state.pcFoldSet) { state.pcFoldSet = true; $('pc-fold').open = frameWide(); }
     renderPriceAlerts(p);
     renderPriceBase(p);
     renderPriceCheck();
@@ -4097,19 +4113,26 @@
     var sameValue = function (typed, k) { var a = intOrNull(typed), b = intOrNull(base[k]); return a === b || (isNaN(a) && isNaN(b) && a !== null && b !== null); };
     var base = {};
     BASE_FIELDS.forEach(function (f) { base[f[0]] = sheetValue(f[0]); });
-    var html = '<div class="pgrid">' + BASE_FIELDS.map(function (f) {
+    // A table of rows: the label, then the price at the end; the group headers say per night or per package.
+    var row = function (f) {
       var raw = p.rawBase && p.rawBase[f[0]];
       // A row that also prices a Friday package says so (PRICE_ROW_OF): changing it changes both.
       var friday = Object.keys(PRICE_ROW_OF).some(function (t) { return PRICE_ROW_OF[t] === f[0]; });
-      return '<div><label for="pb-' + f[0] + '">' + f[1] + '</label><input id="pb-' + f[0] + '" data-key="' + f[0] + '" type="number" inputmode="numeric" min="0" step="1" value="' + esc(base[f[0]] == null ? '' : base[f[0]]) + '"' + (raw ? ' aria-describedby="pb-' + f[0] + '-raw"' : '') + '>' +
+      return '<tr><td><label for="pb-' + f[0] + '">' + (BASE_SHORT[f[0]] || f[1]) + '</label>' +
         (raw ? '<p class="fielderr" id="pb-' + f[0] + '-raw">בגיליון רשום: ' + esc(raw) + '</p>' : '') +
-        (friday ? '<p class="hint" id="pb-' + f[0] + '-friday">מתמחר גם את מסלול שישי</p>' : '') + '</div>';
-    }).join('') + '</div><p class="hint">א׳–ד׳ הם לילות ראשון עד רביעי; ה׳–ש׳ הם לילות חמישי, שישי ושבת.</p>' +
-      '<div class="row" style="margin-top:14px"><button type="submit" class="btn primary" style="flex:1">שמירת מחירי בסיס</button></div>';
+        (friday ? '<p class="hint" id="pb-' + f[0] + '-friday">מתמחר גם את מסלול שישי</p>' : '') + '</td>' +
+        '<td class="v"><input id="pb-' + f[0] + '" data-key="' + f[0] + '" type="number" inputmode="numeric" min="0" step="1" value="' + esc(base[f[0]] == null ? '' : base[f[0]]) + '"' + (raw ? ' aria-describedby="pb-' + f[0] + '-raw"' : '') + '></td></tr>';
+    };
+    var html = '<table class="pt"><tr><th colspan="2" scope="colgroup">לינה זוגית · ללילה</th></tr>' + BASE_FIELDS.slice(0, 3).map(row).join('') +
+      '<tr><th colspan="2" scope="colgroup">מסלולי כלה · למסלול</th></tr>' + BASE_FIELDS.slice(3).map(row).join('') + '</table>' +
+      '<p class="hint">א׳–ד׳ הם לילות ראשון עד רביעי; ה׳–ש׳ הם לילות חמישי, שישי ושבת.</p>' +
+      '<div class="bar" style="margin-top:8px"><span class="mut sm" id="pb-dirty" style="flex:1">אין שינויים לא שמורים</span><button type="submit" class="btn primary">שמירת מחירי בסיס</button></div>';
     $('prices-base').innerHTML = html;
     $('prices-base').oninput = function () {
       if (!state.pbaseDirty) state.pbaseToken = p.token;
       state.pbaseDirty = true;
+      var n = BASE_FIELDS.filter(function (f) { return !sameValue($('pb-' + f[0]).value.trim(), f[0]); }).length;
+      $('pb-dirty').textContent = n ? (n === 1 ? 'שינוי אחד לא שמור' : n + ' שינויים לא שמורים') : 'אין שינויים לא שמורים';
     };
     $('prices-base').onsubmit = function (e) {
       e.preventDefault();
@@ -4345,20 +4368,21 @@
     var card = function (u, isPast) {
       var single = u.from === u.to;
       var clash = clashes[u.id];
-      return '<article class="ucard' + (isPast ? ' past' : '') + (clash ? ' bad' : '') + '" data-update="' + esc(u.id) + '"><h4>' + esc(u.name || '(ללא שם)') + '</h4>' +
-        (clash ? '<p class="when">סותר את ' + clash.map(function (n) { return '״' + esc(n) + '״'; }).join(', ') + ': טווחים חופפים עם אותו שדה. שנו את אחד מהם או הסירו אותו.</p>' : '') +
-        '<p class="when">' + (single ? heFull(u.from) + ' · ' + dayName(u.from) : range(u.from, u.to)) + '</p>' +
-        '<dl>' + updateLines(u).map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>' +
-        '<div class="acts">' + (isPast ? '<span class="hint">הסתיים</span>' : '<button type="button" class="btn quiet" data-edit="' + esc(u.id) + '" aria-label="עריכת ' + esc(u.name || 'עדכון') + '">עריכה</button>') +
-        '<button type="button" class="btn danger" data-remove="' + esc(u.id) + '" aria-label="הסרת ' + esc(u.name || 'עדכון') + '">הסרה</button></div></article>';
+      // One row: the name, the dates and what it sets; ✎ and ✕ at the end.
+      return '<article class="ucard' + (isPast ? ' past' : '') + (clash ? ' bad' : '') + '" data-update="' + esc(u.id) + '"><span class="grow"><h4>' + esc(u.name || '(ללא שם)') + '</h4> · ' +
+        '<span class="when">' + (single ? heFull(u.from) + ' · ' + dayName(u.from) : range(u.from, u.to)) + '</span> · <span class="det">' + updateLines(u).map(function (r) { return r[0] + ' ' + r[1]; }).join(' · ') + '</span>' +
+        (clash ? '<span class="when" style="display:block;color:var(--bad)">סותר את ' + clash.map(function (n) { return '״' + esc(n) + '״'; }).join(', ') + ': טווחים חופפים עם אותו שדה. שנו את אחד מהם או הסירו אותו.</span>' : '') + '</span>' +
+        '<span class="acts">' + (isPast ? '<span class="hint">הסתיים</span>' : '<button type="button" class="btn ghost ic" data-edit="' + esc(u.id) + '" aria-label="עריכת ' + esc(u.name || 'עדכון') + '">✎</button>') +
+        '<button type="button" class="btn ghost ic danger" data-remove="' + esc(u.id) + '" aria-label="הסרת ' + esc(u.name || 'עדכון') + '">✕</button></span></article>';
     };
     var bad = (p.invalidRows || []).map(function (r) {
-      return '<article class="ucard bad" data-row="' + r.row + '"><h4>שורה ' + r.row + ': ' + esc(r.cells[1] || r.cells[0] || '(ללא שם)') + '</h4>' +
-        '<p class="when">' + esc(r.reason) + '</p><p class="hint">' + esc(r.cells.slice(1).filter(Boolean).join(' · ')) + '</p>' +
+      return '<article class="ucard bad" data-row="' + r.row + '"><span class="grow"><h4>שורה ' + r.row + ': ' + esc(r.cells[1] || r.cells[0] || '(ללא שם)') + '</h4>' +
+        '<span class="when" style="display:block">' + esc(r.reason) + '</span><span class="hint" style="display:block">' + esc(r.cells.slice(1).filter(Boolean).join(' · ')) + '</span></span>' +
         '<div class="acts">' + (r.code === 'id' ? '<span class="hint">' + (p.structure ? 'אפשר לתקן בשחזור מבנה.' : 'המזהה של השורה יתוקן אוטומטית תוך כדקה. רעננו את המסך.') + '</span>' : /^u[a-z0-9]{6,12}$/.test(r.id) ? '<button type="button" class="btn quiet" data-fix="' + r.row + '">תיקון</button><button type="button" class="btn danger" data-remove="' + esc(r.id) + '">הסרה</button>' : '<span class="hint">אפשר לתקן בשחזור מבנה או בגיליון.</span>') + '</div></article>';
     }).join('');
     $('price-updates').innerHTML = bad + (current.length ? current.map(function (u) { return card(u, false); }).join('') : '<p class="empty">אין עדכונים פעילים. המחירים לפי מחירי הבסיס.</p>') +
-      (past.length ? '<details style="margin-top:12px"><summary class="hint">עדכונים שהסתיימו (' + past.length + ')</summary>' + past.map(function (u) { return card(u, true); }).join('') + '</details>' : '');
+      (past.length ? '<details class="fd"><summary class="hint">עדכונים שהסתיימו (' + past.length + ')</summary>' + past.map(function (u) { return card(u, true); }).join('') + '</details>' : '');
+    $('updates-n').textContent = current.length ? String(current.length) : '';
     $('price-updates').querySelectorAll('[data-edit]').forEach(function (b) {
       b.onclick = function () {
         var u = p.updates.filter(function (x) { return x.id === b.getAttribute('data-edit'); })[0];
