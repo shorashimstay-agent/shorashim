@@ -119,19 +119,38 @@ function pricingOf_(props) {
 }
 
 /**
+ * Whether these are an approved booking's props: a website booking (approved) or one made in the
+ * console; a pending request has neither. An approved booking's price counts as agreed, the site's
+ * estimate included (owner decision, 19.12.2026): approving the booking accepts its price.
+ */
+function approvedBooking_(props) {
+  return !!props && (props.source === 'website' || props.source === 'console');
+}
+
+/** A booking's stored pricing, agreed when the booking is approved and it has a price. */
+function bookingPricingOf_(props) {
+  var p = pricingOf_(props);
+  if (!p || !approvedBooking_(props)) return p;
+  var hasFinal = Object.prototype.hasOwnProperty.call(p, 'addedNights') ? p.final !== null && p.final !== undefined && p.final !== '' : Number(p.final) > 0;
+  if (hasFinal) p.agreed = true;
+  return p;
+}
+
+/**
  * A booking's price and whether it is agreed (shared/rules.js priceAmount): P5's `pricing.final`
- * (0 counts; null is "no price"), else P1's agreed price, else a console booking's `estimate`, else
- * the site's estimate. Every reader of a booking's price goes through it (the list, the card, the
- * cancellation fee and its log line, the summary's opening). Never in a guest message.
+ * (0 counts; null is "no price"), else P1's agreed price, else the `estimate`, which is agreed on an
+ * approved booking (website or console) and not on a pending request. Every reader of a booking's
+ * price goes through it (the list, the card, the cancellation fee and its log line, the summary's
+ * opening, the agreement). Never in a guest message.
  * @returns {{ amount: number | null, agreed: boolean }}
  */
 function priceOf_(req, props) {
-  return priceAmount(pricingOf_(props), Number(req && req.estimate) || 0, !!(props && props.source === 'console'));
+  return priceAmount(bookingPricingOf_(props), Number(req && req.estimate) || 0, approvedBooking_(props));
 }
 
 /** The agreed total stored on a booking, or 0 (the console page from before P5 reads it as `agreedPrice`). */
 function agreedOf_(props) {
-  var p = priceAmount(pricingOf_(props), 0, false);
+  var p = priceAmount(bookingPricingOf_(props), 0, false);
   return p.agreed && p.amount > 0 ? p.amount : 0;
 }
 
@@ -157,7 +176,9 @@ function decisionWhatsapp_(d) {
  * amount is what was agreed). It decides the email's opening line; the price itself is never sent.
  */
 function agreedBooking_(req, props) {
-  return priceOf_(req, props).agreed;
+  // The email's opening keeps its wording: a price set on approval or a console booking's, as before
+  // the owner's rule that approval makes an estimate agreed (that rule is for the console and fees).
+  return priceAmount(pricingOf_(props), Number(req && req.estimate) || 0, !!(props && props.source === 'console')).agreed;
 }
 
 /**
