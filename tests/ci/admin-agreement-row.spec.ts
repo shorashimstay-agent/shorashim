@@ -157,8 +157,11 @@ test('a wedding date needed, or a booking that can\'t be sent: no preview, the c
 test('the row\'s button, then another booking opened before the answer: no preview on the other card', async ({ page }) => {
   const calls = await fakeConsole(page, [bride(), bride({ id: 'b-2', ref: 'SH-ROW02', name: 'כלה שנייה' })], {}, 'b-1');
   await bookingsTab(page);
+  const isFirst = (body: string | null) => !!body && body.includes('"agreementStatus"') && body.includes('"b-1"');
+  const asked = page.waitForRequest((r) => isFirst(r.postData()));
+  const late = page.waitForResponse((r) => isFirst(r.request().postData()));
   await rowOf(page, 'SH-ROW01').getByRole('button', { name: /^שליחת הסכם/ }).click();
-  const late = page.waitForResponse((r) => r.request().postData()?.includes('"agreementStatus"') && r.request().postData()?.includes('"b-1"') || false);
+  await asked; // the first card asked for its agreement; its answer is held back 1.5 s
   await rowOf(page, 'SH-ROW02').getByRole('button', { name: 'כלה שנייה', exact: true }).click();
   await expect(page.locator('#card-agreement')).toContainText('שליחת הסכם לחתימה');
   await late; // the first booking's answer has arrived, after the second card opened
