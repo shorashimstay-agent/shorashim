@@ -892,6 +892,7 @@
     try { renderBotPanel(); } catch (err) {
       $('bot-dot').className = 'dot bad';
       $('bot-text').textContent = ': דיווח לא תקין';
+      $('bot-sum').textContent = '';
       $('bot-panel').innerHTML = '<p class="muted">הדיווח האחרון של הבוט לא תקין.</p>';
     }
   }
@@ -1421,7 +1422,6 @@
       renderRequests();
       var card = document.querySelector('[data-request-id="' + CSS.escape(pending.id) + '"]');
       var name = card.querySelector('.name');
-      name.setAttribute('tabindex', '-1');
       card.scrollIntoView({ block: 'start' });
       name.focus({ preventScroll: true });
       announce('הבקשה של ' + pending.name + ' מחכה להחלטה');
@@ -3989,7 +3989,8 @@
   }
   $('bk-phone').addEventListener('click', function () {
     document.querySelector('nav.tabs button[data-tab="calendar"]').click();
-    startBlock();
+    // Only when the tab changed (it stays put when the owner keeps unsaved changes in the frame).
+    if (state.tab === 'calendar') startBlock();
   });
 
   /** Rows grouped by month, each group with its count. */
