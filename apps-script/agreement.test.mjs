@@ -806,3 +806,25 @@ test('saved records are never pruned; a signed document on the delete list leave
   assert.equal(saves, 1);
   assert.equal(w.store.mails.length, before, 'the cancel already told the owner');
 });
+
+test('the save-failed alert is sent once; a queued copy survives a single 404 and is dropped, with one alert, only after a second 6+ hours later', () => {
+  const w = world();
+  w.ctx.signwellConfigured_ = () => true;
+  w.ctx.agreementSaveSigned_ = () => '';
+  w.setState({ state: 'viewed', docId: 'd1' });
+  w.ctx.agreementApply_(w.doc('d1', 'Completed'), 'document_completed');
+  w.setState({ state: 'signed_pdf_pending', docId: 'd1' });
+  w.ctx.agreementApply_(w.store.docs.d1, 'reconcile');
+  assert.equal(w.store.mails.filter((m) => /שמירת העותק החתום נכשלה/.test(m)).length, 1);
+  // a queued copy: SignWell answers 404 once (an outage), then again 7 hours later
+  w.ctx.listEvents_ = () => ({ bookings: [] });
+  w.store.props.set('agreement:pdfToSave', JSON.stringify([{ docId: 'q9', ref: '5' }]));
+  w.ctx.agreementListRemove_ = (k, id) => { const l = JSON.parse(w.store.props.get(k) || '[]'); w.store.props.set(k, JSON.stringify(l.filter((x) => (x && x.docId ? x.docId : x) !== id))); };
+  const now = Date.now();
+  w.ctx.agreementReconcileDue_(now);
+  assert.equal(JSON.parse(w.store.props.get('agreement:pdfToSave')).length, 1, 'kept after one 404');
+  const before = w.store.mails.length;
+  w.ctx.agreementReconcileDue_(now + 7 * 3600000);
+  assert.equal(JSON.parse(w.store.props.get('agreement:pdfToSave')).length, 0);
+  assert.equal(w.store.mails.length, before + 1);
+});
