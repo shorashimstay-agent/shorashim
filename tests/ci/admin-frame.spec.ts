@@ -1,0 +1,215 @@
+// The owner console's redesign (admin/index.html) against a fake backend: the frame (a sheet on a phone,
+// a panel beside the list on a computer: Esc, back, the dimmed list, focus back to the opener, inert and
+// aria-modal), "דורש טיפול", the chosen nights' strip, the prices in the calendar's cells and
+// "+ טלפונית". Accessibility checked with axe.
+import { expect, test, type Page } from '@playwright/test';
+import { buildPriceList, estimatePrice } from '../../shared/rules.js';
+
+const FAKE = 'https://script.google.com/macros/s/ci-fake/exec';
+const TODAY = '2026-12-19';
+const BASE = { perNight: 1050, weekendPerNight: 1200, thirdGuestPercent: 35, bride_day: 1850, bride_night_day: 2650, wedding_night: 1150, bride_day_wedding_night: 2750 };
+const priceList = buildPriceList(BASE, [], TODAY, false);
+
+function booking(extra: Record<string, unknown> = {}) {
+  return {
+    id: 'b-1', title: 'שורשים · רון בדיקה', kind: 'website', source: 'website', start: '2026-12-22', end: '2026-12-23', nights: 1, held: ['2026-12-22'],
+    stay: { start: '2026-12-22T15:00', end: '2026-12-23T11:00' }, stayType: 'couple', stayLabel: 'חופשה זוגית', adults: 2, participants: 0,
+    name: 'רון בדיקה', phone: '0507654321', email: 'ron@example.com', notes: '', estimate: 1050, priceNow: 1050, priceAgreed: true, ref: '1002',
+    cancellable: true, whatsapp: 'https://wa.me/972507654321?text=x', summaryPending: false, status: 'מאושרת', payable: true, paid: 0,
+    payment: { key: 'waiting', label: 'ממתינה לתשלום', tone: 'warn' }, ...extra,
+  };
+}
+const BRIDE = booking({ id: 'b-2', ref: '1003', name: 'כלה ממתינה', title: 'שורשים · כלה ממתינה', start: '2027-02-04', end: '2027-02-05', held: ['2027-02-04'], stay: null, stayType: 'bride_night_day', stayLabel: 'לילה לפני + יום כלה', agreement: 'waiting', paid: 2650, priceNow: 2650, payment: { key: 'full', label: 'שולמה במלואה', tone: 'ok' } });
+const REQUEST = {
+  id: 'req-1', ref: '1001', holding: true, holdUntil: new Date(Date.now() + 3 * 3600000).toISOString(), stayType: 'couple', stayLabel: 'חופשה זוגית',
+  checkIn: '2026-12-27', checkOut: '2026-12-29', start: '2026-12-27', end: '2026-12-29', nights: 2, held: ['2026-12-27', '2026-12-28'],
+  adults: 2, participants: 0, name: 'דנה בדיקה', phone: '0501234567', email: 'dana@example.com', notes: '', estimate: 2100, conflicts: [],
+};
+
+async function fakeConsole(page: Page, opts: { healthy?: boolean } = {}) {
+  await page.addInitScript((url) => {
+    (window as any).CONSOLE_API = url;
+    localStorage.setItem('shorashim-console-token', 'ci-session');
+    localStorage.setItem('shorashim-console-name', 'שרי');
+  }, FAKE);
+  await page.route(`${FAKE}**`, async (route) => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({ json: { ok: true, free: true, conflicts: [] } });
+    const body = JSON.parse(req.postData() ?? '{}');
+    const now = new Date().toISOString();
+    if (body.op === 'overview') {
+      return route.fulfill({ json: {
+        ok: true, today: TODAY, generatedAt: now, holdHours: 24, blockReasons: ['אחר'], holdChoices: [24],
+        prices: BASE, priceList, requests: [REQUEST], decisions: [], bookings: [booking(), BRIDE], channels: [],
+        health: opts.healthy
+          ? { staging: true, mirrorsRefreshedAt: now, mirrorsCheckedAt: now, pricesVersion: priceList.version, triggers: ['onSheetEdit', 'onSnapshotTimer', 'onCalendarChange'] }
+          // No triggers, and a bot that stopped reporting two hours ago: both are problems.
+          : { staging: true, mirrorsRefreshedAt: '', pricesVersion: priceList.version, triggers: [], bot: { receivedAt: new Date(Date.now() - 2 * 3600000).toISOString(), status: { mode: 'SHADOW', whatsapp: 'ready', counts: {} } } },
+      } });
+    }
+    const b = [booking(), BRIDE].find((x) => x.id === body.id || x.ref === body.args?.ref);
+    if (body.op === 'getBooking') return route.fulfill({ json: { ok: true, booking: { ...b, kind: 'booking', payments: [], payable: false, historyKeys: [b!.ref], numbered: true, internalNote: '' } } });
+    if (body.op === 'getHistory') return route.fulfill({ json: { ok: true, history: { rows: [], cut: false } } });
+    if (body.op === 'agreementStatus') return route.fulfill({ json: { ok: true, agreement: { state: 'none', label: 'לא נשלח' }, eligible: true, why: '', needWedding: false } });
+    return route.fulfill({ json: { ok: false, error: 'bad_request' } });
+  });
+}
+
+async function axe(page: Page) {
+  const { AxeBuilder } = await import('@axe-core/playwright');
+  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`)).toEqual([]);
+}
+
+const frameState = (page: Page) => page.evaluate(() => ({
+  modal: document.getElementById('frame')!.getAttribute('aria-modal'),
+  mainInert: document.querySelector('main')!.inert,
+  navInert: (document.querySelector('nav.tabs') as HTMLElement).inert,
+  statusInert: !!document.getElementById('status')!.closest('[inert]'),
+  errorInert: !!document.getElementById('error')!.closest('[inert]'),
+}));
+
+test('on a phone the frame is a modal sheet: the page behind is inert but announcements are not; Esc, back and the dimmed list close it, focus back on the row', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  const name = page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true });
+  await name.click();
+  const frame = page.getByRole('dialog', { name: 'רון בדיקה' });
+  await expect(frame).toBeVisible();
+  await expect(page.locator('#card-h')).toBeFocused();
+  expect(await frameState(page)).toEqual({ modal: 'true', mainInert: true, navInert: true, statusInert: false, errorInert: false });
+  await expect(page.getByRole('status')).toBeAttached();
+  await axe(page);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#frame')).toBeHidden();
+  await expect(name).toBeFocused();
+  expect((await frameState(page)).mainInert).toBe(false);
+  // The browser's back button closes it, and the page stays where it was.
+  const url = page.url();
+  await name.click();
+  await expect(frame).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('#frame')).toBeHidden();
+  await expect(name).toBeFocused();
+  expect(page.url()).toBe(url);
+  // A tap on the dimmed list.
+  await name.click();
+  await expect(frame).toBeVisible();
+  await page.mouse.click(195, 20);
+  await expect(page.locator('#frame')).toBeHidden();
+  await expect(name).toBeFocused();
+});
+
+test('on a computer the frame is a panel beside the list: the list stays usable, another row swaps it, and an unsaved note is not dropped without asking', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.locator('#bookings-upcoming').getByRole('button', { name: 'רון בדיקה', exact: true }).click();
+  await expect(page.locator('#card-h')).toHaveText('רון בדיקה');
+  expect(await frameState(page)).toEqual({ modal: 'false', mainInert: false, navInert: false, statusInert: false, errorInert: false });
+  await expect(page.locator('#frame-scrim')).toBeHidden();
+  await axe(page);
+  const second = page.locator('#bookings-upcoming').getByRole('button', { name: 'כלה ממתינה', exact: true });
+  await second.click();
+  await expect(page.locator('#card-h')).toHaveText('כלה ממתינה');
+  // An internal note typed and not saved: Esc asks first; declined, the frame stays.
+  await page.locator('#booking-card [data-note="edit"]').click();
+  await page.locator('#note-text').fill('להכין פרחים');
+  page.once('dialog', (d) => d.dismiss());
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#frame')).toBeVisible();
+  await expect(page.locator('#note-text')).toHaveValue('להכין פרחים');
+  page.once('dialog', (d) => d.accept());
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#frame')).toBeHidden();
+  await expect(second).toBeFocused();
+});
+
+test('"דורש טיפול" lists a hold ending soon, a balance due, an agreement waiting and a system and a bot problem, each opening its place', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await fakeConsole(page);
+  await page.goto('/admin/');
+  const att = page.locator('#attention');
+  await expect(att.getByRole('button', { name: /הבקשה של דנה בדיקה פגה/ })).toBeVisible();
+  await expect(att.getByRole('button', { name: /רון בדיקה .*לא שולם/ })).toContainText('₪1,050');
+  await expect(att.getByRole('button', { name: /כלה ממתינה · ממתין לחתימה/ })).toBeVisible();
+  await expect(att.getByRole('button', { name: /יש בעיה במערכת/ })).toBeVisible();
+  await expect(att.getByRole('button', { name: /הבוט: לא מדווח/ })).toBeVisible();
+  await axe(page);
+  await att.getByRole('button', { name: /הבקשה של דנה בדיקה פגה/ }).click();
+  await expect(page.locator('#rqx-title')).toHaveText('דנה בדיקה');
+  await att.getByRole('button', { name: /רון בדיקה .*לא שולם/ }).click();
+  await expect(page.locator('#card-h')).toHaveText('רון בדיקה');
+  await att.getByRole('button', { name: /יש בעיה במערכת/ }).click();
+  await expect(page.locator('#health-panel')).toBeVisible();
+});
+
+test('nothing to act on: no "דורש טיפול"', async ({ page }) => {
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await expect(page.locator('#attention')).not.toContainText('יש בעיה במערכת');
+  await expect(page.locator('#attention')).not.toContainText('הבוט');
+});
+
+test('free nights show their price, past and taken ones don\'t; "+ טלפונית" starts choosing nights', async ({ page }) => {
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
+  await page.getByRole('button', { name: '+ טלפונית' }).click();
+  await expect(page.locator('nav.tabs [data-tab="calendar"]')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#select-bar')).toContainText('בחירת לילות');
+  for (const date of ['2026-12-23', '2026-12-24', '2026-12-30']) {
+    const price = estimatePrice('couple', 1, 2, priceList, date)!;
+    await expect(page.locator(`[data-date="${date}"] .pr`)).toHaveText(price.toLocaleString('en-US'));
+    await expect(page.locator(`[data-date="${date}"]`)).toHaveAttribute('aria-label', new RegExp(`₪${price.toLocaleString('en-US')} ללילה`));
+  }
+  await expect(page.locator('[data-date="2026-12-10"] .pr'), 'past').toHaveCount(0);
+  await expect(page.locator('[data-date="2026-12-22"] .pr'), 'booked').toHaveCount(0);
+  await expect(page.locator('[data-date="2026-12-27"] .pr'), 'held by a request').toHaveCount(0);
+  await expect(page.locator('[data-date="2026-12-27"] .who')).toHaveText('דנה?');
+});
+
+test('the chosen nights\' strip: the dates and the price, "הזמנה" opens a manual booking and "סגירה" a closing', async ({ page }) => {
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
+  const pick = async () => {
+    await page.locator('#block-start').click();
+    await page.locator('[data-date="2026-12-23"]').click();
+    await page.locator('[data-date="2026-12-25"]').click();
+  };
+  await pick();
+  const strip = page.locator('#block-panel .strip');
+  await expect(strip).toContainText('23–25.12 · 2 ל׳');
+  await expect(strip).toContainText(`זוגית ₪${estimatePrice('couple', 2, 2, priceList, '2026-12-23')!.toLocaleString('en-US')}`);
+  await expect(page.locator('#select-bar'), 'the strip takes the bar\'s place').toBeEmpty();
+  await axe(page);
+  await strip.getByRole('button', { name: 'הזמנה' }).click();
+  await expect(page.locator('#block-panel [data-choice="kind"][data-value="phone"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-block="back"]').click();
+  await page.locator('[data-block="cancel"]').click();
+  await pick();
+  await strip.getByRole('button', { name: 'סגירה' }).click();
+  await expect(page.locator('#block-panel [data-choice="kind"][data-value="block"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-block="back"]').click();
+  await page.locator('[data-block="cancel"]').click();
+  await expect(page.locator('#block-panel')).toBeEmpty();
+  await expect(page.locator('#block-start')).toBeFocused();
+});
+
+test('a request opened from the calendar\'s selection closes back to the calendar', async ({ page }) => {
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
+  await page.locator('#block-start').click();
+  await page.locator('[data-date="2026-12-27"]').click();
+  await page.locator('[data-date="2026-12-29"]').click();
+  await page.locator('[data-block="open-request"]').click();
+  await expect(page.locator('#rqx-title')).toHaveText('דנה בדיקה');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#frame')).toBeHidden();
+  await expect(page.locator('#block-start')).toBeFocused();
+});

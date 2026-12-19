@@ -58,6 +58,7 @@
   #health-panel h3 { margin: 0; padding: 8px 10px 2px; font-size: 11px; font-weight: 400; letter-spacing: .14em; color: var(--accent); }
 
   main { padding: 10px 10px 74px; container: main / inline-size; }
+  #error:not(:empty) { padding: 10px 10px 0; }
   .screen[hidden] { display: none; }
 
   /* ---- Type */
@@ -312,6 +313,7 @@
   .bk .rwarn { grid-column: 2 / -1; font-size: 12px; color: var(--bad); }
   .bk .note2 { grid-column: 2 / -1; font-size: 12px; color: var(--body); }
   .wide { display: none; }
+  .peek { display: none; }
 
   /* ---- Booking card */
   .mon3 { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; border: 1px solid var(--line); margin: 8px 0 4px; }
@@ -343,7 +345,7 @@
   table.pt input { width: 100%; text-align: end; }
   .ucard { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 3px 8px; font-size: 13.5px; flex-wrap: wrap; }
   .ucard .grow { flex: 1; min-width: 0; }
-  .ucard h4 { display: inline; margin: 0; font-size: inherit; font-weight: 600; }
+  .ucard .uname { font-weight: 600; }
   .ucard .when, .ucard .det { color: var(--muted); font-size: 12.5px; }
   .ucard.bad { background: var(--bad-bg); box-shadow: inset 3px 0 0 var(--bad); }
   .ucard.past { opacity: .7; }
@@ -401,6 +403,7 @@
     header.top { padding: 0 16px; }
     #health-panel { inset-inline: auto 12px; width: 440px; border: 1px solid var(--line); }
     main { padding: 14px 100px 28px 20px; }
+    #error:not(:empty) { padding: 14px 100px 0 20px; }
     nav.tabs { top: 46px; bottom: 0; right: 0; left: auto; width: 80px; padding: 0; }
     nav.tabs .in { grid-template-columns: 1fr; grid-auto-rows: 62px; }
     nav.tabs button { min-height: 62px; font-size: 11px; }
@@ -427,8 +430,7 @@
     .calside .strip { grid-template-columns: 1fr; }
     .peek { display: block; }
   }
-  .peek { display: none; }
-  .app.frame-wide .peek { display: none; }
+  .app.frame-wide .peek { display: none !important; }
 </style>
 </head>
 <body>
@@ -452,6 +454,9 @@
   </header>
   <div id="health-panel" hidden></div>
 
+  <!-- Outside <main>, which is inert while the sheet is open on a phone: announcements and a load error still reach screen readers. -->
+  <div id="status" role="status" aria-live="polite" class="sr-only"></div>
+  <div id="error"></div>
   <main id="main">
     <section id="login" class="login" aria-labelledby="h-login" hidden>
       <img src="/shorashim-logo-transparent.png" alt="" width="88" height="88">
@@ -468,9 +473,7 @@
         <div id="login-error" role="alert"></div>
       </form>
     </section>
-    <div id="status" role="status" aria-live="polite" class="sr-only"></div>
     <div id="name-banner" class="banner info" hidden><span>כדי שההיסטוריה תראה מי עשה מה, אפשר להגדיר את השם שלך במכשיר הזה.</span> <button type="button" class="btn quiet" id="name-set">הגדרת שם</button> <button type="button" class="btn quiet" id="name-later">לא עכשיו</button></div>
-    <div id="error"></div>
 
     <section class="screen" id="screen-requests" aria-labelledby="h-requests">
       <div class="ttl"><h2 id="h-requests">בקשות</h2><p class="sum" id="requests-sub">טוען…</p></div>
@@ -810,15 +813,10 @@
     $('health-dot').className = 'dot' + (ok ? '' : ' bad');
     $('health-word').textContent = h.staging ? 'בדיקות' : 'מערכת';
     $('health-text').textContent = ': ' + (h.staging ? 'סביבת בדיקות · ' : '') + (ok ? 'הכול תקין' : 'יש בעיה');
-    // The site's prices: the version it serves against the list the web app builds now. Red only when
-    // they differ; the version itself stays in the row's title.
-    var listVersion = state.data.priceList && state.data.priceList.version;
-    var pricesOk = !listVersion || !h.pricesVersion || listVersion === h.pricesVersion;
     var rows = [
       { bad: !triggersOk, html: '<div class="row"><span>טריגרים (גיליון, יומן, תזמון)</span><span class="pill ' + (triggersOk ? 'ok' : 'bad') + '">' + (triggersOk ? 'פעילים' : 'חסרים') + '</span></div>' },
       { bad: !checkedOk, html: '<div class="row"><span>בדיקת עדכון אחרונה</span><span class="pill ' + (checkedOk ? 'ok' : 'bad') + '">' + ago(checked) + '</span></div>' },
       { bad: false, html: '<div class="row"><span>הגיליונות נבנו מחדש</span><span class="pill plain">' + ago(age) + '</span></div>' },
-      { bad: !pricesOk, html: '<div class="row" title="' + esc(h.pricesVersion || '') + '"><span>מחירים באתר</span><span class="pill ' + (pricesOk ? 'ok' : 'bad') + '">' + (listVersion && h.pricesVersion ? (pricesOk ? 'תואמים' : 'לא מעודכנים') : '<span class="ref">' + esc(h.pricesVersion || '—') + '</span>') + '</span></div>' },
     ];
     // The problem first.
     rows.sort(function (a, b) { return (b.bad ? 1 : 0) - (a.bad ? 1 : 0); });
@@ -1161,14 +1159,21 @@
   function closeRequest() {
     var id = state.rqOpen;
     if (state.reqEdit && state.reqEdit.busy) return false;
+    if (state.reqEdit && state.reqEdit.id === id && JSON.stringify(state.reqEdit.f) !== state.reqEdit.start && !window.confirm(UNSAVED_CLOSE)) return false;
     if (state.reqEdit && state.reqEdit.id === id) state.reqEdit = null;
     if (state.confirming && state.confirming.id === id && !state.busy[id]) state.confirming = null;
+    // Opened from outside the list (the calendar's selection): focus goes back there while it is on screen.
+    var opener = frm.opener;
+    var back = opener && document.body.contains(opener) && opener.getClientRects().length && !opener.closest('#pending') ? opener : null;
     state.rqOpen = null;
     frameHide(null);
     renderRequests();
-    if (id) focusFirst('#pending [data-request-id="' + CSS.escape(id) + '"] .name');
+    if (back) back.focus();
+    else if (id) focusFirst('#pending [data-request-id="' + CSS.escape(id) + '"] .name');
     return true;
   }
+  /** What closing a frame asks when a form in it holds changes that were not saved. */
+  var UNSAVED_CLOSE = 'יש שינויים שלא נשמרו. לסגור בלי לשמור?';
 
   // A pending request's limited edit (backend updateRequest_, apps-script/src/Editing.js): the guest's
   // details and a price agreed on the phone. Dates are not edited here: decline and rebook.
@@ -1193,7 +1198,8 @@
 
   /** A request's edit form, with the hash of the request as the form shows it (the stale check). */
   function requestEditState(req) {
-    return { id: req.id, hash: req.hash, f: { name: req.name || '', phone: req.phone || '', email: req.email || '', notes: req.notes || '', agreedPrice: req.agreedPrice ? String(req.agreedPrice) : '' }, errors: {} };
+    var f = { name: req.name || '', phone: req.phone || '', email: req.email || '', notes: req.notes || '', agreedPrice: req.agreedPrice ? String(req.agreedPrice) : '' };
+    return { id: req.id, hash: req.hash, f: f, start: JSON.stringify(f), errors: {} };
   }
 
   function saveRequestEdit(r) {
@@ -2237,9 +2243,11 @@
     if (!c) return true;
     if (c.step === 'busy') return false;
     var id = c.id;
+    if (!finished && c.step === 'form' && String($('cf-reason') ? $('cf-reason').value : c.reason || '').trim() && !window.confirm(UNSAVED_CLOSE)) return false;
     state.cancel = null;
     $('cancel-panel').innerHTML = '';
-    if (!finished && state.cardOpenId && state.cardOpenId === id) {
+    // Not finished, or another booking's card is open under it: back to that card, as it was.
+    if (state.cardOpenId && (!finished || state.cardOpenId !== id)) {
       frameOpen('card');
       focusFirst('#booking-card [data-cancel="open"]');
       return true;
@@ -2325,7 +2333,7 @@
         if (state.cancel !== c) return;
         if (res.error === 'in_progress' && c.polls++ < 12) { setTimeout(function () { sendCancel(c); }, 5000); return; }
         if (res.ok) {
-          state.cancel = { step: 'result', result: res };
+          state.cancel = { step: 'result', result: res, id: c.id };
           announce('ההזמנה בוטלה');
           renderCancel();
           focusFirst('#cancel-result [data-cancel="done"]');
@@ -2649,7 +2657,8 @@
     var acts = [], lines = '';
     var canSend = ['none', 'failed', 'cancelled', 'declined', 'expired'].indexOf(st.state) >= 0;
     var renewable = st.state === 'completed' && st.outOfDate;
-    if (g.wa) acts.push('<a class="btn wa" href="' + esc(g.wa) + '" target="_blank" rel="noopener" data-agr="wa">' + waIcon() + 'שליחת הקישור בוואטסאפ</a>');
+    var waLink = g.wa ? '<a class="btn wa" href="' + esc(g.wa) + '" target="_blank" rel="noopener" data-agr="wa">' + waIcon() + 'שליחת הקישור בוואטסאפ</a>' : '';
+    if (waLink) acts.push(waLink);
     if ((canSend || renewable) && g.eligible && g.needWedding) {
       // A wedding night of more than one night: the owner names the wedding date first.
       lines += '<div class="ln"><label for="agr-wedding0" class="grow">תאריך החתונה</label><input id="agr-wedding0" type="date" value="' + esc(g.wedding || '') + '"></div>';
@@ -2667,7 +2676,8 @@
     if (canSend && !g.eligible && g.why) lines += '<p class="what" style="padding:2px 8px">לא ניתן לשלוח: ' + esc(agrError(g.why)) + '</p>';
     if (g.msg) lines += '<p class="' + (g.msgBad ? 'warnline' : 'what') + '" role="status" style="padding:2px 8px">' + esc(g.msg) + '</p>';
     var html = head + '<div class="lst"><div class="state"><span class="pill ' + tone + '">' + esc(st.label) + '</span>' + (when ? '<span class="mut sm">' + when + '</span>' : '') +
-      (g.preview ? '' : '<span class="acts">' + acts.join('') + '</span>') + '</div>' + lines + '</div>';
+      // During the preview the WhatsApp link stays at hand; the other buttons wait for it to close.
+      '<span class="acts">' + (g.preview ? waLink : acts.join('')) + '</span></div>' + lines + '</div>';
     return html + (g.preview ? agreementPreviewBlock(g) : '');
   }
   // The times the owner is typing survive a redraw of the card (a payment answer, a history load).
@@ -3703,8 +3713,19 @@
     state.cardSummaryBusy = true;
     state.cardNote = 'שולחים סיכום הזמנה…';
     renderCardKeepFocus();
-    call('sendSummary', { id: b.id, args: { requestId: requestId() } }).then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
+    // One requestId per click; a retry that meets the first call still sending waits for its answer
+    // (up to 12 times, 5 seconds apart), as cancelling does.
+    var rid = requestId(), polls = 0;
+    var ask = function () {
+      return call('sendSummary', { id: b.id, args: { requestId: rid } }).then(function (res) {
+        if (res.error === 'in_progress' && polls++ < 12) return new Promise(function (r) { setTimeout(r, 5000); }).then(ask);
+        return res;
+      });
+    };
+    ask().then(function (res) { return res; }, function () { return { ok: false, error: 'network' }; }).then(function (res) {
       state.cardSummaryBusy = false;
+      // Sent: the lists refresh, so the row's "not finished" warning goes.
+      if (res.emailed) load(true);
       if (state.card !== b) return;
       state.cardNote = res.emailed ? 'סיכום ההזמנה נשלח במייל.' : '⚠ הסיכום לא נשלח: ' + (SUMMARY_WHY[res.error] || 'שגיאה') + '.';
       renderCardKeepFocus();
@@ -4370,14 +4391,14 @@
       var single = u.from === u.to;
       var clash = clashes[u.id];
       // One row: the name, the dates and what it sets; ✎ and ✕ at the end.
-      return '<article class="ucard' + (isPast ? ' past' : '') + (clash ? ' bad' : '') + '" data-update="' + esc(u.id) + '"><span class="grow"><h4>' + esc(u.name || '(ללא שם)') + '</h4> · ' +
+      return '<article class="ucard' + (isPast ? ' past' : '') + (clash ? ' bad' : '') + '" data-update="' + esc(u.id) + '"><span class="grow"><b class="uname">' + esc(u.name || '(ללא שם)') + '</b> · ' +
         '<span class="when">' + (single ? heFull(u.from) + ' · ' + dayName(u.from) : range(u.from, u.to)) + '</span> · <span class="det">' + updateLines(u).map(function (r) { return r[0] + ' ' + r[1]; }).join(' · ') + '</span>' +
         (clash ? '<span class="when" style="display:block;color:var(--bad)">סותר את ' + clash.map(function (n) { return '״' + esc(n) + '״'; }).join(', ') + ': טווחים חופפים עם אותו שדה. שנו את אחד מהם או הסירו אותו.</span>' : '') + '</span>' +
         '<span class="acts">' + (isPast ? '<span class="hint">הסתיים</span>' : '<button type="button" class="btn ghost ic" data-edit="' + esc(u.id) + '" aria-label="עריכת ' + esc(u.name || 'עדכון') + '">✎</button>') +
         '<button type="button" class="btn ghost ic danger" data-remove="' + esc(u.id) + '" aria-label="הסרת ' + esc(u.name || 'עדכון') + '">✕</button></span></article>';
     };
     var bad = (p.invalidRows || []).map(function (r) {
-      return '<article class="ucard bad" data-row="' + r.row + '"><span class="grow"><h4>שורה ' + r.row + ': ' + esc(r.cells[1] || r.cells[0] || '(ללא שם)') + '</h4>' +
+      return '<article class="ucard bad" data-row="' + r.row + '"><span class="grow"><b class="uname">שורה ' + r.row + ': ' + esc(r.cells[1] || r.cells[0] || '(ללא שם)') + '</b>' +
         '<span class="when" style="display:block">' + esc(r.reason) + '</span><span class="hint" style="display:block">' + esc(r.cells.slice(1).filter(Boolean).join(' · ')) + '</span></span>' +
         '<div class="acts">' + (r.code === 'id' ? '<span class="hint">' + (p.structure ? 'אפשר לתקן בשחזור מבנה.' : 'המזהה של השורה יתוקן אוטומטית תוך כדקה. רעננו את המסך.') + '</span>' : /^u[a-z0-9]{6,12}$/.test(r.id) ? '<button type="button" class="btn quiet" data-fix="' + r.row + '">תיקון</button><button type="button" class="btn danger" data-remove="' + esc(r.id) + '">הסרה</button>' : '<span class="hint">אפשר לתקן בשחזור מבנה או בגיליון.</span>') + '</div></article>';
     }).join('');
@@ -4745,8 +4766,12 @@
   function closeCard() {
     var opener = state.cardOpener;
     if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return false;
+    // An edit or an internal note typed and not saved is not dropped without asking either.
+    var editDirty = state.edit && editSnapshot(state.edit.f) !== state.edit.start;
+    var noteDirty = state.noteEdit && state.noteEdit.text !== state.noteEdit.shown;
+    if ((editDirty || noteDirty) && !window.confirm(UNSAVED_CLOSE)) return false;
     state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
-    state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null;
+    state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; state.noteEdit = null;
     // An answer still on its way for this card no longer opens it.
     state.cardSeq = (state.cardSeq || 0) + 1;
     var openId = state.cardOpenId;
@@ -4789,7 +4814,7 @@
     if (e.key === 'Escape' && !$('health-panel').hidden) { toggleHealth(false); $('health-btn').focus(); }
   });
   document.addEventListener('click', function (e) {
-    if (!$('health-panel').hidden && !e.target.closest('#health-panel, #health-btn')) toggleHealth(false);
+    if (!$('health-panel').hidden && !e.target.closest('#health-panel, #health-btn, [data-att="health"]')) toggleHealth(false);
   });
 
   // A device restored from its session never sees the login screen: ask for the name here too.
