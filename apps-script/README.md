@@ -193,6 +193,15 @@ reminders. The bride gets the link from us, by email or the console's WhatsApp b
 webhook (`doPost ?action=signwell`) reports viewed, signed, declined and expired; the signed copy is
 saved in the private agreements folder, emailed to the bride and downloadable from the card.
 
+Apps Script answers every webhook POST with a 302, which SignWell counts as a failed delivery: it
+retries each event (minutes, then hours later) and may disable the callback URL after repeated
+failures (it then emails the account, which is the owner's mailbox). So the handlers are idempotent
+with durable "once" records (Script Properties, not the 6-hour cache), and a reconcile runs from the
+existing timer every 6 hours: it reads every open agreement from SignWell and applies it through the
+webhook's code, saves queued signed copies and retries queued deletes. A disabled callback costs
+latency, not data. A relay that answers 200 (a Cloudflare Worker, or Cloud Run with billing) is an
+open option for the owner.
+
 Setting up an environment (once, staging first):
 
 1. `python3 apps-script/agreement_template.py --env staging` creates the private folder and the

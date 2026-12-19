@@ -818,6 +818,12 @@ function onSnapshotTimer() {
     } catch (err) {
       console.error('price email failed', err);
     }
+    // The bride agreement's reconcile, every 6 hours: one property read otherwise (Agreement.js).
+    try {
+      agreementReconcileDue_();
+    } catch (err) {
+      console.error('agreement reconcile failed', err);
+    }
     // The ground-truth check's daily trigger, once it is configured (GtCheck.js; cached for 6 hours).
     try {
       ensureGtCheck_();

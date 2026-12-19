@@ -247,6 +247,11 @@ function world() {
   ctx.agreementData_ = () => ({ ok: false, error: 'x' });
   const cache = new Map();
   ctx.CacheService = { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k) }) };
+  // Script Properties in memory: the durable once-claims, the lists and the reconcile's clock.
+  const props = new Map();
+  ctx.PropertiesService = { getScriptProperties: () => ({ getProperty: (k) => props.get(k) ?? null, setProperty: (k, v) => props.set(k, String(v)), deleteProperty: (k) => props.delete(k), getProperties: () => Object.fromEntries(props) }) };
+  store.props = props;
+  store.cache = cache;
   const state = () => JSON.parse(store.booking.extendedProperties.private.agreement || '{"state":"none"}');
   const setState = (a) => (store.booking.extendedProperties.private.agreement = JSON.stringify({ since: Date.now(), ...a }));
   const doc = (id, status, meta) => (store.docs[id] = { id, status, test_mode: true, metadata: { ref: '1042', event_id: 'uid1@google.com', env: 'staging', ...meta }, recipients: [{ embedded_signing_url: 'https://www.signwell.com/docs/x' }] });
@@ -609,4 +614,83 @@ test('the template speaks to the guest without gender (המזמין/ה) and name
   assert.ok('name' in ctx.agreementFields_({ name: 'א', phone: '1', email: '', approved: '2026-12-18', wedding: '2027-04-13', price: 1, extras: '', line: 'bride_day', times: { in: '08:00', out: '16:00' }, hours: {}, stay: { entry: { date: '2027-04-13', time: '08:00' }, exit: { date: '2027-04-13', time: '16:00' }, ext: null }, signatureName: 'שרי מרון', signedOn: '2026-12-18' }));
   assert.equal(ctx.agreementConfig_().signatureFont, 'Gveret Levin');
   assert.equal(ctx.agreementConfig_().signatureSize, 22);
+});
+
+
+test('a completion delivered again 7 hours later (after any cache has expired) saves nothing and alerts nobody', () => {
+  const w = world();
+  let saves = 0;
+  w.ctx.agreementSaveSigned_ = (docId) => { saves++; w.ctx.agreementMark_('saved:' + docId); return 'file-' + saves; };
+  w.setState({ state: 'viewed', docId: 'd1' });
+  w.ctx.agreementApply_(w.doc('d1', 'Completed'), 'document_completed');
+  assert.equal(w.state().state, 'completed');
+  assert.equal(saves, 1);
+  // The booking is cancelled (gone), then SignWell redelivers: 2 minutes later and 7 hours later.
+  w.store.booking = null;
+  const alerts = w.store.mails.length;
+  w.ctx.agreementApply_(w.store.docs.d1, 'document_completed');
+  w.store.cache.clear(); // CacheService keeps nothing for 7 hours
+  w.ctx.agreementApply_(w.store.docs.d1, 'document_completed');
+  assert.equal(saves, 1, 'the signed copy is saved once');
+  assert.equal(w.store.mails.length, alerts, 'no "booking no longer active" alert');
+});
+
+test('an orphan signed document (never saved) is saved and alerted once, also across a cache expiry', () => {
+  const w = world();
+  let saves = 0;
+  w.ctx.agreementSaveSigned_ = (docId) => { saves++; w.ctx.agreementMark_('saved:' + docId); return 'file-x'; };
+  w.store.booking = null;
+  w.ctx.agreementApply_(w.doc('d7', 'Completed'), 'document_completed');
+  w.store.cache.clear();
+  w.ctx.agreementApply_(w.store.docs.d7, 'document_completed');
+  assert.equal(saves, 1);
+  assert.equal(w.store.mails.filter((m) => /שכבר אינה פעילה/.test(m)).length, 1);
+});
+
+test('once-claims are durable and pruned after their time', () => {
+  const w = world();
+  assert.equal(w.ctx.agreementClaimOnce_('k1'), true);
+  assert.equal(w.ctx.agreementClaimOnce_('k1'), false);
+  w.store.cache.clear();
+  assert.equal(w.ctx.agreementClaimOnce_('k1'), false, 'not the cache');
+  w.store.props.set('agreement:once:old', String(Date.now() - 61 * 86400000));
+  assert.equal(w.ctx.agreementPruneOnce_(Date.now()), 1);
+  assert.equal(w.ctx.agreementSeen_('old'), false);
+  assert.equal(w.ctx.agreementSeen_('k1'), true);
+});
+
+test('the reconcile: due every 6 hours; applies what SignWell says, cancels what it deleted, saves queued copies once, retries deletes', () => {
+  const w = world();
+  w.ctx.signwellConfigured_ = () => true;
+  let saves = 0;
+  w.ctx.agreementSaveSigned_ = (docId) => { saves++; w.ctx.agreementMark_('saved:' + docId); return 'file-r'; };
+  const now = Date.now();
+  // the booking's agreement is waiting, but SignWell says completed (the webhook never arrived)
+  w.setState({ state: 'waiting', docId: 'd1' });
+  w.doc('d1', 'Completed');
+  w.ctx.listEvents_ = () => ({ bookings: [w.ctx.findBooking_('uid1@google.com')] });
+  // a queued signed copy and a queued delete
+  w.doc('q1', 'Completed', { event_id: 'gone@google.com' });
+  w.doc('x1', 'Sent', { event_id: 'gone@google.com' });
+  w.store.props.set('agreement:pdfToSave', JSON.stringify([{ docId: 'q1', ref: '9' }]));
+  w.store.props.set('agreement:pendingDeletes', JSON.stringify(['x1']));
+  w.ctx.agreementListAdd_ = (k, e) => { const l = JSON.parse(w.store.props.get(k) || '[]'); l.push(e); w.store.props.set(k, JSON.stringify(l)); };
+  w.ctx.agreementListRemove_ = (k, id) => { const l = JSON.parse(w.store.props.get(k) || '[]'); w.store.props.set(k, JSON.stringify(l.filter((x) => (x && x.docId ? x.docId : x) !== id))); };
+  const r = w.ctx.agreementReconcileDue_(now);
+  assert.equal(w.state().state, 'completed', 'applied through the webhook code');
+  assert.equal(r.saved, 1);
+  assert.equal(r.deleted, 1);
+  assert.deepEqual(w.store.deleted, ['x1']);
+  assert.equal(JSON.parse(w.store.props.get('agreement:pdfToSave')).length, 0);
+  assert.equal(saves, 2, 'the booking\'s copy and the queued one');
+  // not due again within 6 hours; due after
+  assert.equal(w.ctx.agreementReconcileDue_(now + 3600000), null);
+  // deleted at SignWell: waiting becomes cancelled, with an alert
+  w.setState({ state: 'waiting', docId: 'gone1' });
+  const alerts = w.store.mails.length;
+  const r2 = w.ctx.agreementReconcileDue_(now + 7 * 3600000);
+  assert.equal(r2.gone, 1);
+  assert.equal(w.state().state, 'cancelled');
+  assert.equal(w.store.mails.length, alerts + 1);
+  assert.equal(saves, 2, 'nothing saved twice');
 });
