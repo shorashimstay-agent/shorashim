@@ -432,12 +432,6 @@ function agreementSaveSignedOnce_(docId, ref) {
   try {
     var saved = p.getProperty(savedKey);
     if (saved) return { fileId: String(saved).split('|')[1] || '', already: true };
-    // Saved by the code before durable records (its 6-hour cache claim): not again. Deploy window only.
-    try {
-      if (CacheService.getScriptCache().get('agreement:savedOrphan:' + docId)) return { fileId: '', already: true };
-    } catch (e) {
-      // no cache: carry on
-    }
     var saving = Number(p.getProperty(savingKey)) || 0;
     if (saving && Date.now() - saving < AGREEMENT_SAVING_STALE_MS) return { inFlight: true };
     p.setProperty(savingKey, String(Date.now()));
@@ -445,13 +439,13 @@ function agreementSaveSignedOnce_(docId, ref) {
     lock.releaseLock();
   }
   var fileId = '';
+  var recorded = false;
   try {
     fileId = agreementSaveSigned_(docId, ref);
   } finally {
     // The record first and without the lock (one property write is atomic, and a busy lock must
     // never lose it); then the in-flight claim goes, best effort (it goes stale on its own).
     if (fileId) {
-      var recorded = false;
       for (var i = 0; i < 3 && !recorded; i++) {
         try {
           if (i) Utilities.sleep(500);
@@ -463,10 +457,14 @@ function agreementSaveSignedOnce_(docId, ref) {
       }
       if (!recorded) logEvent_('agreement.record_failed', { ref: ref, id: fileId, why: 'saved record' }, 'system');
     }
-    try {
-      p.deleteProperty(savingKey);
-    } catch (e) {
-      console.error('saving claim not cleared', e);
+    // Without its record the copy must not be saved again blind: the in-flight claim then stays and
+    // expires on its own (AGREEMENT_SAVING_STALE_MS), delaying any retry.
+    if (!fileId || recorded) {
+      try {
+        p.deleteProperty(savingKey);
+      } catch (e) {
+        console.error('saving claim not cleared', e);
+      }
     }
   }
   return { fileId: fileId, already: false };
@@ -1342,7 +1340,13 @@ function agreementReconcileOne_(o, now, report) {
       agreementAlert_('הסכם להזמנה ' + o.ref + ' נמחק ב-SignWell ולכן סומן כמבוטל.');
     }
   } else if (got.code === 404 && (o.state === 'completing' || o.state === 'signed_pdf_pending')) {
-    // Signed, its copy not saved, and gone at SignWell: nothing more can be fetched. Told once.
+    // Signed, its copy not saved, and gone at SignWell: told once, after a second 404 6+ hours on.
+    var pFirst = Number(props.getProperty(goneKey)) || 0;
+    if (!pFirst) {
+      props.setProperty(goneKey, String(now));
+      return;
+    }
+    if (now - pFirst < AGREEMENT_RECONCILE_MS) return;
     if (agreementClaimOnce_('alert:pendingGone:' + o.docId)) agreementAlert_('הסכם להזמנה ' + o.ref + ' נחתם, אבל המסמך כבר לא קיים ב-SignWell והעותק החתום לא נשמר. כדאי לבדוק בחשבון SignWell.');
   }
 }

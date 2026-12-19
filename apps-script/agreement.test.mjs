@@ -828,3 +828,17 @@ test('the save-failed alert is sent once; a queued copy survives a single 404 an
   assert.equal(JSON.parse(w.store.props.get('agreement:pdfToSave')).length, 0);
   assert.equal(w.store.mails.length, before + 1);
 });
+
+test('when the saved record cannot be written, the in-flight claim stays, so no run saves the copy again blind', () => {
+  const w = world();
+  let saves = 0;
+  w.ctx.agreementSaveSigned_ = () => { saves++; return 'file-1'; };
+  const realProps = w.ctx.PropertiesService;
+  const base = realProps.getScriptProperties();
+  w.ctx.PropertiesService = { getScriptProperties: () => ({ ...base, setProperty: (k, v) => { if (k.includes('saved:')) throw new Error('quota'); return base.setProperty(k, v); } }) };
+  assert.equal(w.ctx.agreementSaveSignedOnce_('d6', '1').fileId, 'file-1');
+  w.ctx.PropertiesService = realProps;
+  assert.ok(w.store.props.get('agreement:once:saving:d6'), 'the claim stays');
+  assert.equal(w.ctx.agreementSaveSignedOnce_('d6', '1').inFlight, true);
+  assert.equal(saves, 1);
+});
