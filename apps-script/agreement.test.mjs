@@ -685,12 +685,26 @@ test('the reconcile: due every 6 hours; applies what SignWell says, cancels what
   assert.equal(saves, 2, 'the booking\'s copy and the queued one');
   // not due again within 6 hours; due after
   assert.equal(w.ctx.agreementReconcileDue_(now + 3600000), null);
-  // deleted at SignWell: waiting becomes cancelled, with an alert
+  // deleted at SignWell: one 404 (maybe an outage) changes nothing; a second, 6+ hours later, cancels
   w.setState({ state: 'waiting', docId: 'gone1' });
   const alerts = w.store.mails.length;
   const r2 = w.ctx.agreementReconcileDue_(now + 7 * 3600000);
-  assert.equal(r2.gone, 1);
+  assert.equal(r2.gone, 0);
+  assert.equal(w.state().state, 'waiting', 'a single 404 never cancels');
+  const r3 = w.ctx.agreementReconcileDue_(now + 14 * 3600000);
+  assert.equal(r3.gone, 1);
   assert.equal(w.state().state, 'cancelled');
   assert.equal(w.store.mails.length, alerts + 1);
   assert.equal(saves, 2, 'nothing saved twice');
+  // a 404 followed by the document back (an outage) clears the first sighting
+  w.setState({ state: 'waiting', docId: 'flaky' });
+  const realGet = w.ctx.signwellGet_;
+  w.ctx.signwellGet_ = () => ({ code: 404 });
+  w.ctx.agreementReconcileDue_(now + 21 * 3600000);
+  w.ctx.signwellGet_ = realGet;
+  w.doc('flaky', 'Sent');
+  w.ctx.agreementReconcileDue_(now + 28 * 3600000);
+  w.ctx.signwellGet_ = () => ({ code: 404 });
+  w.ctx.agreementReconcileDue_(now + 35 * 3600000);
+  assert.equal(w.state().state, 'waiting', 'the 404 count started over after the document came back');
 });
