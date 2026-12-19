@@ -384,18 +384,50 @@ function agreementListAdd_(key, entry) {
   }
 }
 
-/** True once per key for a day (CacheService): one save and one alert for a repeated webhook event. */
+// "Once" claims are Script Properties (one per key, valued with the time it was taken), never the
+// cache: CacheService keeps an entry 6 hours at most, and SignWell retries a delivery hours later
+// (our web app answers its webhook with a 302, which it counts as a failure). The reconcile prunes
+// claims older than AGREEMENT_ONCE_DAYS.
+var AGREEMENT_ONCE_PREFIX = 'agreement:once:';
+var AGREEMENT_ONCE_DAYS = 60;
+
+/** True the first time a key is claimed, false ever after (until pruned): one save, one alert. */
 function agreementClaimOnce_(key) {
-  var cache = CacheService.getScriptCache();
+  var p = PropertiesService.getScriptProperties();
   var lock = scriptLock_('agreementOnce');
   lock.waitLock(10000);
   try {
-    if (cache.get(key)) return false;
-    cache.put(key, '1', 86400);
+    if (p.getProperty(AGREEMENT_ONCE_PREFIX + key)) return false;
+    p.setProperty(AGREEMENT_ONCE_PREFIX + key, String(Date.now()));
     return true;
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Whether a key was claimed (or marked), without claiming it. */
+function agreementSeen_(key) {
+  return !!PropertiesService.getScriptProperties().getProperty(AGREEMENT_ONCE_PREFIX + key);
+}
+
+/** Marks a key as done (a saved signed copy), whether or not it was claimed before. */
+function agreementMark_(key) {
+  PropertiesService.getScriptProperties().setProperty(AGREEMENT_ONCE_PREFIX + key, String(Date.now()));
+}
+
+/** Drops claims older than AGREEMENT_ONCE_DAYS. Returns how many. */
+function agreementPruneOnce_(now) {
+  var p = PropertiesService.getScriptProperties();
+  var all = p.getProperties();
+  var cutoff = now - AGREEMENT_ONCE_DAYS * 86400000;
+  var n = 0;
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf(AGREEMENT_ONCE_PREFIX) === 0 && Number(all[k]) < cutoff) {
+      p.deleteProperty(k);
+      n++;
+    }
+  });
+  return n;
 }
 
 /** Removes the entries for a document from a Script Property list (pending deletes, PDFs to save). */
@@ -827,14 +859,16 @@ function agreementApply_(doc, type) {
     if (next === 'completing') {
       var savedBefore = a && a.previous && a.previous.docId === docId && a.previous.signedFileId;
       // Queued by a cancellation (agreementDeleteDoc_): the morning cleanup saves it, once.
-      var queued = !!CacheService.getScriptCache().get('agreement:queued:' + docId);
-      if (!savedBefore && !queued && agreementClaimOnce_('agreement:savedOrphan:' + docId)) {
+      // Saved already (by the completion before the booking went, or an earlier delivery) or queued for
+      // the reconcile: nothing more, not even an alert.
+      var done = agreementSeen_('saved:' + docId) || agreementSeen_('agreement:queued:' + docId);
+      if (!savedBefore && !done && agreementClaimOnce_('agreement:savedOrphan:' + docId)) {
         var fileId = agreementSaveSigned_(docId, String(meta.ref || ''));
         if (!fileId) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: String(meta.ref || '') });
         agreementAlert_('הסכם חתום התקבל להזמנה ' + (meta.ref || '') + ' שכבר אינה פעילה' + (fileId ? '; העותק נשמר.' : '; שמירת העותק נכשלה.'));
       }
     } else if (['Draft', 'Created', 'Sent', 'Pending'].indexOf(doc.status) >= 0) {
-      logEvent_('agreement.orphan_deleted', { ref: String(meta.ref || ''), status: doc.status, type: type, why: !item ? 'no_booking' : !a ? 'ref_mismatch' : a.docId ? 'other_doc' : 'nonce:' + (a.state === 'sending' ? 'mismatch' : a.state) }, 'system');
+      logEvent_('agreement.orphan_deleted', { ref: String(meta.ref || ''), result: doc.status, kind: type, why: !item ? 'no_booking' : !a ? 'ref_mismatch' : a.docId ? 'other_doc' : 'nonce:' + (a.state === 'sending' ? 'mismatch' : a.state) }, 'system');
       agreementDeleteDoc_(docId, String(meta.ref || ''));
     }
     return;
@@ -949,6 +983,8 @@ function agreementSaveSigned_(docId, ref) {
       try {
         var blob = r.bytes.setName('הסכם חתום ' + ref + '.pdf');
         var savedId = DriveApp.getFolderById(agreementConfig_().folderId).createFile(blob).getId();
+        // Durable record that this document's signed copy exists: no later delivery saves it again.
+        agreementMark_('saved:' + docId);
         // Staging only: the suite's purge deletes what the server itself saved, never IDs it is sent.
         if (CONFIG.testHooks === true) agreementListAdd_(AGREEMENT_TEST_FILES, savedId);
         return savedId;
@@ -1071,4 +1107,156 @@ function testAgreement_(body) {
     return { ok: true, purged: out };
   }
   return { ok: false, error: 'bad_request' };
+}
+
+// ---------------------------------------------------------------------------
+// The reconcile: the safety net under the webhook. SignWell retries what it counts as failed
+// deliveries (all of ours: the web app answers with a 302) and may switch a failing callback URL off.
+// So every AGREEMENT_RECONCILE_MS, from the existing timer (onSnapshotTimer, no new trigger), the
+// open agreements are read from SignWell and applied through the webhook's own code (agreementApply_),
+// queued signed copies are saved and queued deletes retried. A disabled callback then costs latency,
+// not data.
+
+var AGREEMENT_RECONCILE_AT = 'agreement:reconcileAt';
+var AGREEMENT_RECONCILE_MS = 6 * 3600 * 1000;
+var AGREEMENT_RECONCILE_BUDGET_MS = 60000;
+var AGREEMENT_RECONCILE_STATES = ['sending', 'waiting', 'viewed', 'completing', 'signed_pdf_pending'];
+
+/** Called by onSnapshotTimer: one property read unless a reconcile is due. Never throws. */
+function agreementReconcileDue_(now) {
+  now = now || Date.now();
+  if (!signwellConfigured_()) return null;
+  var p = PropertiesService.getScriptProperties();
+  var last = Number(p.getProperty(AGREEMENT_RECONCILE_AT)) || 0;
+  if (now - last < AGREEMENT_RECONCILE_MS) return null;
+  p.setProperty(AGREEMENT_RECONCILE_AT, String(now));
+  try {
+    return agreementReconcile_(now);
+  } catch (err) {
+    console.error('agreement reconcile failed', err);
+    logEvent_('error', { where: 'agreementReconcile', message: logMessage_(err) });
+    return null;
+  }
+}
+
+/** The open agreements of the bookings calendar, as [{ id, docId, state, ref }]. */
+function agreementOpenList_(now) {
+  var from = new Date(now - 120 * 86400000);
+  var to = new Date(now + 400 * 86400000);
+  var items = listEvents_(['bookings'], from, to).bookings || [];
+  var out = [];
+  items.forEach(function (item) {
+    var props = eventProps_(item);
+    if (!props[AGREEMENT_PROP]) return;
+    var a = agreementOf_(props, now);
+    if (a.docId && AGREEMENT_RECONCILE_STATES.indexOf(a.state) >= 0) out.push({ id: item.iCalUID, docId: a.docId, state: a.state, ref: String(props.ref || '') });
+  });
+  return out;
+}
+
+function agreementReconcile_(now) {
+  var started = Date.now();
+  var report = { checked: 0, gone: 0, saved: 0, deleted: 0, pruned: 0 };
+  var inBudget = function () {
+    return Date.now() - started < AGREEMENT_RECONCILE_BUDGET_MS;
+  };
+  // 1. Open agreements: as the webhook would, from a fresh GET.
+  agreementOpenList_(now).forEach(function (o) {
+    if (!inBudget()) return;
+    var got;
+    try {
+      got = signwellGet_(o.docId);
+    } catch (e) {
+      return;
+    }
+    report.checked++;
+    if (got.code === 200 && got.json) {
+      agreementApply_(got.json, 'reconcile');
+    } else if (got.code === 404 && (o.state === 'waiting' || o.state === 'viewed')) {
+      // Deleted at SignWell (not by us: our own cancel moves the state first).
+      var r = agreementCas_(o.id, function (x) {
+        if (x.docId !== o.docId || ['waiting', 'viewed'].indexOf(x.state) < 0) return null;
+        return agreementSet_(x, 'cancelled', { reason: 'deleted at SignWell' });
+      });
+      if (r.ok) {
+        report.gone++;
+        agreementAlert_('הסכם להזמנה ' + o.ref + ' נמחק ב-SignWell ולכן סומן כמבוטל.');
+      }
+    }
+  });
+  // 2. Signed copies queued by a cancellation or a failed save: saved once.
+  agreementListRead_(AGREEMENT_PDF_TO_SAVE).forEach(function (e) {
+    if (!inBudget() || !e || !e.docId) return;
+    if (agreementSeen_('saved:' + e.docId)) {
+      agreementListRemove_(AGREEMENT_PDF_TO_SAVE, e.docId);
+      return;
+    }
+    var got;
+    try {
+      got = signwellGet_(e.docId);
+    } catch (err) {
+      return;
+    }
+    if (got.code === 404) {
+      agreementListRemove_(AGREEMENT_PDF_TO_SAVE, e.docId);
+      return;
+    }
+    if (got.code !== 200 || !got.json || signwellStateOf_(got.json.status) !== 'completing') return;
+    var fileId = agreementSaveSigned_(e.docId, String(e.ref || ''));
+    if (fileId) {
+      agreementListRemove_(AGREEMENT_PDF_TO_SAVE, e.docId);
+      report.saved++;
+      agreementAlert_('העותק החתום של הסכם ' + (e.ref || '') + ' נשמר בתיקיית ההסכמים.');
+    }
+  });
+  // 3. Deletes that failed: retried (agreementDeleteDoc_ reads first and never deletes a signed one).
+  agreementListRead_(AGREEMENT_PENDING_DELETES).forEach(function (docId) {
+    if (!inBudget() || !docId) return;
+    var id = String(docId && docId.docId ? docId.docId : docId);
+    agreementListRemove_(AGREEMENT_PENDING_DELETES, id);
+    if (agreementDeleteDocQuiet_(id)) report.deleted++;
+  });
+  report.pruned = agreementPruneOnce_(now);
+  logEvent_('agreement.reconcile', { ok: true, counts: JSON.stringify(report) }, 'system');
+  return report;
+}
+
+/** A Script Property list (pending deletes, PDFs to save), or []. */
+function agreementListRead_(key) {
+  try {
+    var list = JSON.parse(PropertiesService.getScriptProperties().getProperty(key) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+/**
+ * agreementDeleteDoc_ for the reconcile: a delete that still can't be done goes back on the list, but
+ * the owner was already alerted the first time.
+ */
+function agreementDeleteDocQuiet_(docId) {
+  var got;
+  try {
+    got = signwellGet_(docId);
+  } catch (e) {
+    got = { code: 0 };
+  }
+  if (got.code === 404) return true;
+  var status = got.code === 200 && got.json ? String(got.json.status || '') : '';
+  if (signwellStateOf_(status) === 'completing') {
+    if (!agreementSeen_('saved:' + docId)) agreementListAdd_(AGREEMENT_PDF_TO_SAVE, { docId: docId, ref: '' });
+    return false;
+  }
+  var unsigned = ['Draft', 'Created', 'Sending', 'Sent', 'Pending', 'Viewed', 'Declined', 'Expired', 'Canceled', 'Bounced', 'Blocked', 'Error'];
+  var r = { done: false };
+  if (unsigned.indexOf(status) >= 0) {
+    try {
+      r = signwellDelete_(docId);
+    } catch (e) {
+      r = { done: false };
+    }
+  }
+  if (!r.done) agreementListAdd_(AGREEMENT_PENDING_DELETES, docId);
+  return r.done;
 }
