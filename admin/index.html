@@ -1748,12 +1748,31 @@
       (b.notes ? '<p class="what">' + esc(b.notes) + '</p>' : '') +
       (b.internalNote ? '<p class="what">הערה פנימית: ' + esc(b.internalNote) + '</p>' : '') +
       (b.ref ? '<p class="what ref">' + esc(b.ref) + '</p>' : '') +
+      agreementRowLine(b) +
       (b.summaryPending && !(state.summary[b.id] && state.summary[b.id].sent) ? '<p class="warnline">⚠ שליחת סיכום ההזמנה לא הושלמה. כדאי לשלוח שוב.</p>' : '') +
       (state.summary[b.id] ? '<p class="what">' + esc(state.summary[b.id].text) + '</p>' : '') + '</div>' +
       '<div class="side"><span class="pill ' + pill[0] + '">' + pill[1] + '</span>' +
       (b.whatsapp ? '<a class="btn wa icon" href="' + esc(b.whatsapp) + '" target="_blank" rel="noopener" aria-label="WhatsApp ל' + esc(b.name) + '">' + waIcon() + '</a>' : '') +
       (guest && b.email && b.ref ? '<button type="button" class="btn quiet" data-summary="' + esc(b.id) + '" aria-label="שליחת סיכום הזמנה במייל ל' + esc(b.name) + '"' + (state.summary[b.id] && state.summary[b.id].busy ? ' aria-disabled="true"' : '') + '>שליחת סיכום</button>' : '') +
+      agreementRowButton(b) +
       (b.cancellable ? '<button type="button" class="btn quiet" data-cancel="open" data-id="' + esc(b.id) + '" aria-label="ביטול ההזמנה של ' + esc(b.name) + '">ביטול</button>' : '') + '</div></li>';
+  }
+
+  // The bride agreement on the list row (owner, 19.12.2026): its state, and a send button that opens
+  // the card straight at the agreement's preview. Bride bookings only; nothing is sent from the row.
+  var AGR_ROW_LABELS = { '': 'לא נשלח', none: 'לא נשלח', sending: 'בשליחה', waiting: 'ממתין לחתימה', viewed: 'נצפה, טרם נחתם', completing: 'נחתם', signed_pdf_pending: 'נחתם, העותק בדרך', completed: 'נחתם', failed: 'השליחה נכשלה', cancelled: 'בוטל', declined: 'המזמין/ה סירב/ה לחתום', expired: 'פג תוקף' };
+  var AGR_ROW_SENDABLE = ['', 'none', 'failed', 'cancelled', 'declined', 'expired'];
+  function agreementRow(b) {
+    return (b.kind === 'website' || b.kind === 'phone') && b.cancellable && b.ref && b.stayType && b.stayType !== 'couple' && b.agreement !== undefined;
+  }
+  function agreementRowLine(b) {
+    if (!agreementRow(b)) return '';
+    var label = AGR_ROW_LABELS[b.agreement] || b.agreement;
+    return '<p class="what">הסכם כלה: <strong>' + esc(label) + '</strong>' + (AGR_ROW_SENDABLE.indexOf(b.agreement) >= 0 && !(b.priceAgreed && b.priceNow !== null) ? ' · אין עדיין מחיר להסכם' : '') + '</p>';
+  }
+  function agreementRowButton(b) {
+    if (!agreementRow(b) || AGR_ROW_SENDABLE.indexOf(b.agreement) < 0 || !(b.priceAgreed && b.priceNow !== null)) return '';
+    return '<button type="button" class="btn" data-open-ref="' + esc(b.ref) + '" data-open-id="' + esc(b.id) + '" data-agr-open="1" aria-label="שליחת הסכם לחתימה ל' + esc(b.name) + '">שליחת הסכם</button>';
   }
 
   /**
@@ -2155,7 +2174,16 @@
       var keep = state.agrKeep && state.agrKeep.id === b.id ? state.agrKeep : {};
       state.agrKeep = null;
       state.agr = res.ok ? { id: b.id, status: res.agreement, eligible: res.eligible, why: res.why, needWedding: !!res.needWedding, msg: keep.msg, msgBad: keep.msgBad, wa: keep.wa } : { id: b.id, error: res.error };
+      var auto = state.agrAuto === b.id;
+      state.agrAuto = null;
       showAgreement();
+      if (auto) {
+        var box = $('card-agreement');
+        if (box && box.scrollIntoView) box.scrollIntoView({ block: 'start' });
+        var st = res.ok && res.agreement ? res.agreement.state : '';
+        // Straight to the preview when it can be sent; otherwise the block says why, or asks the wedding date.
+        if (res.ok && res.eligible && !res.needWedding && AGR_ROW_SENDABLE.indexOf(st || 'none') >= 0) agrPreview(false);
+      }
     }, function () { if (seq === state.agrSeq) { state.agr = { id: b.id, error: 'network' }; showAgreement(); } });
   }
   function showAgreement() {
@@ -3391,7 +3419,12 @@
       }
     }
     var open = e.target.closest('[data-open-ref]');
-    if (open) { state.cardNote = ''; return openBooking(open.getAttribute('data-open-ref'), open.getAttribute('data-open-id'), open); }
+    if (open) {
+      state.cardNote = '';
+      // The row's "שליחת הסכם": the card opens at the agreement's preview (nothing is sent yet).
+      state.agrAuto = open.getAttribute('data-agr-open') ? open.getAttribute('data-open-id') : null;
+      return openBooking(open.getAttribute('data-open-ref'), open.getAttribute('data-open-id'), open);
+    }
     var act = e.target.closest('[data-card]');
     if (!act) return;
     if (act.getAttribute('data-card') === 'close') {
