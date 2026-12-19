@@ -2038,6 +2038,7 @@
     var seq = state.cardSeq = (state.cardSeq || 0) + 1;
     // The row's "שליחת הסכם": this card's first agreement load opens the preview, and no later load.
     state.agrAuto = agreementPreview ? { id: id, seq: seq } : null;
+    state.cardOpenId = id;
     state.cardOpener = opener || null;
     state.card = null; // answers for the previous card no longer apply
     state.edit = null;
@@ -2201,7 +2202,15 @@
     var now = st === 'none' ? '' : st || '';
     if (!row || row.agreement === undefined || row.agreement === now) return;
     row.agreement = now;
-    renderBookings();
+    // Only this booking's row and the waiting list are redrawn, so an open form (a cancel) keeps its focus.
+    var lists = [$('bookings-upcoming'), $('bookings-past')];
+    lists.forEach(function (list) {
+      if (!list) return;
+      Array.prototype.forEach.call(list.children, function (li) {
+        if (li.getAttribute('data-booking-ref') === row.ref) li.outerHTML = bookingItem(row);
+      });
+    });
+    renderAgreementsWaiting(d.bookings.filter(function (b) { return b.kind !== 'block' && b.kind !== 'hold' && b.end >= d.today; }).sort(function (a, b) { return a.start < b.start ? -1 : 1; }));
   }
   // Whether this load is the auto-preview the row's button asked for; asked once, so taken either way.
   function agrAutoTake(b) {
@@ -3461,7 +3470,9 @@
       if (dirtyPayForm() && !window.confirm('הטופס של התשלום עוד לא נשמר. לסגור אותו בלי לשמור?')) return;
       state.pay = null; state.payVoid = null; state.payNote = null; state.cardOffline = null;
       state.card = null; state.cardNote = ''; state.edit = null; state.editResult = null; renderCard();
-      if (opener && document.body.contains(opener)) opener.focus(); else focusFirst('#search-q');
+      // A row redrawn while the card was open (its agreement's state changed): back to its name instead.
+      var again = !opener || document.body.contains(opener) ? null : document.querySelector('#screen-bookings [data-open-id="' + String(state.cardOpenId || '').replace(/["\\]/g, '') + '"]:not([data-agr-open])');
+      if (opener && document.body.contains(opener)) opener.focus(); else if (again) again.focus(); else focusFirst('#search-q');
       return;
     }
     if (act.getAttribute('data-card') === 'number' && !state.cardBusy) {
