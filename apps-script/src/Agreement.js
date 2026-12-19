@@ -442,13 +442,13 @@ function agreementSaveSignedOnce_(docId, ref) {
   try {
     fileId = agreementSaveSigned_(docId, ref);
   } finally {
-    var lock2 = scriptLock_('agreementSave');
-    lock2.waitLock(10000);
+    // The record first and without the lock (one property write is atomic, and a busy lock must
+    // never lose it); then the in-flight claim goes, best effort (it goes stale on its own).
+    if (fileId) p.setProperty(savedKey, Date.now() + '|' + fileId);
     try {
-      if (fileId) p.setProperty(savedKey, Date.now() + '|' + fileId);
       p.deleteProperty(savingKey);
-    } finally {
-      lock2.releaseLock();
+    } catch (e) {
+      console.error('saving claim not cleared', e);
     }
   }
   return { fileId: fileId, already: false };
@@ -1007,7 +1007,12 @@ function agreementComplete_(id, docId, ref, props) {
   var req = requestOf_(props);
   var email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(req.email || '')) ? String(req.email) : '';
   // The bride's copy and the owner's alert, once each, whatever retries or reconciles follow.
-  var file = email && agreementClaimOnce_('email:signed:' + docId) ? agreementOwnFile_(fileId) : null;
+  var file = null;
+  try {
+    file = email && agreementClaimOnce_('email:signed:' + docId) ? agreementOwnFile_(fileId) : null;
+  } catch (e) {
+    console.error('signed copy for the email not read', e);
+  }
   if (file) {
     guestEmail_(email, 'he', 'ההסכם החתום שלך מול שורשים', ['שלום ' + (req.name || '') + ',', 'תודה! מצורף העתק ההסכם החתום.', '', 'נתראה בקרוב,', 'שורשים'], { attachments: [file.getBlob()] });
   }
@@ -1239,8 +1244,11 @@ function agreementReconcile_(now) {
     if (!inBudget() || !docId) return;
     agreementReconcileItem_(function () {
       var id = String(docId && docId.docId ? docId.docId : docId);
-      agreementListRemove_(AGREEMENT_PENDING_DELETES, id);
-      if (agreementDeleteDocQuiet_(id)) report.deleted++;
+      // Off the list only once it is gone (deleted, or 404): a failure leaves it for the next run.
+      if (agreementDeleteDocQuiet_(id)) {
+        agreementListRemove_(AGREEMENT_PENDING_DELETES, id);
+        report.deleted++;
+      }
     });
   });
   report.pruned = agreementPruneOnce_(now);
@@ -1260,7 +1268,6 @@ function agreementReconcileItem_(fn) {
 
 /** One open agreement: as the webhook would, from a fresh GET. */
 function agreementReconcileOne_(o, now, report) {
-  {
     var got;
     try {
       got = signwellGet_(o.docId);
@@ -1272,6 +1279,9 @@ function agreementReconcileOne_(o, now, report) {
     var props = PropertiesService.getScriptProperties();
     if (got.code === 200 && got.json) {
       props.deleteProperty(goneKey);
+      var meta = got.json.metadata || {};
+      // The same check as the webhook: this environment's documents only.
+      if (String(meta.env || '') !== agreementEnv_() || !!got.json.test_mode !== signwellConfig_().testMode) return;
       agreementApply_(got.json, 'reconcile');
     } else if (got.code === 404 && (o.state === 'waiting' || o.state === 'viewed')) {
       // Deleted at SignWell (not by us: our own cancel moves the state first). One 404 may be an
@@ -1295,7 +1305,6 @@ function agreementReconcileOne_(o, now, report) {
       // Signed, its copy not saved, and gone at SignWell: nothing more can be fetched. Told once.
       if (agreementClaimOnce_('alert:pendingGone:' + o.docId)) agreementAlert_('הסכם להזמנה ' + o.ref + ' נחתם, אבל המסמך כבר לא קיים ב-SignWell והעותק החתום לא נשמר. כדאי לבדוק בחשבון SignWell.');
     }
-  }
 }
 
 /** A Script Property list (pending deletes, PDFs to save), or []. */
@@ -1334,6 +1343,5 @@ function agreementDeleteDocQuiet_(docId) {
       r = { done: false };
     }
   }
-  if (!r.done) agreementListAdd_(AGREEMENT_PENDING_DELETES, docId);
   return r.done;
 }

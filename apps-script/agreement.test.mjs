@@ -761,3 +761,23 @@ test('a completion whose record failed after the save reuses the saved copy, and
   w.ctx.agreementApply_(w.store.docs.d1, 'reconcile');
   assert.equal(w.store.mails.length, before);
 });
+
+test('a save is recorded even when the lock is busy or the claim cleanup fails afterwards: no second copy', () => {
+  const w = world();
+  let saves = 0;
+  w.ctx.agreementSaveSigned_ = () => { saves++; return 'file-1'; };
+  // the global lock is free for the claim, then busy for anything after the save
+  let calls = 0;
+  const realLock = w.ctx.scriptLock_;
+  w.ctx.scriptLock_ = (where) => (++calls > 1 ? { waitLock() { throw new Error('busy'); }, tryLock: () => false, releaseLock() {} } : realLock(where));
+  const realProps = w.ctx.PropertiesService;
+  const base = realProps.getScriptProperties();
+  w.ctx.PropertiesService = { getScriptProperties: () => ({ ...base, deleteProperty: (k) => { if (k.includes('saving:')) throw new Error('quota'); return base.deleteProperty(k); } }) };
+  const r = w.ctx.agreementSaveSignedOnce_('d5', '1042');
+  assert.equal(r.fileId, 'file-1');
+  w.ctx.scriptLock_ = realLock;
+  w.ctx.PropertiesService = realProps;
+  assert.match(w.store.props.get('agreement:once:saved:d5'), /\|file-1$/);
+  assert.deepEqual({ ...w.ctx.agreementSaveSignedOnce_('d5', '1042') }, { fileId: 'file-1', already: true });
+  assert.equal(saves, 1);
+});
