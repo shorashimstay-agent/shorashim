@@ -389,7 +389,7 @@
   body.locked-out .app > header .tools, body.locked-out nav.tabs { display: none; }
   @media (prefers-reduced-motion: no-preference) { .spin { animation: spin 1s linear infinite; } #frame { animation: up .18s ease-out; } }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @keyframes up { from { transform: translateY(24px); opacity: .6; } }
+  @keyframes up { from { transform: translateY(24px); } }
 
   /* ---- Small phone (under 360px): words go to screen readers, the optional bits drop. */
   @container app (max-width: 359px) {
@@ -2143,7 +2143,8 @@
   function bookingItem(b) {
     var guest = b.kind === 'website' || b.kind === 'phone';
     var label = guest ? b.name || b.title : String(b.title || '').replace(/^שורשים · /, '');
-    var name = guest && b.ref ? '<button type="button" class="linkish open" data-open-ref="' + esc(b.ref) + '" data-open-id="' + esc(b.id) + '" aria-haspopup="dialog">' + esc(label) + '</button>' : esc(label);
+    // A booking without a number opens by its id.
+    var name = guest && (b.ref || b.id) ? '<button type="button" class="linkish open" data-open-ref="' + esc(b.ref) + '" data-open-id="' + esc(b.id) + '" aria-haspopup="dialog">' + esc(label) + '</button>' : esc(label);
     var origin = b.kind === 'phone' ? (b.origin && ORIGINS[b.origin] && b.origin !== 'phone' ? ORIGINS[b.origin] : 'טלפון') : b.kind === 'manual' ? 'ידני' : '';
     var sb = '<span>' + [nightsShort(Number(b.nights) || 0), b.stayLabel, b.participants ? b.participants + ' משת׳' : ''].filter(Boolean).map(esc).join(' · ') + '</span>' +
       (b.ref ? '<span class="opt"> · </span><p class="ref opt">' + (/^\d+$/.test(b.ref) ? '#' : '') + esc(b.ref) + '</p>' : '') +
@@ -4054,6 +4055,8 @@
   ];
   // The base prices' labels in their table (the groups say ₪ per night or per package).
   var BASE_SHORT = { perNight: 'א׳–ד׳', weekendPerNight: 'ה׳–ש׳', thirdGuestPercent: 'אורח שלישי, % מהלינה', bride_day: 'יום כלה', bride_night_day: 'לילה לפני + יום כלה', wedding_night: 'ליל כלולות', bride_day_wedding_night: 'יום התארגנות + ליל כלולות', bride_combined: 'המסלול המשולב' };
+  // The rest of each label's name, for screen readers (the table's group headers say it on screen).
+  var BASE_MORE = { perNight: ' · לינה זוגית, ללילה, ₪', weekendPerNight: ' · לינה זוגית, ללילה, ₪', bride_day: ' · למסלול, ₪', bride_night_day: ' · למסלול, ₪', wedding_night: ' · למסלול, ₪', bride_day_wedding_night: ' · למסלול, ₪', bride_combined: ' · למסלול, ₪' };
   var HE_DAY = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
   var UPDATE_ERRORS = {
     name: 'צריך שם לעדכון.', name_long: 'השם ארוך מדי (עד 60 תווים).', from: 'בחרו תאריך התחלה.', to: 'בחרו תאריך סיום.',
@@ -4181,7 +4184,7 @@
       var raw = p.rawBase && p.rawBase[f[0]];
       // A row that also prices a Friday package says so (PRICE_ROW_OF): changing it changes both.
       var friday = Object.keys(PRICE_ROW_OF).some(function (t) { return PRICE_ROW_OF[t] === f[0]; });
-      return '<tr><td><label for="pb-' + f[0] + '">' + (BASE_SHORT[f[0]] || f[1]) + '</label>' +
+      return '<tr><td><label for="pb-' + f[0] + '">' + (BASE_SHORT[f[0]] || f[1]) + (BASE_MORE[f[0]] ? '<span class="sr-only">' + BASE_MORE[f[0]] + '</span>' : '') + '</label>' +
         (raw ? '<p class="fielderr" id="pb-' + f[0] + '-raw">בגיליון רשום: ' + esc(raw) + '</p>' : '') +
         (friday ? '<p class="hint" id="pb-' + f[0] + '-friday">מתמחר גם את מסלול שישי</p>' : '') + '</td>' +
         '<td class="v"><input id="pb-' + f[0] + '" data-key="' + f[0] + '" type="number" inputmode="numeric" min="0" step="1" value="' + esc(base[f[0]] == null ? '' : base[f[0]]) + '"' + (raw ? ' aria-describedby="pb-' + f[0] + '-raw"' : '') + '></td></tr>';
@@ -4823,6 +4826,20 @@
   $('booking-card').addEventListener('toggle', function (e) { if (e.target.id === 'card-more') state.cardMore = e.target.open; }, true);
 
   /**
+   * Where focus goes when the card closes: its opener, or (redrawn since) the same booking's control in
+   * "דורש טיפול", the screen shown or the bookings list, if one is on screen; else the screen's heading.
+   */
+  function cardReturn(opener, id) {
+    var shown = function (el) { return el && document.body.contains(el) && el.getClientRects().length ? el : null; };
+    if (shown(opener)) return opener;
+    var key = '[data-open-id="' + String(id || '').replace(/["\\]/g, '') + '"]:not([data-agr-open])';
+    var places = ['#attention', '#screen-' + state.tab, '#screen-bookings'];
+    for (var i = 0; i < places.length; i++) { var el = shown(document.querySelector(places[i] + ' ' + key)); if (el) return el; }
+    var h = document.querySelector('#screen-' + state.tab + ' h2');
+    if (h) h.setAttribute('tabindex', '-1');
+    return h;
+  }
+  /**
    * Whether the open card may go: a payment typed in, an edit or an internal note not saved is not
    * dropped without asking.
    */
@@ -4859,8 +4876,7 @@
     state.cardOpenId = null;
     $('booking-card').innerHTML = '';
     // A row redrawn while the card was open (its agreement's state changed): back to its name instead.
-    var again = !opener || document.body.contains(opener) ? null : document.querySelector('#screen-bookings [data-open-id="' + String(openId || '').replace(/["\\]/g, '') + '"]:not([data-agr-open])');
-    frameHide(opener && document.body.contains(opener) ? opener : again || $('search-q'));
+    frameHide(cardReturn(opener, openId));
     return true;
   }
 
@@ -4902,6 +4918,8 @@
   });
 
   // A device restored from its session never sees the login screen: ask for the name here too.
+  // A reload while the frame was open: its history entry is the page's own again.
+  try { if (history.state && history.state.consoleFrame) history.replaceState(null, '', location.href); } catch (e) {}
   if (token()) { load(); renderName(); } else showLogin('');
 </script>
 </body>
