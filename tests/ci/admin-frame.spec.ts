@@ -475,3 +475,19 @@ test('a wedding date asked first: once the preview is open, the date field is go
   await expect(page.locator('#card-agreement')).toContainText('כך ייראה ההסכם');
   await expect(page.locator('#agr-wedding0')).toHaveCount(0);
 });
+
+test('a card opened from "דורש טיפול" and redrawn under it closes back to a visible control, never to nothing', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await fakeConsole(page, { healthy: true });
+  await page.goto('/admin/');
+  await page.locator('#attention').getByRole('button', { name: /רון בדיקה .*לא שולם/ }).click();
+  await expect(page.locator('#card-h')).toHaveText('רון בדיקה');
+  // The refresh redraws the list: the button that opened the card is replaced.
+  await Promise.all([
+    page.waitForResponse((r) => r.url().startsWith(FAKE) && (r.request().postData() ?? '').includes('"op":"overview"')),
+    page.locator('#refresh-btn').click(),
+  ]);
+  await page.locator('#booking-card [data-card="close"]').click();
+  await expect(page.locator('#frame')).toBeHidden();
+  await expect(page.locator('#attention [data-open-id="b-1"]')).toBeFocused();
+});

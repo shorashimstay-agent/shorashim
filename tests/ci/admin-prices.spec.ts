@@ -588,3 +588,12 @@ test('the manual booking offers the Friday packages only for a Friday wedding; o
   await expect(page.locator('#bf-stay-none')).toHaveText('אין מסלול כלה פנוי בתאריך הזה.');
   expect(await choices()).toEqual([]);
 });
+
+test('the base prices\' short labels carry their full names for screen readers', async ({ page }) => {
+  await fakeConsole(page, { base: WITH_COMBINED });
+  await openPrices(page);
+  for (const [name, id] of [['א׳–ד׳ · לינה זוגית, ללילה, ₪', 'pb-perNight'], ['ה׳–ש׳ · לינה זוגית, ללילה, ₪', 'pb-weekendPerNight'], ['אורח שלישי, % מהלינה', 'pb-thirdGuestPercent'], ['המסלול המשולב · למסלול, ₪', 'pb-bride_combined']]) {
+    await expect(page.getByRole('spinbutton', { name, exact: true })).toHaveAttribute('id', id);
+  }
+  await expect(page.locator('label[for="pb-perNight"]')).toBeVisible();
+});
