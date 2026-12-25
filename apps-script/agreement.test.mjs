@@ -530,7 +530,8 @@ test('D15: every Drive and Docs call in the agreement takes an ID from the confi
   const calls = [...src.matchAll(/(DriveApp\.get(?:File|Folder)ById|DocumentApp\.openById)\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[2].trim());
   const allowed = ['c.folderId', 'c.templateId', 'docId', 'String(fileId)', 'agreementConfig_().folderId', 'reviewId'];
   // reviewId: the public review copy's own file, only ever the ID the server stored when it created it
-  assert.match(src, /var reviewId = PropertiesService\.getScriptProperties\(\)\.getProperty\(AGREEMENT_REVIEW_ID\) \|\| '';/);
+  assert.match(src, /function agreementReviewFile_\(\) \{\n  var reviewId = PropertiesService\.getScriptProperties\(\)\.getProperty\(AGREEMENT_REVIEW_ID\) \|\| '';/);
+  assert.equal([...src.matchAll(/var reviewId = /g)].length, 2, 'read in agreementReviewFile_, and the copy\'s own from what it returned');
   assert.equal([...src.matchAll(/DriveApp\.getFileById\(reviewId\)/g)].length, 1);
   assert.match(src, /function agreementReviewFile_\(\) \{[^]*?DriveApp\.getFileById\(reviewId\)[^]*?\n\}/);
   assert.equal([...src.matchAll(/setProperty\(AGREEMENT_REVIEW_ID,/g)].length, 1, 'set only from the file it created');
@@ -925,7 +926,7 @@ function reviewWorld({ commit = 'abc1234' } = {}) {
         // Shorashim's signature (agreementSignHere_): the found place replaced by the inserted name.
         findText: (pattern) => (new RegExp(pattern).test(text) ? { getElement: () => ({ asText: () => ({ deleteText() {}, insertText: (at, name) => { text = text.replace(new RegExp(pattern), () => name); }, setFontFamily() {}, setFontSize() {} }) }), getStartOffset: () => 0, getEndOffsetInclusive: () => 0 } : null),
         getText: () => text,
-        getChild: () => ({ asParagraph: () => ({ getFontFamily: () => 'David' }) }),
+        getChild: () => ({ asParagraph: () => ({ editAsText: () => ({ getFontFamily: (at) => (at === 0 ? 'David' : null) }) }) }),
         insertParagraph: (at, t) => {
           text = t + '\n' + text;
           const b = (s.banner = { text: t, calls: [] });
@@ -984,6 +985,9 @@ test('the first run builds the copy from the template, creates the public file o
   assert.equal(w.s.mails.length, 1);
   assert.match(w.s.mails[0], /נוצר\. הקישור: https:\/\/drive\.google\.com\/file\/d\/pub-1\/view/);
   assert.equal(w.s.events.at(-1).link, r.link);
+  // through the real event log: the link and the result are kept, not dropped
+  const rec = JSON.parse(w.ctx.logRecord_('agreement.review_copy', w.s.events.at(-1)));
+  assert.deepEqual([rec.ok, rec.result, rec.link], [true, 'created', r.link]);
 });
 
 test('nothing changed: nothing is built; a template edit, an hour or a deploy rebuilds once into the same file', () => {
@@ -1033,7 +1037,6 @@ test('only a definite 404 makes a new file (and tells the owner the new link); a
   const r = w.run();
   assert.deepEqual([r.ok, r.created, r.link], [true, true, 'https://drive.google.com/file/d/pub-2/view']);
   assert.equal(w.props.get('agreement:review:fileId'), 'pub-2');
-  assert.ok(w.s.mails.some((m) => /נוצר מחדש עם קישור חדש\. יש לעדכן את הקישור באתר: https:\/\/drive\.google\.com\/file\/d\/pub-2\/view/.test(m)), JSON.stringify(w.s.mails));
   assert.match(w.s.mails.find((m) => /מחדש/.test(m)), /נוצר מחדש עם קישור חדש\. יש לעדכן את הקישור באתר: https:\/\/drive\.google\.com\/file\/d\/pub-2\/view/);
 });
 
@@ -1051,6 +1054,9 @@ test('a failure is retried 6 hours later, the owner hears once when it starts an
   assert.equal(failMails.length, 1, 'once, not on every failure');
   assert.match(failMails[0], /upload 500.*העדכון האחרון שהצליח: 20\d\d-/);
   assert.equal(w.s.events.filter((e) => e.ok === false).length, 2);
+  const failRec = JSON.parse(w.ctx.logRecord_('agreement.review_copy', w.s.events.filter((e) => e.ok === false)[0]));
+  assert.deepEqual([failRec.ok, failRec.why], [false, 'upload 500']);
+  assert.match(failRec.goodAt, /^20\d\d-/, 'the last good build is in the log');
   w.s.patchCode = 200;
   const ok = w.run();
   assert.deepEqual([ok.ok, ok.built], [true, true], 'retried and built');

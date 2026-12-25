@@ -30,6 +30,8 @@ var LOG_FIELDS = [
   'message', 'counts', 'campaignSource',
   // Prices (Prices.js): the published version and counts, never prices or names.
   'version', 'updates', 'lines', 'gid', 'valid',
+  // The agreement's public review copy (Agreement.js): its public link and the last good build, nothing personal.
+  'link', 'goodAt',
 ];
 // Top-level, indexed fields; the rest of an event goes in its unindexed `data` map.
 var LOG_INDEXED = ['type', 'actor', 'ref', 'id'];
