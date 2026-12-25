@@ -1132,13 +1132,6 @@ function onPricesSheetChange(e) {
 
 /** Installable hourly trigger: the backstop for anything the change trigger missed. */
 function onPricesBackstop() {
-  // The bride agreement's 6-hourly slot (reconcile and review copy, Agreement.js) rides on this hourly
-  // trigger rather than the 10-minute timer (owner, 25.12.2026): one property read when not due.
-  try {
-    agreementReconcileDue_();
-  } catch (err) {
-    console.error('agreement reconcile failed', err);
-  }
   try {
     if (!pricesNeedRun_()) return;
   } catch (err) {

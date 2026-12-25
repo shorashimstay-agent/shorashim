@@ -1115,21 +1115,21 @@ test('a real agreement goes through the same fill: Shorashim signs, the real che
   assert.match(text, /\{\{signature:1:y\}\}/, 'the bride signs at SignWell');
 });
 
-test('the agreement\'s 6-hourly slot rides on the hourly backstop, not the 10-minute timer, and runs before the prices can return early', () => {
-  const code = fs.readFileSync(path.join(here, 'src', 'Code.js'), 'utf8');
-  const prices = fs.readFileSync(path.join(here, 'src', 'Prices.js'), 'utf8');
+test('the agreement\'s slot rides on the daily gtCheck trigger, before its early return, and nowhere else', () => {
+  const read = (f) => fs.readFileSync(path.join(here, 'src', f), 'utf8');
   const body = (src, fn) => src.slice(src.indexOf('function ' + fn + '('), src.indexOf('\n}\n', src.indexOf('function ' + fn + '(')));
-  assert.doesNotMatch(body(code, 'onSnapshotTimer'), /agreementReconcileDue_/);
-  const backstop = body(prices, 'onPricesBackstop');
-  assert.ok(backstop.indexOf('agreementReconcileDue_()') > 0);
-  assert.ok(backstop.indexOf('agreementReconcileDue_()') < backstop.indexOf('pricesNeedRun_()'), 'before the prices\' early return');
-  // and it never breaks the prices run
-  let ran = 0;
+  assert.doesNotMatch(body(read('Code.js'), 'onSnapshotTimer'), /agreementReconcileDue_/);
+  assert.doesNotMatch(body(read('Prices.js'), 'onPricesBackstop'), /agreementReconcileDue_/);
+  const daily = body(read('GtCheck.js'), 'gtCheck');
+  assert.ok(daily.indexOf('agreementReconcileDue_()') > 0);
+  assert.ok(daily.indexOf('agreementReconcileDue_()') < daily.indexOf('gtCheckConfigured_()'), 'before the check\'s early return');
+  // a throwing agreement step never stops the check
   const ctx = load();
-  vm.runInContext(prices, ctx);
+  vm.runInContext(read('GtCheck.js'), ctx);
+  let ran = 0;
   ctx.agreementReconcileDue_ = () => { throw new Error('boom'); };
-  ctx.pricesNeedRun_ = () => true;
-  ctx.priceRun_ = () => { ran++; };
-  ctx.onPricesBackstop();
+  ctx.gtCheckConfigured_ = () => true;
+  ctx.gtCheckRun_ = () => { ran++; };
+  ctx.gtCheck();
   assert.equal(ran, 1);
 });

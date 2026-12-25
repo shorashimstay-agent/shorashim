@@ -45,6 +45,14 @@ function gtCheckConfigured_() {
 
 /** The daily trigger's handler. */
 function gtCheck() {
+  // The bride agreement's slot (the SignWell reconcile and the public review copy, Agreement.js) rides
+  // on this daily 07:00 trigger, to save trigger minutes (owner, 25.12.2026). Before the check's own
+  // early return, and isolated from it.
+  try {
+    agreementReconcileDue_();
+  } catch (err) {
+    console.error('agreement reconcile failed', err);
+  }
   if (!gtCheckConfigured_()) return;
   try {
     gtCheckRun_({});
