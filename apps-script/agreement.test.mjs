@@ -1114,3 +1114,22 @@ test('a real agreement goes through the same fill: Shorashim signs, the real che
   assert.equal((text.match(/☒/g) || []).length, 1);
   assert.match(text, /\{\{signature:1:y\}\}/, 'the bride signs at SignWell');
 });
+
+test('the agreement\'s 6-hourly slot rides on the hourly backstop, not the 10-minute timer, and runs before the prices can return early', () => {
+  const code = fs.readFileSync(path.join(here, 'src', 'Code.js'), 'utf8');
+  const prices = fs.readFileSync(path.join(here, 'src', 'Prices.js'), 'utf8');
+  const body = (src, fn) => src.slice(src.indexOf('function ' + fn + '('), src.indexOf('\n}\n', src.indexOf('function ' + fn + '(')));
+  assert.doesNotMatch(body(code, 'onSnapshotTimer'), /agreementReconcileDue_/);
+  const backstop = body(prices, 'onPricesBackstop');
+  assert.ok(backstop.indexOf('agreementReconcileDue_()') > 0);
+  assert.ok(backstop.indexOf('agreementReconcileDue_()') < backstop.indexOf('pricesNeedRun_()'), 'before the prices\' early return');
+  // and it never breaks the prices run
+  let ran = 0;
+  const ctx = load();
+  vm.runInContext(prices, ctx);
+  ctx.agreementReconcileDue_ = () => { throw new Error('boom'); };
+  ctx.pricesNeedRun_ = () => true;
+  ctx.priceRun_ = () => { ran++; };
+  ctx.onPricesBackstop();
+  assert.equal(ran, 1);
+});
