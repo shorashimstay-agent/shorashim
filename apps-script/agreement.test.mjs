@@ -528,7 +528,12 @@ test('D15: a forged Drive file ID in a console call, the webhook or the purge ho
 test('D15: every Drive and Docs call in the agreement takes an ID from the config, from its own copy, or through agreementOwnFile_', () => {
   const src = fs.readFileSync(path.join(here, 'src', 'Agreement.js'), 'utf8');
   const calls = [...src.matchAll(/(DriveApp\.get(?:File|Folder)ById|DocumentApp\.openById)\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[2].trim());
-  const allowed = ['c.folderId', 'c.templateId', 'docId', 'String(fileId)', 'agreementConfig_().folderId'];
+  const allowed = ['c.folderId', 'c.templateId', 'docId', 'String(fileId)', 'agreementConfig_().folderId', 'reviewId'];
+  // reviewId: the public review copy's own file, only ever the ID the server stored when it created it
+  assert.match(src, /var reviewId = PropertiesService\.getScriptProperties\(\)\.getProperty\(AGREEMENT_REVIEW_ID\) \|\| '';/);
+  assert.equal([...src.matchAll(/DriveApp\.getFileById\(reviewId\)/g)].length, 1);
+  assert.match(src, /function agreementReviewFile_\(\) \{[^]*?DriveApp\.getFileById\(reviewId\)[^]*?\n\}/);
+  assert.equal([...src.matchAll(/setProperty\(AGREEMENT_REVIEW_ID,/g)].length, 1, 'set only from the file it created');
   assert.deepEqual(calls.filter((a) => !allowed.includes(a)), []);
   // docId there is the copy makeCopy just made (agreementPdf_), never an argument
   assert.match(src, /var docId = copy\.getId\(\);/);
@@ -873,4 +878,233 @@ test('an approved website booking whose only price is the site estimate can be s
   assert.deepEqual({ ...ctx.priceOf_({ estimate: 3800 }, { status: 'pending' }) }, { amount: 3800, agreed: false });
   // the guest's summary email keeps its opening wording
   assert.equal(ctx.agreedBooking_({ estimate: 3800 }, { source: 'website' }), false);
+});
+
+// ---------------------------------------------------------------------------
+// The public review copy (owner, 25.12.2026). A stand-in template carries the real template's
+// placeholders (read from agreement_template.py), so a placeholder the template gains is filled or fails.
+
+const TEMPLATE_TEXT = (() => {
+  const py = fs.readFileSync(path.join(here, 'agreement_template.py'), 'utf8');
+  const marks = [...new Set(py.match(/\[\[[a-z_.]+\]\]/g))];
+  return 'הסכם אירוח\n' + marks.join(' | ') + '\n{{signature:1:y}}';
+})();
+
+function reviewWorld({ commit = 'abc1234' } = {}) {
+  const ctx = load();
+  ctx.CONFIG.commit = commit;
+  const props = new Map();
+  ctx.PropertiesService = { getScriptProperties: () => ({ getProperty: (k) => props.get(k) ?? null, setProperty: (k, v) => props.set(k, String(v)), deleteProperty: (k) => props.delete(k) }) };
+  const s = { edited: new Date('2026-12-20T10:00:00Z'), copies: [], created: [], patches: [], gets: [], getCode: 200, trashed: false, sharing: 'ANYONE_WITH_LINK', patchCode: 200, mails: [], events: [], texts: [], banner: null, signed: 0 };
+  const pub = (id) => ({
+    getId: () => id,
+    setName(n) { this.name = n; return this; },
+    setSharing: (a, p) => { s.sharing = a; s.shared = (s.shared || 0) + 1; },
+    getSharingAccess: () => s.sharing,
+    getSharingPermission: () => 'VIEW',
+    setTrashed: (t) => { s.trashed = t; s.restored = (s.restored || 0) + 1; },
+  });
+  ctx.DriveApp = {
+    Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK', PRIVATE: 'PRIVATE' },
+    Permission: { VIEW: 'VIEW' },
+    getFolderById: () => ({}),
+    getFileById: (id) => {
+      if (id === 't') return { getLastUpdated: () => s.edited, makeCopy: (name) => { s.copies.push(name); return { getId: () => 'copy-' + s.copies.length }; } };
+      if (String(id).startsWith('copy-')) return { getAs: () => ({ getBytes: () => [37, 80, 68, 70], text: s.texts.at(-1) }) };
+      return pub(id);
+    },
+    createFile: (blob) => { const f = pub('pub-' + (s.created.length + 1)); s.created.push(blob); return f; },
+  };
+  ctx.DocumentApp = {
+    ParagraphHeading: { NORMAL: 'NORMAL' },
+    HorizontalAlignment: { CENTER: 'CENTER' },
+    openById: () => {
+      let text = TEMPLATE_TEXT;
+      const body = {
+        replaceText: (pattern, repl) => { text = text.replace(new RegExp(pattern, 'g'), () => repl.replace(/\\(.)/g, '$1')); },
+        // Shorashim's signature (agreementSignHere_): the found place replaced by the inserted name.
+        findText: (pattern) => (new RegExp(pattern).test(text) ? { getElement: () => ({ asText: () => ({ deleteText() {}, insertText: (at, name) => { text = text.replace(new RegExp(pattern), () => name); }, setFontFamily() {}, setFontSize() {} }) }), getStartOffset: () => 0, getEndOffsetInclusive: () => 0 } : null),
+        getText: () => text,
+        getChild: () => ({ asParagraph: () => ({ getFontFamily: () => 'David' }) }),
+        insertParagraph: (at, t) => {
+          text = t + '\n' + text;
+          const b = (s.banner = { text: t, calls: [] });
+          const para = { setHeading: (h) => b.calls.push('heading:' + h), setAlignment: (a) => b.calls.push('align:' + a), setLeftToRight: (v) => b.calls.push('ltr:' + v), editAsText: () => ({ setBold: (v) => b.calls.push('bold:' + v), setFontFamily: (f) => b.calls.push('font:' + f) }) };
+          return para;
+        },
+      };
+      return { getBody: () => body, saveAndClose: () => s.texts.push(text) };
+    },
+  };
+  const origSign = ctx.agreementSignHere_;
+  ctx.agreementSignHere_ = (...a) => { s.signed++; return origSign(...a); };
+  ctx.agreementDeleteForever_ = () => true;
+  ctx.ScriptApp = { getOAuthToken: () => 'tok' };
+  ctx.UrlFetchApp = {
+    fetch: (url, o = {}) => {
+      if (/\/upload\//.test(url)) { s.patches.push({ url, o }); return { getResponseCode: () => s.patchCode }; }
+      s.gets.push(url);
+      return { getResponseCode: () => s.getCode, getContentText: () => JSON.stringify({ trashed: s.trashed }) };
+    },
+  };
+  ctx.agreementAlert_ = (t) => s.mails.push(t);
+  ctx.logEvent_ = (type, f) => s.events.push({ type, ...f });
+  ctx.Session = { getActiveUser: () => ({ getEmail: () => s.user || '' }) };
+  return { ctx, s, props, run: (force = false) => ({ ...ctx.agreementReviewCopy_(force) }) };
+}
+
+test('the review copy\'s fields: every booking detail blank, every box empty with its line\'s hours from the rules', () => {
+  const { ctx } = reviewWorld();
+  const f = ctx.agreementReviewFields_();
+  for (const k of ['name', 'phone', 'email', 'price', 'extras', 'approved', 'wedding', 'entry.date', 'entry.time', 'exit.date', 'exit.time', 'signature.date']) assert.equal(f[k], ctx.AGREEMENT_REVIEW_BLANK, k);
+  assert.equal(f['ext.line'], '');
+  const hours = ctx.agreementRulesHours_();
+  for (const line of ctx.AGREEMENT_LINES) {
+    assert.equal(f['box.' + line.key], '☐', line.key);
+    assert.deepEqual([f[line.key + '.in'], f[line.key + '.out']], [hours[line.key].in, hours[line.key].out], line.key);
+  }
+  assert.equal(f['signature.name'], 'שרי מרון', 'the plain name under the line stays');
+});
+
+test('the first run builds the copy from the template, creates the public file once, shares it and tells the owner its link', () => {
+  const w = reviewWorld();
+  const r = w.run();
+  assert.deepEqual([r.ok, r.built, r.created, r.link], [true, true, true, 'https://drive.google.com/file/d/pub-1/view']);
+  assert.deepEqual(w.s.copies, ['הסכם כלה (לעיון)'], 'the PDF\'s title');
+  assert.equal(w.s.signed, 0, 'Shorashim\'s signature is left blank (owner)');
+  const text = w.s.texts[0];
+  assert.doesNotMatch(text, /\[\[|\{\{|☒/);
+  assert.equal((text.match(/☐/g) || []).length, w.ctx.AGREEMENT_LINES.length);
+  assert.ok(text.startsWith(w.ctx.AGREEMENT_REVIEW_BANNER + '\n'), 'the notice comes first');
+  assert.deepEqual(w.s.banner.calls.sort(), ['align:CENTER', 'bold:true', 'font:David', 'heading:NORMAL', 'ltr:false']);
+  assert.equal(w.s.created.length, 1);
+  assert.equal(w.s.sharing, 'ANYONE_WITH_LINK');
+  assert.equal(w.props.get('agreement:review:fileId'), 'pub-1');
+  assert.ok(w.props.get('agreement:review:fp'));
+  assert.equal(w.s.mails.length, 1);
+  assert.match(w.s.mails[0], /נוצר\. הקישור: https:\/\/drive\.google\.com\/file\/d\/pub-1\/view/);
+  assert.equal(w.s.events.at(-1).link, r.link);
+});
+
+test('nothing changed: nothing is built; a template edit, an hour or a deploy rebuilds once into the same file', () => {
+  const w = reviewWorld();
+  w.run();
+  const again = w.run();
+  assert.deepEqual([again.ok, again.built], [true, false]);
+  assert.equal(w.s.copies.length, 1);
+  assert.equal(w.s.patches.length, 0);
+  w.s.edited = new Date('2026-12-26T09:00:00Z');
+  assert.equal(w.run().built, true, 'the template was edited');
+  assert.equal(w.run().built, false);
+  const hours = w.ctx.agreementRulesHours_;
+  w.ctx.agreementRulesHours_ = () => ({ ...hours(), bride_day: { ...hours().bride_day, out: '15:00' } });
+  assert.equal(w.run().built, true, 'an hour changed');
+  w.ctx.CONFIG.commit = 'def5678';
+  assert.equal(w.run().built, true, 'a deploy');
+  assert.equal(w.run().built, false);
+  assert.equal(w.s.created.length, 1, 'always the same file');
+  assert.equal(w.s.patches.length, 3);
+  const p = w.s.patches[0];
+  assert.match(p.url, /^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files\/pub-1\?uploadType=media$/);
+  assert.deepEqual([p.o.method, p.o.contentType, p.o.headers.Authorization, p.o.muteHttpExceptions], ['patch', 'application/pdf', 'Bearer tok', true]);
+  assert.equal(w.s.mails.length, 1, 'only the first link');
+});
+
+test('a trashed file is restored with its link, and sharing turned off by hand is turned back on, even with nothing to rebuild', () => {
+  const w = reviewWorld();
+  w.run();
+  w.s.trashed = true;
+  w.s.sharing = 'PRIVATE';
+  const r = w.run();
+  assert.deepEqual([r.ok, r.built], [true, false]);
+  assert.equal(w.s.trashed, false);
+  assert.equal(w.s.sharing, 'ANYONE_WITH_LINK');
+  assert.equal(w.s.created.length, 1, 'no new file, no new link');
+});
+
+test('only a definite 404 makes a new file (and tells the owner the new link); any other Drive error fails without one', () => {
+  const w = reviewWorld();
+  w.run();
+  w.s.getCode = 500;
+  const failed = w.run(true);
+  assert.equal(failed.ok, false);
+  assert.equal(w.s.created.length, 1, 'a passing error never changes the link');
+  w.s.getCode = 404;
+  const r = w.run();
+  assert.deepEqual([r.ok, r.created, r.link], [true, true, 'https://drive.google.com/file/d/pub-2/view']);
+  assert.equal(w.props.get('agreement:review:fileId'), 'pub-2');
+  assert.ok(w.s.mails.some((m) => /נוצר מחדש עם קישור חדש\. יש לעדכן את הקישור באתר: https:\/\/drive\.google\.com\/file\/d\/pub-2\/view/.test(m)), JSON.stringify(w.s.mails));
+  assert.match(w.s.mails.find((m) => /מחדש/.test(m)), /נוצר מחדש עם קישור חדש\. יש לעדכן את הקישור באתר: https:\/\/drive\.google\.com\/file\/d\/pub-2\/view/);
+});
+
+test('a failure is retried 6 hours later, the owner hears once when it starts and once when it works again', () => {
+  const w = reviewWorld();
+  w.s.getCode = 200;
+  w.run();
+  w.s.edited = new Date('2026-12-27T09:00:00Z');
+  w.s.patchCode = 500;
+  const before = w.props.get('agreement:review:fp');
+  assert.equal(w.run().ok, false);
+  assert.equal(w.props.get('agreement:review:fp'), before, 'no fingerprint stored: the next run retries');
+  assert.equal(w.run().ok, false);
+  const failMails = w.s.mails.filter((m) => /לא עודכן/.test(m));
+  assert.equal(failMails.length, 1, 'once, not on every failure');
+  assert.match(failMails[0], /upload 500.*העדכון האחרון שהצליח: 20\d\d-/);
+  assert.equal(w.s.events.filter((e) => e.ok === false).length, 2);
+  w.s.patchCode = 200;
+  const ok = w.run();
+  assert.deepEqual([ok.ok, ok.built], [true, true], 'retried and built');
+  assert.equal(w.s.mails.filter((m) => /מתעדכן שוב/.test(m)).length, 1);
+  w.run();
+  assert.equal(w.s.mails.filter((m) => /מתעדכן שוב/.test(m)).length, 1);
+});
+
+test('the first failure ever is alerted too, and a broken template never reaches the public file', () => {
+  const w = reviewWorld();
+  const hours = w.ctx.agreementRulesHours_;
+  w.ctx.agreementRulesHours_ = () => { const h = hours(); delete h.bride_friday; return h; };
+  const r = w.run();
+  assert.equal(r.ok, false);
+  assert.match(r.why, /hours:bride_friday/);
+  assert.equal(w.s.created.length, 0);
+  assert.equal(w.s.mails.length, 1);
+});
+
+test('agreementReviewCopyNow: only the owner, and it rebuilds even when nothing changed', () => {
+  const w = reviewWorld();
+  w.run();
+  w.s.user = 'someone@example.com';
+  assert.throws(() => w.ctx.agreementReviewCopyNow(), /signed in as owner@example\.com/);
+  assert.equal(w.s.copies.length, 1);
+  w.s.user = 'owner@example.com';
+  const r = w.ctx.agreementReviewCopyNow();
+  assert.deepEqual([r.ok, r.built, r.link], [true, true, 'https://drive.google.com/file/d/pub-1/view']);
+  assert.equal(w.s.copies.length, 2);
+});
+
+test('the review copy runs in the 6-hourly agreement slot, even when the reconcile throws, and never breaks it', () => {
+  const w = reviewWorld();
+  w.ctx.signwellConfigured_ = () => true;
+  let reviews = 0;
+  w.ctx.agreementReconcile_ = () => { throw new Error('signwell down'); };
+  w.ctx.agreementReviewCopy_ = () => { reviews++; throw new Error('should be caught'); };
+  assert.equal(w.ctx.agreementReconcileDue_(Date.now()), null);
+  assert.equal(reviews, 1);
+  assert.equal(w.ctx.agreementReconcileDue_(Date.now() + 1000), null, 'not due again');
+  assert.equal(reviews, 1);
+});
+
+test('a real agreement goes through the same fill: Shorashim signs, the real check, the booking\'s draft name', () => {
+  const w = reviewWorld();
+  w.ctx.fmt_ = () => '2026-12-25';
+  const d = { name: 'כלה', phone: '0501234567', email: 'b@example.com', approved: '2026-12-11', wedding: '2027-04-13', price: 2650, extras: '', line: 'bride_night_day', times: { in: '17:30', out: '16:00' }, fix: {}, ref: '1042',
+    hours: w.ctx.agreementRulesHours_(), stay: { entry: { date: '2027-04-12', time: '17:30' }, exit: { date: '2027-04-13', time: '16:00' }, ext: null } };
+  // the stand-in template has no SignWell styling, so the signature tag is the only {{…}}: the real check passes
+  w.ctx.agreementPdf_(d);
+  assert.deepEqual(w.s.copies, ['הסכם 1042 (טיוטה)']);
+  assert.equal(w.s.signed, 1);
+  assert.equal(w.s.banner, null, 'no review notice');
+  const text = w.s.texts[0];
+  assert.equal((text.match(/☒/g) || []).length, 1);
+  assert.match(text, /\{\{signature:1:y\}\}/, 'the bride signs at SignWell');
 });

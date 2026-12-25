@@ -202,6 +202,17 @@ webhook's code, saves queued signed copies and retries queued deletes. A disable
 latency, not data. A relay that answers 200 (a Cloudflare Worker, or Cloud Run with billing) is an
 open option for the owner.
 
+The public review copy (owner, 25.12.2026): one Drive file that anyone with the link can open and
+download. It is the agreement as we send it, with the booking's details blank, Shorashim's signature
+blank and "עותק לעיון בלבד" at the top. The same 6-hourly slot keeps it (`agreementReviewCopy_`):
+- every run checks that the file is there, restores it from the trash and turns its link sharing back
+  on;
+- it rebuilds the PDF into the same file only when the template, the hours, the signature name or the
+  deployed commit changed (a fingerprint in Script Properties), so the link never changes;
+- the first run creates the file and emails the owner its link;
+- the owner hears once when building it starts failing and once when it works again;
+- `agreementReviewCopyNow`, run from the editor as the owner, rebuilds it at once and logs the link.
+
 Setting up an environment (once, staging first):
 
 1. `python3 apps-script/agreement_template.py --env staging` creates the private folder and the

@@ -718,19 +718,30 @@ function agreementPdf_(d) {
   var c = agreementConfig_();
   var signedOn = fmt_(new Date(), 'yyyy-MM-dd');
   var fields = agreementFields_(Object.assign({}, d, { signatureName: c.signatureName, signedOn: signedOn }));
+  return agreementFill_(fields, 'הסכם ' + d.ref + ' (טיוטה)', {});
+}
+
+/**
+ * The fill both PDFs share: a copy of the template in the agreements folder (named `name`, which is
+ * the PDF's title), the fields written in, checked, exported, and the copy deleted for good. A real
+ * agreement gets Shorashim's signature; the public review copy (opts.review) gets its marks instead.
+ */
+function agreementFill_(fields, name, opts) {
+  var c = agreementConfig_();
   var folder = DriveApp.getFolderById(c.folderId);
-  var copy = DriveApp.getFileById(c.templateId).makeCopy('הסכם ' + d.ref + ' (טיוטה)', folder);
+  var copy = DriveApp.getFileById(c.templateId).makeCopy(name, folder);
   var docId = copy.getId();
   try {
     var doc = DocumentApp.openById(docId);
     var body = doc.getBody();
     // Shorashim's signature first: only that place gets the handwriting font (the name under the line is plain).
-    agreementSignHere_(body, c.signatureName, c.signatureFont, c.signatureSize);
+    if (opts && opts.review) agreementReviewMarks_(body);
+    else agreementSignHere_(body, c.signatureName, c.signatureFont, c.signatureSize);
     Object.keys(fields).forEach(function (name) {
       if (name === 'signature') return;
       body.replaceText('\\[\\[' + name.replace(/[.]/g, '\\.') + '\\]\\]', String(fields[name]).replace(/[\\$]/g, '\\$&'));
     });
-    var problem = agreementFillProblem_(body.getText());
+    var problem = opts && opts.review ? agreementReviewProblem_(body.getText(), fields) : agreementFillProblem_(body.getText());
     if (problem) throw new Error(problem);
     doc.saveAndClose();
     return DriveApp.getFileById(docId).getAs('application/pdf');
@@ -1222,13 +1233,20 @@ function agreementReconcileDue_(now) {
   } finally {
     lock.releaseLock();
   }
+  var result = null;
   try {
-    return agreementReconcile_(now);
+    result = agreementReconcile_(now);
   } catch (err) {
     console.error('agreement reconcile failed', err);
     logEvent_('error', { where: 'agreementReconcile', message: logMessage_(err) });
-    return null;
   }
+  // The public review copy, in the same 6-hourly slot, whatever the reconcile did (it never throws).
+  try {
+    agreementReviewCopy_(false);
+  } catch (err) {
+    console.error('agreement review copy failed', err);
+  }
+  return result;
 }
 
 /** The open agreements of the bookings calendar, as [{ id, docId, state, ref }]. */
@@ -1402,4 +1420,181 @@ function agreementDeleteDocQuiet_(docId, ref) {
     }
   }
   return r.done;
+}
+
+// ---------------------------------------------------------------------------
+// The public review copy (owner, 25.12.2026; docs/private/agreement-review-copy-plan.md): one Drive file
+// anyone with the link can open, the agreement as we send it with the booking's details blank and
+// Shorashim's signature blank, rebuilt from the live template and hours when they change.
+
+var AGREEMENT_REVIEW_ID = 'agreement:review:fileId';
+var AGREEMENT_REVIEW_FP = 'agreement:review:fp';
+var AGREEMENT_REVIEW_LAST = 'agreement:review:last';
+var AGREEMENT_REVIEW_NAME = 'הסכם כלה – שורשים (לעיון).pdf';
+var AGREEMENT_REVIEW_DOC = 'הסכם כלה (לעיון)';
+var AGREEMENT_REVIEW_BANNER = 'עותק לעיון בלבד. ההסכם לחתימה נשלח אישית לכל הזמנה.';
+var AGREEMENT_REVIEW_BLANK = '__________';
+
+/** The review copy's fields: no booking, so every box ☐ with its line's hours, and every detail blank. */
+function agreementReviewFields_() {
+  var c = agreementConfig_();
+  var f = agreementFields_({ stay: { entry: {}, exit: {}, ext: null }, hours: agreementRulesHours_(), line: null, signatureName: c.signatureName, signedOn: '' });
+  ['name', 'phone', 'email', 'price', 'extras', 'approved', 'wedding', 'entry.date', 'entry.time', 'exit.date', 'exit.time', 'signature.date'].forEach(function (k) {
+    f[k] = AGREEMENT_REVIEW_BLANK;
+  });
+  f['ext.line'] = '';
+  f.signature = '';
+  return f;
+}
+
+/** The review copy's marks: both signature places blank (each cell draws its own line), and the notice on top. */
+function agreementReviewMarks_(body) {
+  body.replaceText('\\[\\[signature\\]\\]', '');
+  body.replaceText('\\{\\{signature:1:y\\}\\}', '');
+  var font = '';
+  try {
+    font = body.getChild(0).asParagraph().getFontFamily() || '';
+  } catch (e) {
+    font = '';
+  }
+  var p = body.insertParagraph(0, AGREEMENT_REVIEW_BANNER);
+  p.setHeading(DocumentApp.ParagraphHeading.NORMAL);
+  p.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+  p.setLeftToRight(false);
+  var t = p.editAsText();
+  t.setBold(true);
+  if (font) t.setFontFamily(font);
+}
+
+/** What is wrong with the filled review copy, or '': nothing left to fill, no tag, no tick, every line timed. */
+function agreementReviewProblem_(text, fields) {
+  var left = /\[\[[^\]]*\]\]/.exec(text);
+  if (left) return 'placeholder_left:' + left[0];
+  if (/\{\{/.test(text)) return 'tags';
+  if (/☒/.test(text)) return 'ticked';
+  var boxes = (String(text).match(/☐/g) || []).length;
+  if (boxes !== AGREEMENT_LINES.length) return 'boxes:' + boxes;
+  for (var i = 0; i < AGREEMENT_LINES.length; i++) {
+    var k = AGREEMENT_LINES[i].key;
+    if (!/^\d{2}:\d{2}$/.test(String(fields[k + '.in'])) || !/^\d{2}:\d{2}$/.test(String(fields[k + '.out']))) return 'hours:' + k;
+  }
+  return '';
+}
+
+/** What the copy prints, as one hash: the template and its last edit, the hours, the signature name, the code. */
+function agreementReviewFingerprint_() {
+  var c = agreementConfig_();
+  var edited = DriveApp.getFileById(c.templateId).getLastUpdated();
+  var parts = [c.templateId, edited ? edited.getTime() : '', JSON.stringify(agreementRulesHours_()), c.signatureName, String(CONFIG.commit || '')];
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, parts.join('|'), Utilities.Charset.UTF_8));
+}
+
+/**
+ * The stored review file kept fine: a trashed one restored, its link sharing reset. Returns
+ * { reviewId } for a file that is there, { reviewId: '', had } when there is none (never stored, or
+ * Drive answers 404), and throws on any other error, so a passing error never makes a new link.
+ */
+function agreementReviewFile_() {
+  var reviewId = PropertiesService.getScriptProperties().getProperty(AGREEMENT_REVIEW_ID) || '';
+  if (!reviewId) return { reviewId: '', had: false };
+  var res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(reviewId) + '?fields=trashed', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  var code = res.getResponseCode();
+  if (code === 404) return { reviewId: '', had: true };
+  if (code >= 300) throw new Error('drive ' + code);
+  var file = DriveApp.getFileById(reviewId);
+  if (JSON.parse(res.getContentText() || '{}').trashed) file.setTrashed(false);
+  if (file.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK || file.getSharingPermission() !== DriveApp.Permission.VIEW) {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  }
+  return { reviewId: reviewId };
+}
+
+function agreementReviewLink_(reviewId) {
+  return 'https://drive.google.com/file/d/' + reviewId + '/view';
+}
+
+/**
+ * Keeps the public review copy current: the file kept fine on every run; the PDF built and uploaded into
+ * the same file only when it is new, the fingerprint changed, or `force` (the owner's editor run). Never
+ * throws. The owner hears once when it starts failing, once when it works again, and of every new link.
+ */
+function agreementReviewCopy_(force) {
+  var c = agreementConfig_();
+  if (!c.templateId || !c.folderId) return null;
+  var props = PropertiesService.getScriptProperties();
+  var last = {};
+  try {
+    last = JSON.parse(props.getProperty(AGREEMENT_REVIEW_LAST) || '{}') || {};
+  } catch (e) {
+    last = {};
+  }
+  try {
+    var kept = agreementReviewFile_();
+    // Computed before the template is copied: an edit during the build is seen on the next run.
+    var fp = agreementReviewFingerprint_();
+    var reviewId = kept.reviewId;
+    if (!force && reviewId && props.getProperty(AGREEMENT_REVIEW_FP) === fp) {
+      agreementReviewResult_(props, last, true, '');
+      return { ok: true, built: false, link: agreementReviewLink_(reviewId) };
+    }
+    var pdf = agreementFill_(agreementReviewFields_(), AGREEMENT_REVIEW_DOC, { review: true });
+    var created = false;
+    if (!reviewId) {
+      var file = DriveApp.createFile(pdf).setName(AGREEMENT_REVIEW_NAME);
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      reviewId = file.getId();
+      props.setProperty(AGREEMENT_REVIEW_ID, reviewId);
+      created = true;
+    } else {
+      var res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(reviewId) + '?uploadType=media', {
+        method: 'patch',
+        contentType: 'application/pdf',
+        payload: pdf.getBytes(),
+        headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+        muteHttpExceptions: true,
+      });
+      if (res.getResponseCode() >= 300) throw new Error('upload ' + res.getResponseCode());
+    }
+    props.setProperty(AGREEMENT_REVIEW_FP, fp);
+    var link = agreementReviewLink_(reviewId);
+    logEvent_('agreement.review_copy', created ? { ok: true, built: true, created: true, link: link } : { ok: true, built: true }, 'system');
+    if (created) agreementAlert_('העותק הציבורי של ההסכם (לעיון) ' + (kept.had ? 'נוצר מחדש עם קישור חדש. יש לעדכן את הקישור באתר: ' : 'נוצר. הקישור: ') + link);
+    agreementReviewResult_(props, last, true, new Date().toISOString());
+    return { ok: true, built: true, created: created, link: link };
+  } catch (err) {
+    var why = agreementReviewWhy_(err);
+    console.error('agreement review copy failed', err);
+    logEvent_('agreement.review_copy', { ok: false, why: why, goodAt: String(last.goodAt || '') }, 'system');
+    agreementReviewResult_(props, last, false, '', why);
+    return { ok: false, why: why };
+  }
+}
+
+/** Why the copy failed: one of its own codes as is (they hold no personal data), else the log's filtered name. */
+function agreementReviewWhy_(err) {
+  var text = String(err && err.message ? err.message : err || '');
+  if (/^(drive|upload) \d{3}$/.test(text) || /^(placeholder_left:\[\[[a-z_.]+\]\]|tags|ticked|boxes:\d+|hours:[a-z_]+)$/.test(text)) return text;
+  return logMessage_(err);
+}
+
+/** Records the run's result; tells the owner when it turns from ok (or never run) to failed, and back. */
+function agreementReviewResult_(props, last, ok, goodAt, why) {
+  var wasOk = last.ok !== false;
+  try {
+    props.setProperty(AGREEMENT_REVIEW_LAST, JSON.stringify({ ok: ok, goodAt: goodAt || last.goodAt || '' }));
+  } catch (e) {
+    console.error('review copy result not saved', e);
+  }
+  if (wasOk && !ok) agreementAlert_('העותק הציבורי של ההסכם (לעיון) לא עודכן: ' + why + '. העדכון האחרון שהצליח: ' + (last.goodAt || 'אין') + '. ננסה שוב בעוד 6 שעות.');
+  if (!wasOk && ok) agreementAlert_('העותק הציבורי של ההסכם (לעיון) מתעדכן שוב.');
+}
+
+/** Run from the Apps Script editor as the owner: rebuilds the public review copy now and returns its link. */
+function agreementReviewCopyNow() {
+  if (Session.getActiveUser().getEmail() !== CONFIG.ownerEmail) {
+    throw new Error('Run this from the Apps Script editor, signed in as ' + CONFIG.ownerEmail);
+  }
+  var r = agreementReviewCopy_(true);
+  console.log(JSON.stringify(r));
+  return r;
 }
