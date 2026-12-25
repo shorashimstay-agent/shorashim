@@ -1209,7 +1209,7 @@ function testAgreement_(body) {
 // ---------------------------------------------------------------------------
 // The reconcile: the safety net under the webhook. SignWell retries what it counts as failed
 // deliveries (all of ours: the web app answers with a 302) and may switch a failing callback URL off.
-// So every AGREEMENT_RECONCILE_MS, from the existing timer (onSnapshotTimer, no new trigger), the
+// So every AGREEMENT_RECONCILE_MS, from the existing hourly trigger (onPricesBackstop, no new trigger), the
 // open agreements are read from SignWell and applied through the webhook's own code (agreementApply_),
 // queued signed copies are saved and queued deletes retried. A disabled callback then costs latency,
 // not data.
@@ -1219,7 +1219,7 @@ var AGREEMENT_RECONCILE_MS = 6 * 3600 * 1000;
 var AGREEMENT_RECONCILE_BUDGET_MS = 60000;
 var AGREEMENT_RECONCILE_STATES = ['sending', 'waiting', 'viewed', 'completing', 'signed_pdf_pending'];
 
-/** Called by onSnapshotTimer: one property read unless a reconcile is due. Never throws. */
+/** Called hourly by onPricesBackstop: one property read unless a reconcile is due. Never throws. */
 function agreementReconcileDue_(now) {
   now = now || Date.now();
   if (!signwellConfigured_()) return null;
