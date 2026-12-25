@@ -1451,9 +1451,10 @@ function agreementReviewFields_() {
 function agreementReviewMarks_(body) {
   body.replaceText('\\[\\[signature\\]\\]', '');
   body.replaceText('\\{\\{signature:1:y\\}\\}', '');
+  // The title's font (Text holds it, not Paragraph), read before the notice goes in above it.
   var font = '';
   try {
-    font = body.getChild(0).asParagraph().getFontFamily() || '';
+    font = body.getChild(0).asParagraph().editAsText().getFontFamily(0) || '';
   } catch (e) {
     font = '';
   }
@@ -1541,10 +1542,11 @@ function agreementReviewCopy_(force) {
     var created = false;
     if (!reviewId) {
       var file = DriveApp.createFile(pdf).setName(AGREEMENT_REVIEW_NAME);
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
       reviewId = file.getId();
+      // Stored first: if the sharing fails, the next run shares this file instead of making another.
       props.setProperty(AGREEMENT_REVIEW_ID, reviewId);
       created = true;
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     } else {
       var res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(reviewId) + '?uploadType=media', {
         method: 'patch',
@@ -1557,7 +1559,7 @@ function agreementReviewCopy_(force) {
     }
     props.setProperty(AGREEMENT_REVIEW_FP, fp);
     var link = agreementReviewLink_(reviewId);
-    logEvent_('agreement.review_copy', created ? { ok: true, built: true, created: true, link: link } : { ok: true, built: true }, 'system');
+    logEvent_('agreement.review_copy', created ? { ok: true, result: 'created', link: link } : { ok: true, result: 'built' }, 'system');
     if (created) agreementAlert_('העותק הציבורי של ההסכם (לעיון) ' + (kept.had ? 'נוצר מחדש עם קישור חדש. יש לעדכן את הקישור באתר: ' : 'נוצר. הקישור: ') + link);
     agreementReviewResult_(props, last, true, new Date().toISOString());
     return { ok: true, built: true, created: created, link: link };
