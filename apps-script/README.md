@@ -12,6 +12,17 @@ A Google Apps Script web app in the `shorashimstay@gmail.com` account. It powers
 
 Each booking is an all-day event from the check-in date to the check-out date. Google Calendar's own end date is exclusive, so an event on 20–23 September blocks the nights of the 20th, 21st and 22nd. A timed event (for example a repair from 09:00 to 17:00) occupies its times, with cleaning after it.
 
+### Outgoing calendars: our taken nights, for outside sites
+
+An outside site that lists Shorashim gets its own calendar, never one of the three above. The first is **שורשים – ייצוא CheckIn**, for checkin-il.com (`src/ChannelExport.js`, config key `exports.checkin`; empty means off).
+
+- **What it holds:** the same `blocked` nights the website shows as taken, from today to 365 days ahead. Consecutive nights are one all-day event titled `Blocked`. No guest details, ever.
+- **The link:** the calendar is shared publicly as busy/free only, so the site reads `https://calendar.google.com/calendar/ical/<calendar ID>/public/basic.ics`, where every event shows as "Busy". Google and the outside site each refresh on their own schedule, so a change can take hours to show there.
+- **When it updates:** on every rebuild of the availability snapshot. A failed, skipped or interrupted export stays marked as due, and the timer runs it again on its own. If one stays due for 2 hours, the owner gets one email. Signed `diag` shows the state under `exports`.
+- **Safety:** only events the script tagged are ever changed, missing nights are added before extra ones are removed, and the script refuses a calendar ID that is one of the three above.
+- **One way only:** the site's own bookings do not reach us. Enter each one in the owner console when you approve it, and cancel it there too.
+- **To stop:** remove the calendar's public sharing (Google may take up to 4 hours) and ask the site to remove the link. Emptying the config key alone leaves the calendar frozen as it was.
+
 ### What clashes: footprints, not nights
 
 Availability is worked out in time. Every stay has a **footprint** (`stayFootprint` in `shared/rules.js`): its **guest span**, when its guests are in the house (`staySpan`, from the one hours table `STAY_HOURS`, read by `stayHours`), and the **closed zones** around it, in which no guest may be. Two stays clash when a guest span of one overlaps the other's guest span or one of its closed zones; closed zones may overlap each other. The hours are the owner's and Saray's of 16–17.12.2026 (ClickUp `z8r3feb5cv`):

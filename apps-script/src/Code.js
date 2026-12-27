@@ -175,6 +175,7 @@ function diagnose_(pricesVersion) {
     lock.releaseLock();
   }
   out.eventLog = eventLogStatus_();
+  out.exports = exportStatus_();
   out.triggers = ScriptApp.getProjectTriggers().map(function (tr) {
     return tr.getHandlerFunction() + ':' + tr.getEventType();
   });
@@ -233,8 +234,13 @@ function invalidateAvailability_() {
 
 var CALENDAR_EVENTS_FIELDS = 'items(id,iCalUID,summary,created,start,end,extendedProperties,attendees(email),recurringEventId),nextPageToken';
 
+/** The calendar a key names: bookings, requests or channels, or an outgoing one as 'export:checkin' (ChannelExport.js). */
+function calendarId_(key) {
+  return key.indexOf('export:') === 0 ? CONFIG.exports[key.slice(7)] : CONFIG.calendars[key];
+}
+
 function calendarRequest_(key, method, path, query, payload) {
-  var url = 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(CONFIG.calendars[key]) + '/events' + (path || '');
+  var url = 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(calendarId_(key)) + '/events' + (path || '');
   var params = Object.keys(query || {}).map(function (name) {
     return encodeURIComponent(name) + '=' + encodeURIComponent(query[name]);
   });
@@ -656,6 +662,8 @@ function refreshAvailabilitySnapshot_() {
  */
 function refreshMirrors_(why) {
   var asked = Date.now();
+  // The outside sites' calendars wait for this rebuild, even if it is skipped or dies (ChannelExport.js).
+  markExportsDue_();
   var mutex = acquireRefreshMutex_(30000);
   if (!mutex) {
     console.error('mirror refresh skipped: another one is still running');
@@ -674,6 +682,8 @@ function refreshMirrors_(why) {
       ok = false;
       console.error('snapshot refresh failed', err);
     }
+    // Without availability the outside sites' calendars stay as they are, still due.
+    if (data) runExports_(data);
     try {
       syncAdminSheet_();
     } catch (err) {
@@ -834,11 +844,13 @@ function onSnapshotTimer() {
     if (!reason) {
       stampSnapshot_();
       markMirrorsChecked_();
+      retryExports_();
       return;
     }
     console.log('rebuilding: ' + reason);
     if (refreshMirrors_(reason)) markMirrorsChecked_();
   } finally {
+    exportsOverdue_();
     // The change history first (it never throws), then the event log, last so a slow Firestore can
     // never delay the rebuild; neither stops the other.
     flushHistory_();

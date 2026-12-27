@@ -11,6 +11,7 @@ import {
   MAX_ALTERNATIVES,
   PRICE_KEYS,
   blockedNights,
+  nightRanges,
   cancellationFee,
   checkPrices,
   conflictingNights,
@@ -725,4 +726,17 @@ test('validateRequest returns the campaign tag outside the request', async () =>
   assert.equal(r.value.campaign, undefined);
   const plain = validateRequest({ stayType: 'couple', checkIn: '2030-03-04', checkOut: '2030-03-06', adults: 2, name: 'בדיקה', phone: '0501234567' }, '2030-01-01', null);
   assert.equal(plain.campaign, null);
+});
+
+test('nightRanges: consecutive nights become one range with an exclusive end, across months and years', () => {
+  assert.deepEqual(nightRanges([]), []);
+  assert.deepEqual(nightRanges(['2026-10-05']), [{ start: '2026-10-05', end: '2026-10-06' }]);
+  assert.deepEqual(nightRanges(['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-03']), [
+    { start: '2026-12-30', end: '2027-01-02' },
+    { start: '2027-01-03', end: '2027-01-04' },
+  ]);
+  // Any order, repeats, and the nights the clocks change.
+  const nights = ['2027-03-27', '2027-03-26', '2027-03-25', '2027-03-26'];
+  assert.deepEqual(nightRanges(nights), [{ start: '2027-03-25', end: '2027-03-28' }]);
+  assert.equal(nights[0], '2027-03-27', 'the input is not reordered');
 });

@@ -85,6 +85,8 @@ CONFIG_KEYS = (
     "botStatusSecret", "botBridgeSecret", "signwell", "agreement",
     # The ground-truth folder's daily check (src/GtCheck.js): dark until both folder IDs are set.
     "gtFolderId", "gtGuestFolderId", "gtMapUrl",
+    # The outgoing channel calendars, name -> calendar ID (src/ChannelExport.js): off while empty.
+    "exports",
 )
 
 

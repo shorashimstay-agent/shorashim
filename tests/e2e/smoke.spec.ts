@@ -1,7 +1,9 @@
 // Read-only checks of the live site and production backend (tests/e2e/PLAN.md §5). Writes nothing.
 import { expect, test } from '@playwright/test';
-import { snapshot, timingPresence, webApp } from './lib/backend';
-import { pricesCsvUrl, production as cfg } from './lib/env';
+import { snapshot, timingPresence, waitFor, webApp } from './lib/backend';
+import { e2e, pricesCsvUrl, production as cfg } from './lib/env';
+import { exportEvents, exportNights, icsText } from './lib/exports';
+import { GoogleAccount } from './lib/google';
 import { recaptchaToken } from './lib/site';
 import { checkPriceList } from '../../shared/rules.js';
 import { parseCsv } from '../../src/lib/csv';
@@ -55,6 +57,26 @@ test('production availability, snapshot and triggers are healthy', async () => {
   expect(diag.eventLog).toMatchObject({ configured: true });
   expect(diag.eventLog.error).toBeUndefined();
   expect(diag.eventLog.backoffMs).toBeLessThanOrEqual(3600_000);
+});
+
+test('the CheckIn calendar holds exactly the nights the site shows as taken, and its link shows no details', async () => {
+  const calendar = cfg.exports?.checkin ?? '';
+  expect(calendar, 'booking-config.json needs exports.checkin').toBeTruthy();
+  const account = new GoogleAccount('production', e2e.productionToken);
+  // A booking change made a moment ago reaches the calendar with the next rebuild.
+  await waitFor('the export calendar to match the availability', async () => {
+    const a = await api.availability();
+    const nights = exportNights(await exportEvents(calendar, a.from, account)).filter((n) => n >= a.from);
+    return JSON.stringify(nights) === JSON.stringify(a.blocked);
+  }, 120_000, 10_000);
+  for (const ev of await exportEvents(calendar, new Date().toISOString().slice(0, 10), account)) {
+    expect(ev.summary).toBe('Blocked');
+    expect(ev.description).toBeUndefined();
+  }
+  // Google serves the link late, so only what it can show is checked, not its nights.
+  const ics = await icsText(calendar);
+  expect(ics).toContain('BEGIN:VCALENDAR');
+  expect(ics).not.toMatch(/^(ATTENDEE|DESCRIPTION|ORGANIZER)/m);
 });
 
 test('the published price list is public, and the production web app prices from the same list', async ({ request }) => {

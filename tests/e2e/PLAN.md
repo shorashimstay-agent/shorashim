@@ -294,6 +294,13 @@ key and fill the buffer.
   the closing may log meanwhile, so the checks are on the `test.fill` events, not exact totals.
   Cleanup deletes the `test.fill` events.
 
+**X — Outgoing channel calendars** (`export.spec.ts`, `apps-script/src/ChannelExport.js`; staging's
+`exports.checkin` is בדיקות – ייצוא CheckIn)
+- X1: a pending request, a console hold and an approved stay, with a free night after each, reach the
+  export calendar as all-day events titled `Blocked` with no other text; the free nights stay out. The
+  public iCal link opens with no login and carries no guest detail (its nights are not checked: Google
+  serves it late). Declining, reopening and cancelling remove the nights.
+
 **T — The ground-truth folder's daily check** (`gtcheck.spec.ts`, `apps-script/src/GtCheck.js`). The
 staging config's `gtFolderId` and `gtGuestFolderId` point at a fixture folder of the staging account (no
 `gtMapUrl`: staging compares with its deployed registry). Before the test, the folder's four guest-facing
@@ -321,6 +328,8 @@ answers `busy` while the daily trigger holds the lease, and the spec retries) an
 - Signed `diag` lists all the production triggers, reports MailApp authorised with mail left today (`mailQuota` > 0; an exhausted quota fails) and
   `testHooks` off. Nothing is sent.
 - Signed `diag` reports the event log as configured and not backing off (Firestore reachable).
+- The CheckIn export calendar holds exactly the nights `availability` calls blocked (read with the
+  production token, read-only), all titled `Blocked`, and its public link opens and shows no details.
 - The prices sheet's CSV is public and passes the checks, and signed `diag`, given its version,
   reports that same version: the site and the web app read the same prices.
 - `/admin` serves the console's login and points at the production web app; a console call with a

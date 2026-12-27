@@ -1206,6 +1206,22 @@ export function blockedNights(events, from, to) {
   return Object.keys(set).sort();
 }
 
+/**
+ * Nights merged into ranges of consecutive ones, [start, end) with the end exclusive, as an all-day
+ * calendar event keeps them: what the outgoing channel calendars hold.
+ * @param {string[]} nights @returns {{ start: string, end: string }[]}
+ */
+export function nightRanges(nights) {
+  var out = [];
+  nights.slice().sort().forEach(function (night) {
+    var last = out[out.length - 1];
+    if (last && night < last.end) return;
+    if (last && night === last.end) last.end = addDays(night, 1);
+    else out.push({ start: night, end: addDays(night, 1) });
+  });
+  return out;
+}
+
 /** @param {string[]} blocked @param {string} start @param {string} end @returns {string[]} */
 export function conflictingNights(blocked, start, end) {
   var set = {};

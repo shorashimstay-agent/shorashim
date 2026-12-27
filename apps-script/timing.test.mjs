@@ -87,7 +87,7 @@ function load(testHooks, { scriptLock, userLock } = {}) {
     },
   });
   vm.runInContext(fs.readFileSync(path.join(here, '../shared/rules.js'), 'utf8').replace(/^export /gm, ''), ctx);
-  for (const f of ['Timing.js', 'Code.js', 'EventLog.js', 'Mail.js', 'History.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
+  for (const f of ['Timing.js', 'Code.js', 'EventLog.js', 'Mail.js', 'History.js', 'ChannelExport.js']) vm.runInContext(fs.readFileSync(path.join(here, 'src', f), 'utf8'), ctx);
   ctx.logEvent_ = () => {};
   ctx.countLogNoise_ = () => {};
   // Prices.js's signed actions are not loaded here: none of these calls is one.
