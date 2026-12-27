@@ -329,7 +329,8 @@ answers `busy` while the daily trigger holds the lease, and the spec retries) an
   `testHooks` off. Nothing is sent.
 - Signed `diag` reports the event log as configured and not backing off (Firestore reachable).
 - The CheckIn export calendar holds exactly the nights `availability` calls blocked (read with the
-  production token, read-only), all titled `Blocked`, and its public link opens and shows no details.
+  production token, read-only), all titled `Blocked`, and its public link opens and shows only "Busy". A hold that
+  ran out or midnight passing in the last 10 minutes can fail it once, until the next rebuild: rerun.
 - The prices sheet's CSV is public and passes the checks, and signed `diag`, given its version,
   reports that same version: the site and the web app read the same prices.
 - `/admin` serves the console's login and points at the production web app; a console call with a

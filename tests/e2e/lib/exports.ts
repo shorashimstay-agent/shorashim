@@ -24,3 +24,17 @@ export async function icsText(calendarId: string): Promise<string> {
   if (!res.ok) throw new Error(`the export link answered ${res.status}`);
   return res.text();
 }
+
+/**
+ * The lines of the link that say more than "busy on these dates" ([] when none): any event title but
+ * Busy, any description, place or organizer, and any address but the calendar's own (Google names the
+ * calendar itself as each event's attendee).
+ */
+export function icsDetails(text: string, calendarId: string): string[] {
+  const lines = text.replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
+  return lines.filter((line) => {
+    if (/^SUMMARY[;:]/.test(line)) return line !== 'SUMMARY:Busy';
+    if (/^ATTENDEE[;:]/.test(line)) return !line.endsWith(`mailto:${calendarId}`);
+    return /^(DESCRIPTION|LOCATION|ORGANIZER|COMMENT|CONTACT|URL)[;:]/.test(line);
+  });
+}

@@ -92,7 +92,7 @@ function logClass_(type) {
 
 // The starts of error messages that are kept (with an HTTP status after them, if any), and phrases
 // from Google's own errors worth keeping. The rest of an error's text is never stored.
-var LOG_ERROR_PREFIXES = ['Calendar API', 'Exception', 'event log token', 'Request failed', 'Service', 'Address unavailable'];
+var LOG_ERROR_PREFIXES = ['Calendar API', 'Exception', 'event log token', 'Request failed', 'Service', 'Address unavailable', 'export refused', 'export stopped'];
 var LOG_ERROR_PHRASES = ['too many times', 'timed out', 'timeout', 'quota', 'unavailable', 'rate limit', 'Lock'];
 
 /**

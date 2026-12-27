@@ -158,11 +158,12 @@ test('an interrupted run and a skipped rebuild both leave the export due', () =>
   h.ctx.refreshMirrors_('queued');
   h.blocked = ['2027-03-01'];
   const runExports = h.ctx.runExports_;
-  // Killed by Google part-way: no code after it runs, not even a catch.
+  // Killed by Google part-way: the export's own failure handling never runs.
   h.ctx.runExports_ = () => {
     throw new Error('killed');
   };
-  assert.throws(() => h.ctx.refreshMirrors_('queued'), /killed/);
+  h.ctx.refreshMirrors_('queued');
+  assert.ok(h.state().dueSince, 'marked before the export began');
   h.ctx.runExports_ = runExports;
   h.timer();
   assert.deepEqual(h.spans(), ['2027-03-01/2027-03-02']);
@@ -187,6 +188,40 @@ test('when the availability cannot be read the calendar stays as it is, and the 
   h.timer();
   assert.deepEqual(h.calls, []);
   assert.equal(h.events.length, 2);
+  assert.ok(h.state().dueSince);
+});
+
+test('a Sheets outage does not hold the export back: not a failed snapshot write, nor a failed stamp', () => {
+  const h = load();
+  h.ctx.refreshMirrors_('queued');
+  h.blocked = ['2027-04-01'];
+  h.ctx.refreshAvailabilitySnapshot_ = () => {
+    throw new Error('Service Spreadsheets failed');
+  };
+  assert.ok(!h.ctx.refreshMirrors_('queued'), 'the rebuild itself still counts as failed');
+  assert.deepEqual(h.spans(), ['2027-04-01/2027-04-02']);
+  assert.equal(h.state().dueSince, undefined);
+
+  h.ctx.markExportsDue_();
+  h.blocked = ['2027-04-05'];
+  h.ctx.stampSnapshot_ = () => {
+    throw new Error('Service Spreadsheets failed');
+  };
+  assert.throws(() => h.timer(), /Spreadsheets/);
+  assert.deepEqual(h.spans(), ['2027-04-05/2027-04-06']);
+});
+
+test('a run that lost the mutex removes nothing and stays due', () => {
+  const h = load();
+  h.ctx.refreshMirrors_('queued');
+  h.blocked = ['2027-01-12', '2027-01-13'];
+  // Another run takes the mutex while this one lists the calendar.
+  h.fail = (method) => {
+    if (method === 'get') h.cache.set('mirrorRefreshRunning', 'someone-else');
+  };
+  h.ctx.refreshMirrors_('queued');
+  assert.equal(h.events.length, 2);
+  assert.match(h.state().error, /export stopped/);
   assert.ok(h.state().dueSince);
 });
 
@@ -230,6 +265,7 @@ test('it refuses to write to the bookings, requests, channels or owner calendar'
     assert.equal(h.ctx.refreshMirrors_('queued'), true);
     assert.deepEqual(h.calls, [], id);
     assert.ok(h.state().dueSince, id);
+    assert.match(h.ctx.exportStatus_().checkin.error, /export refused/);
   }
 });
 
