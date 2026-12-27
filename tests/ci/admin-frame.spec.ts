@@ -175,13 +175,13 @@ test('nothing to act on: no "דורש טיפול"', async ({ page }) => {
   await expect(page.locator('#attention')).not.toContainText('הבוט');
 });
 
-test('free nights show their price, past and taken ones don\'t; "+ טלפונית" starts choosing nights', async ({ page }) => {
+test('free nights show their price, past and taken ones don\'t; "+ טלפונית" starts a manual booking', async ({ page }) => {
   await fakeConsole(page, { healthy: true });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'הזמנות' }).click();
   await page.getByRole('button', { name: '+ טלפונית' }).click();
   await expect(page.locator('nav.tabs [data-tab="calendar"]')).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#select-bar')).toContainText('בחירת לילות');
+  await expect(page.locator('#block-panel')).toContainText('איזה מסלול?');
   for (const date of ['2026-12-23', '2026-12-24', '2026-12-30']) {
     const price = estimatePrice('couple', 1, 2, priceList, date)!;
     await expect(page.locator(`[data-date="${date}"] .pr`)).toHaveText(price.toLocaleString('en-US'));
@@ -193,7 +193,7 @@ test('free nights show their price, past and taken ones don\'t; "+ טלפוני�
   await expect(page.locator('[data-date="2026-12-27"] .who')).toHaveText('דנה?');
 });
 
-test('the chosen nights\' strip: the dates and the price, "הזמנה" opens a manual booking and "סגירה" a closing', async ({ page }) => {
+test('the chosen nights\' strip: the dates and the price, "המשך" opens a closing or a hold, never a booking', async ({ page }) => {
   await fakeConsole(page, { healthy: true });
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
@@ -208,12 +208,8 @@ test('the chosen nights\' strip: the dates and the price, "הזמנה" opens a m
   await expect(strip).toContainText(`זוגית ₪${estimatePrice('couple', 2, 2, priceList, '2026-12-23')!.toLocaleString('en-US')}`);
   await expect(page.locator('#select-bar'), 'the strip takes the bar\'s place').toBeEmpty();
   await axe(page);
-  await strip.getByRole('button', { name: 'הזמנה' }).click();
-  await expect(page.locator('#block-panel [data-choice="kind"][data-value="phone"]')).toHaveAttribute('aria-pressed', 'true');
-  await page.locator('[data-block="back"]').click();
-  await page.locator('[data-block="cancel"]').click();
-  await pick();
-  await strip.getByRole('button', { name: 'סגירה' }).click();
+  await strip.getByRole('button', { name: 'המשך' }).click();
+  await expect(page.locator('#block-panel [data-choice="kind"]')).toHaveCount(2);
   await expect(page.locator('#block-panel [data-choice="kind"][data-value="block"]')).toHaveAttribute('aria-pressed', 'true');
   await page.locator('[data-block="back"]').click();
   await page.locator('[data-block="cancel"]').click();
@@ -340,8 +336,12 @@ test('no tap zone reaches over a neighbouring control: request and decision rows
   await page.locator('[data-date="2026-12-23"]').click();
   await page.locator('[data-date="2026-12-25"]').click();
   expect(await overlaps(page), 'the strip').toEqual([]);
-  await page.locator('[data-block="continue-booking"]').click();
-  await expect(page.locator('#block-panel [data-choice="stayType"]').first()).toBeVisible();
+  await page.locator('[data-block="cancel"]').click();
+  await page.locator('#book-start').click();
+  expect(await overlaps(page), 'the packages').toEqual([]);
+  await page.locator('[data-choice="stayType"][data-value="bride_night_day"]').click();
+  await page.locator('[data-date="2026-12-24"]').click();
+  await expect(page.locator('#bf-plan')).toBeVisible();
   expect(await overlaps(page), 'the manual booking form').toEqual([]);
   await page.locator('nav.tabs').getByRole('button', { name: 'בוט' }).click();
   expect(await overlaps(page), 'the bot').toEqual([]);

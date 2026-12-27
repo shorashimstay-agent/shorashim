@@ -494,6 +494,21 @@ test('the nights a guest stays, apart from the nights the event keeps', () => {
   assert.equal(isRealDate('2026-02-28'), true);
 });
 
+test('over a year of wedding dates the console and the website accept the same bride packages, on the same nights', () => {
+  const today = '2026-09-15';
+  const guest = { name: 'דנה', phone: '0501234567', adults: 2 };
+  for (let i = 0; i <= 367; i++) {
+    const wedding = addDays(today, i);
+    for (const stayType of DAY_PARTICIPANT_TYPES) {
+      const site = validateRequest({ ...guest, stayType, checkIn: wedding }, today);
+      const range = stayRange(stayType, wedding, '');
+      const console_ = validateBlock({ ...guest, kind: 'phone', stayType, ...range, weddingDate: wedding }, today);
+      assert.equal(console_.ok, site.ok, `${stayType} ${wedding}`);
+      if (site.ok) assert.deepEqual([console_.value.start, console_.value.end], [site.value.start, site.value.end]);
+    }
+  }
+});
+
 test('a phone booking of a bride package is entered over the night before and the wedding night', () => {
   const phone = { kind: 'phone', name: 'דנה', phone: '0501234567', adults: 2 };
   assert.equal(validateBlock({ ...phone, stayType: 'bride_night_day', start: '2026-11-20', end: '2026-11-22' }, '2026-09-15').ok, true);

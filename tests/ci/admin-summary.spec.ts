@@ -153,7 +153,8 @@ test('a phone booking sends the summary flag only while the box is ticked and th
   const calls = await fakeConsole(page);
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
-  await page.locator('#block-start').click();
+  await page.locator('#book-start').click();
+  await page.locator('[data-choice="stayType"][data-value="couple"]').click();
   const day = async (date: string) => {
     const cell = page.locator(`[data-date="${date}"]`);
     for (let i = 0; i < 14 && !(await cell.count()); i++) await page.getByRole('button', { name: 'החודש הבא' }).click();
@@ -161,8 +162,6 @@ test('a phone booking sends the summary flag only while the box is ticked and th
   };
   await (await day('2026-12-20')).click();
   await (await day('2026-12-21')).click();
-  await page.locator('[data-block="continue"]').click();
-  await page.locator('[data-choice="kind"][data-value="phone"]').click();
   const box = page.getByLabel('לשלוח לאורח סיכום הזמנה במייל (כשיש מייל)');
   await expect(box).toBeChecked();
   await page.locator('#bf-name').fill('טל בדיקה');
@@ -178,14 +177,13 @@ test('a phone booking sends the summary flag only while the box is ticked and th
 async function phoneForm(page: Page, from: string, to: string) {
   await page.goto('/admin/');
   await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
-  await page.locator('#block-start').click();
+  await page.locator('#book-start').click();
+  await page.locator('[data-choice="stayType"][data-value="couple"]').click();
   for (const date of [from, to]) {
     const cell = page.locator(`[data-date="${date}"]`);
     for (let i = 0; i < 14 && !(await cell.count()); i++) await page.getByRole('button', { name: 'החודש הבא' }).click();
     await cell.click();
   }
-  await page.locator('[data-block="continue"]').click();
-  await page.locator('[data-choice="kind"][data-value="phone"]').click();
   await page.locator('#bf-name').fill('טל בדיקה');
   await page.locator('#bf-phone').fill('0501111111');
 }
@@ -617,7 +615,6 @@ test('manual creation: the origin, a discount on the list\'s quote, the number; 
   const calls = await fakeConsole(page, { block: { ok: true, result: 'booked', kind: 'phone', id: 'ph-2', ref: '1020', start: '2026-12-20', end: '2026-12-22', nights: 2, snapshot: true, invited: false, whatsapp: 'https://wa.me/972501111111?text=x' } });
   await phoneForm(page, '2026-12-20', '2026-12-22');
   const panel = page.locator('#block-panel');
-  await expect(panel.locator('[data-choice="kind"][data-value="phone"]')).toContainText('הזמנה ידנית');
   await panel.locator('[data-choice="origin"][data-value="whatsapp"]').click();
   await panel.getByLabel('פרט קצר על המקור (לא חובה, פנימי)').fill('קבוצת כלות');
   // Sunday and Monday nights: 1,050 each on the list.
@@ -854,11 +851,8 @@ test('the manual booking form keeps a wrongly typed discount through a kind swit
   await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
   await expect(page.locator('#bf-discountPct-err')).toContainText('מספר שלם בלבד');
   await expect(disc()).toHaveValue('1,500');
-  await page.locator('[data-choice="kind"][data-value="hold"]').click();
-  await page.locator('[data-choice="kind"][data-value="phone"]').click();
-  await expect(disc(), 'a kind switch keeps it').toHaveValue('1,500');
   await page.locator('[data-block="back"]').click();
-  await page.locator('[data-block="continue"]').click();
+  await page.locator('[data-block="details"]').click();
   await expect(disc(), 'going back keeps it').toHaveValue('1,500');
   await page.getByRole('button', { name: 'שמירת ההזמנה' }).click();
   await expect(page.locator('#bf-discountPct-err')).toContainText('מספר שלם בלבד');

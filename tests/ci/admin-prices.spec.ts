@@ -476,7 +476,7 @@ test('a stale availability answer for an earlier package choice is dropped', asy
   await expect(page.locator('#pc-avail'), 'the late answer for the 10th does not overwrite the 20th').toHaveText('התאריך פנוי');
 });
 
-test('a combined request shows its wedding date and two nights; over held nights, the phone booking offers only the packages arriving that morning', async ({ page }) => {
+test('a combined request shows its wedding date and two nights', async ({ page }) => {
   const D = '2026-12-10';
   const request = {
     id: 'req-combined', ref: 'SH-CI001', holding: true, holdUntil: new Date(Date.now() + 20 * 3600000).toISOString(), stayType: 'bride_combined',
@@ -492,34 +492,6 @@ test('a combined request shows its wedding date and two nights; over held nights
   await expect(card).toContainText('2 לילות');
   await expect(card).toContainText('5 משתתפי יום');
   await expect(card).toContainText('לילה לפני + יום התארגנות + ליל כלולות');
-  // Over the nights it holds, the console offers a phone booking of a bride package arriving on the
-  // wedding morning (a prep day may follow another); every package arriving at 15:00 the day before
-  // takes the held night.
-  await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
-  await page.locator('#block-start').click();
-  const day = async (date: string) => {
-    const cell = page.locator(`[data-date="${date}"]`);
-    for (let i = 0; i < 14 && !(await cell.count()); i++) await page.getByRole('button', { name: 'החודש הבא' }).click();
-    return cell;
-  };
-  await (await day('2026-12-09')).click();
-  await (await day('2026-12-11')).click();
-  await page.locator('[data-block="continue-phone"]').click();
-  await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_day"]')).toBeVisible();
-  await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_day"]'), 'the first that fits is chosen').toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_day_wedding_night"]')).toBeVisible();
-  for (const type of ['bride_night_day', 'bride_combined', 'couple', 'bride_friday', 'bride_friday_wedding_night']) {
-    await expect(page.locator(`#block-panel [data-choice="stayType"][data-value="${type}"]`), `${type} can't fit over a held night`).toHaveCount(0);
-  }
-  // The ordinary phone booking, over free nights, does offer it.
-  await page.locator('[data-block="back"]').click();
-  await page.locator('[data-block="cancel"]').click();
-  await page.locator('#block-start').click();
-  await (await day('2026-12-20')).click();
-  await (await day('2026-12-22')).click();
-  await page.locator('[data-block="continue"]').click();
-  await page.locator('#block-panel [data-choice="kind"]', { hasText: 'הזמנה ידנית' }).click();
-  await expect(page.locator('#block-panel [data-choice="stayType"][data-value="bride_combined"]')).toBeVisible();
 });
 
 // P2: the Friday packages in the console (ClickUp z8r3feb5cv).
@@ -554,39 +526,6 @@ test('the base prices say which rows also price a Friday package', async ({ page
   await expect(page.locator('#pb-bride_night_day-friday')).toHaveText('מתמחר גם את מסלול שישי');
   await expect(page.locator('#pb-bride_combined-friday')).toHaveText('מתמחר גם את מסלול שישי');
   await expect(page.locator('[id$="-friday"]')).toHaveCount(2);
-});
-
-test('the manual booking offers the Friday packages only for a Friday wedding; over a held Friday it says none fits', async ({ page }) => {
-  const held = {
-    id: 'req-thu', ref: 'SH-CI002', holding: true, holdUntil: new Date(Date.now() + 20 * 3600000).toISOString(), stayType: 'couple',
-    stayLabel: 'אירוח זוגי בוטיק', checkIn: '2026-12-10', checkOut: '2026-12-11', start: '2026-12-10', end: '2026-12-11', nights: 1,
-    held: ['2026-12-10'], adults: 2, participants: 0, name: 'זוג בדיקה', phone: '0501234567', email: '', notes: '', estimate: 1200, conflicts: [],
-  };
-  await fakeConsole(page, { base: WITH_COMBINED, requests: [held] });
-  await page.goto('/admin/');
-  await page.locator('nav.tabs').getByRole('button', { name: 'יומן' }).click();
-  const day = async (date: string) => {
-    const cell = page.locator(`[data-date="${date}"]`);
-    for (let i = 0; i < 14 && !(await cell.count()); i++) await page.getByRole('button', { name: 'החודש הבא' }).click();
-    return cell;
-  };
-  const choices = () => page.locator('#block-panel [data-choice="stayType"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-value')));
-  // Free nights for a Friday wedding (11.12.2026): the couple stay, the wedding night and the Friday packages.
-  await page.locator('#block-start').click();
-  await (await day('2026-12-17')).click();
-  await (await day('2026-12-19')).click();
-  await page.locator('[data-block="continue"]').click();
-  await page.locator('#block-panel [data-choice="kind"]', { hasText: 'הזמנה ידנית' }).click();
-  expect(await choices(), 'a Friday wedding (18.12.2026): the Friday packages only').toEqual(['couple', 'wedding_night', 'bride_friday', 'bride_friday_wedding_night']);
-  await page.locator('[data-block="back"]').click();
-  await page.locator('[data-block="cancel"]').click();
-  // Over the held Thursday night, for a Friday wedding: nothing arriving that morning can be booked on a Friday.
-  await page.locator('#block-start').click();
-  await (await day('2026-12-10')).click();
-  await (await day('2026-12-12')).click();
-  await page.locator('[data-block="continue-phone"]').click();
-  await expect(page.locator('#bf-stay-none')).toHaveText('אין מסלול כלה פנוי בתאריך הזה.');
-  expect(await choices()).toEqual([]);
 });
 
 test('the base prices\' short labels carry their full names for screen readers', async ({ page }) => {

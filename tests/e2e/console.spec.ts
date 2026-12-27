@@ -303,17 +303,8 @@ test('O10: closing dates in the console blocks them on the site at once, and reo
   // The chosen nights' strip: "סגירה" opens the form (as a closing; the kind can still change).
   await page.locator('[data-block="continue"]').click();
 
-  // The phone booking's suggested price is the site's own estimate, from the published list.
-  await page.locator('#block-panel [data-choice="kind"]', { hasText: 'הזמנה ידנית' }).click();
-  const cell = parseCsv(await (await page.request.get(pricesCsvUrl(cfg))).text())[0]?.[0];
-  const list = cell ? checkPriceList(JSON.parse(cell)) : null;
-  if (list && list.ok) {
-    const suggested = estimatePrice('couple', 3, 2, list.list, start)!;
-    await expect(page.locator('#block-panel')).toContainText(`מחושב: ₪${suggested.toLocaleString('en-US')}`);
-  }
-
-  // The form passes axe in each of its three forms.
-  for (const kind of ['הזמנה ידנית', 'שמירה זמנית', 'סגירה']) {
+  // The form passes axe as a hold and as a closing.
+  for (const kind of ['שמירה זמנית', 'סגירה']) {
     await page.locator('#block-panel [data-choice="kind"]', { hasText: kind }).click();
     const result = await new AxeBuilder({ page }).include('#screen-calendar').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice']).analyze();
     expect(result.violations.map((v) => `${kind}: ${v.id} ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`)).toEqual([]);
