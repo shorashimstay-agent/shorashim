@@ -23,6 +23,8 @@ export const WINDOWS = {
   'agreement.spec.ts': { offset: [20, 45], span: [0, 12] },
   // L1: base..base+1; L2: base+10.
   'eventlog.spec.ts': { offset: [60, 90], span: [0, 11] },
+  // X1: a pending request at base, a hold at base+2, a stay at base+4, a free night after each.
+  'export.spec.ts': { offset: [102, 103], span: [0, 6] },
   // early(0..3) = base-40..base-10 (O10–O13, each up to +9); slot(0..10) = base..base+50; O16's
   // wedding (slot 10 + 1, moved up to 4 days off a Friday or holiday eve, tests/e2e/lib/brideDates.js)
   // and its check two days later end by base+58.

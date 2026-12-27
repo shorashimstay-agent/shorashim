@@ -38,6 +38,8 @@ export interface BackendConfig {
   /** The ground-truth check's folders (apps-script/src/GtCheck.js); on staging, a fixture folder of the staging account. */
   gtFolderId?: string;
   gtGuestFolderId?: string;
+  /** The outgoing channel calendars, name to calendar ID (apps-script/src/ChannelExport.js). */
+  exports?: { checkin?: string };
 }
 
 interface E2EConfig {
@@ -46,6 +48,8 @@ interface E2EConfig {
   guestB: Guest;
   stagingConfig: string;
   productionConfig: string;
+  /** The production account's token: the smoke only reads the export calendar with it. */
+  productionToken: string;
 }
 
 function setting(key: string): string {
@@ -78,6 +82,7 @@ export const e2e: E2EConfig = {
   guestB: guest('E2E_GUEST_B'),
   stagingConfig: localFile('SHORASHIM_STAGING_CONFIG'),
   productionConfig: localFile('SHORASHIM_PROD_CONFIG'),
+  productionToken: localFile('SHORASHIM_PROD_TOKEN'),
 };
 export const staging = readJson<BackendConfig>(e2e.stagingConfig);
 export const production = readJson<BackendConfig>(e2e.productionConfig);
