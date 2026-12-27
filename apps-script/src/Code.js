@@ -683,12 +683,8 @@ function refreshMirrors_(why) {
       console.error('snapshot refresh failed', err);
     }
     // The outside sites' calendars need the calendars only, so a failed sheet write does not hold them
-    // back. When the calendars cannot be read either, they stay as they are, still due.
-    try {
-      runExports_(data || getAvailability_(), mutex);
-    } catch (err) {
-      console.error('no availability for the channel exports', err);
-    }
+    // back. When the calendars cannot be read either, they stay as they are, still due. It never throws.
+    runExports_(data, mutex);
     try {
       syncAdminSheet_();
     } catch (err) {

@@ -39,7 +39,13 @@ function load({ exports = { checkin: EXPORT_ID }, fail } = {}) {
         h.calls.push(method);
         const refused = h.fail?.(method, h);
         if (refused) return reply(refused, { error: 'גיא כהן 0521234567' });
-        if (method === 'get') return reply(200, { items: h.events });
+        if (method === 'get') {
+          // As Calendar does: events that end after timeMin, a page of two at a time.
+          const from = u.searchParams.get('timeMin');
+          const list = h.events.filter((ev) => new Date(`${ev.end.date}T00:00:00+02:00`) > new Date(from));
+          const at = Number(u.searchParams.get('pageToken') ?? 0);
+          return reply(200, { items: list.slice(at, at + 2), ...(at + 2 < list.length ? { nextPageToken: String(at + 2) } : {}) });
+        }
         if (method === 'post') {
           const ev = { id: `e${h.next++}`, ...JSON.parse(params.payload) };
           h.events.push(ev);
@@ -122,6 +128,24 @@ test('a double of a range is removed, and events without the tag are never touch
   assert.deepEqual(h.events.map((ev) => ev.id), ['e1', 'e2', 'manual']);
 });
 
+test('past events stay, every page is read, and an event already deleted is no failure', () => {
+  const h = load();
+  h.ctx.refreshMirrors_('queued');
+  h.events.unshift({ ...h.events[0], id: 'past', start: { date: '2027-01-02' }, end: { date: '2027-01-04' } });
+  h.blocked = ['2027-01-12', '2027-01-14', '2027-01-16', '2027-01-18', '2027-01-20'];
+  h.ctx.refreshMirrors_('queued');
+  const before = h.spans();
+  assert.equal(before.length, 6);
+  assert.ok(before.includes('2027-01-02/2027-01-04'));
+  h.calls = [];
+  h.ctx.refreshMirrors_('queued');
+  assert.deepEqual(h.calls, ['get', 'get', 'get'], 'all three pages, and nothing to change');
+  h.blocked = [];
+  h.fail = (method) => method === 'delete' && 410;
+  h.ctx.refreshMirrors_('queued');
+  assert.equal(h.state().dueSince, undefined);
+});
+
 test('the first run with a new calendar happens on the timer even when nothing changed, once', () => {
   const h = load();
   h.timer();
@@ -162,7 +186,7 @@ test('an interrupted run and a skipped rebuild both leave the export due', () =>
   h.ctx.runExports_ = () => {
     throw new Error('killed');
   };
-  h.ctx.refreshMirrors_('queued');
+  assert.throws(() => h.ctx.refreshMirrors_('queued'), /killed/);
   assert.ok(h.state().dueSince, 'marked before the export began');
   h.ctx.runExports_ = runExports;
   h.timer();
@@ -189,6 +213,9 @@ test('when the availability cannot be read the calendar stays as it is, and the 
   assert.deepEqual(h.calls, []);
   assert.equal(h.events.length, 2);
   assert.ok(h.state().dueSince);
+  // Why is recorded, once.
+  assert.match(h.ctx.exportStatus_().checkin.error, /Calendar API 500/);
+  assert.equal(h.logged.filter((e) => e.type === 'export.sync' && !e.ok).length, 1);
 });
 
 test('a Sheets outage does not hold the export back: not a failed snapshot write, nor a failed stamp', () => {
@@ -257,6 +284,30 @@ test('an email that fails to send is tried again on the next run', () => {
   h.ctx.sendMail_ = send;
   h.timer();
   assert.equal(h.mails.length, 1);
+});
+
+test('an export that ends while the alert is being sent is not undone by it, and a failure keeps the alert', () => {
+  const h = load();
+  h.ctx.refreshMirrors_('queued');
+  h.unreadable = true;
+  h.ctx.refreshMirrors_('queued');
+  const send = h.ctx.sendMail_;
+  h.ctx.sendMail_ = (o) => {
+    send(o);
+    h.unreadable = false;
+    h.ctx.runExports_(null, '');
+  };
+  h.timer(130);
+  assert.deepEqual(Object.keys(h.state()).sort(), ['okAt', 'okId']);
+  h.unreadable = true;
+  h.ctx.refreshMirrors_('queued');
+  h.ctx.sendMail_ = (o) => {
+    send(o);
+    h.ctx.runExports_(null, '');
+  };
+  h.timer(130);
+  h.timer(130);
+  assert.equal(h.mails.length, 2, 'one for each incident');
 });
 
 test('it refuses to write to the bookings, requests, channels or owner calendar', () => {

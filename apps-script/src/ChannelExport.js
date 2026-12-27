@@ -62,30 +62,47 @@ function exportIsDue_(target) {
 }
 
 /**
- * Writes the availability's blocked nights to every export calendar. Called holding the refresh mutex, whose token is `mutex`.
- * Each one's failure is recorded and leaves it due; it never throws, so the website's data is unaffected.
+ * Writes the availability's blocked nights to every export calendar. Called holding the refresh mutex,
+ * whose token is `mutex`. Without `data` it reads the availability itself. Each failure, a failed read
+ * included, is recorded and leaves the export due; it never throws, so the website's data is unaffected.
  */
 function runExports_(data, mutex) {
   try {
-    exportTargets_().forEach(function (target) {
-      var state = exportState_(target.key);
+    var targets = exportTargets_();
+    if (!targets.length) return;
+    var unreadable = null;
+    if (!data) {
       try {
+        data = getAvailability_();
+      } catch (err) {
+        unreadable = err;
+      }
+    }
+    targets.forEach(function (target) {
+      try {
+        if (unreadable) throw unreadable;
         var changed = syncExport_(target, data, mutex);
-        if (changed.inserted || changed.deleted || state.error) logEvent_('export.sync', { ok: true, where: target.key, counts: changed }, 'system');
+        if (changed.inserted || changed.deleted || exportState_(target.key).error) logEvent_('export.sync', { ok: true, where: target.key, counts: changed }, 'system');
         saveExportState_(target.key, { okAt: Date.now(), okId: target.id });
       } catch (err) {
-        console.error('channel export failed: ' + target.key, err);
-        var message = logMessage_(err);
-        // The same failure on every timer run is logged once.
-        if (state.error !== message) logEvent_('export.sync', { ok: false, where: target.key, error: message }, 'system');
-        state.error = message;
-        state.dueSince = state.dueSince || Date.now();
-        saveExportState_(target.key, state);
+        exportFailed_(target.key, err);
       }
     });
   } catch (err) {
     console.error('channel exports failed', err);
   }
+}
+
+/** Records a failure on the state as it is now (the alert may have been sent meanwhile); it stays due. */
+function exportFailed_(key, err) {
+  console.error('channel export failed: ' + key, err);
+  var state = exportState_(key);
+  var message = logMessage_(err);
+  // The same failure on every timer run is logged once.
+  if (state.error !== message) logEvent_('export.sync', { ok: false, where: key, error: message }, 'system');
+  state.error = message;
+  state.dueSince = state.dueSince || Date.now();
+  saveExportState_(key, state);
 }
 
 /**
@@ -168,7 +185,7 @@ function retryExports_() {
     var mutex = acquireRefreshMutex_(0);
     if (!mutex) return;
     try {
-      runExports_(getAvailability_(), mutex);
+      runExports_(null, mutex);
     } finally {
       releaseRefreshMutex_(mutex);
     }
@@ -191,8 +208,12 @@ function exportsOverdue_() {
           'עד שזה יתוקן, תאריכים תפוסים עלולים להיראות שם פנויים. לפני אישור הזמנה משם כדאי לבדוק ביומן שלנו.\n\n' + CONSOLE_URL,
         name: 'שורשים',
       });
-      state.alerted = true;
-      saveExportState_(target.key, state);
+      // An export may have finished or failed while the email went out: only this incident is marked.
+      var latest = exportState_(target.key);
+      if (latest.dueSince === state.dueSince) {
+        latest.alerted = true;
+        saveExportState_(target.key, latest);
+      }
       logEvent_('export.overdue', { where: target.key, error: state.error || '' }, 'system');
     });
   } catch (err) {
