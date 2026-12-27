@@ -53,7 +53,7 @@ Nothing is stored per booking: every event is read under these rules. The extra 
 
 A bride package's event covers the nights it keeps from guests, so the owner's calendar shows them taken. Its `nights` (`stayNights`) are the nights the guest actually stays, which is what the console, the admin sheet and the messages show, and the sheet's arrival and departure are the stay's own hours.
 
-Stored stays carry their `request` JSON (`stayType`, `checkIn`, `checkOut`), and the backend works out their footprint from it together with the event's current dates (`storedFootprint`, `itemSpanEvent_`). If the owner moves an event in Google Calendar, the stay moves with it; if she stretches it, the stay also keeps every night of the event. Cancelling or declining a stay frees exactly its own time. In the console, a phone booking of a bride package is entered over the night before and the wedding night, as on the website. If those nights show as held, only a package arriving on the wedding morning is offered (`bride_day`, `bride_day_wedding_night`: a prep day may follow another one), and the server checks it.
+Stored stays carry their `request` JSON (`stayType`, `checkIn`, `checkOut`), and the backend works out their footprint from it together with the event's current dates (`storedFootprint`, `itemSpanEvent_`). If the owner moves an event in Google Calendar, the stay moves with it; if she stretches it, the stay also keeps every night of the event. Cancelling or declining a stay frees exactly its own time. In the console, a manual booking of a bride package is entered by its wedding date, as on the website; the live check says whether it fits by its hours (a prep day may follow another one), and the server checks it again when it is saved.
 
 The **blocked nights** the site and the snapshot carry are the nights a couple stay cannot take, by the same footprints (`blockedNights`): pages from before the spans and channel feeds read them. The **busy spans** (`busy`: guest spans and closed zones) and the **occupied spans** (`occupied`: guest spans only) are what the site uses to tell which package fits which date (`footprintFits`). A page from before the footprints reads `busy` alone, which is more cautious, never less.
 
@@ -79,7 +79,7 @@ Calendars cannot be stored in Drive folders; they stay in Google Calendar.
 
 ## Day to day (Saray)
 
-- **Close dates, add a phone booking or hold dates for someone:** in the owner console, tab יומן → **סגירת תאריכים** (below). Creating an event in **שורשים – הזמנות** in Google Calendar still works too; the website shows those nights as taken within a few minutes.
+- **Add a booking made by phone or WhatsApp:** in the owner console, tab יומן → **הזמנה ידנית**; **close dates or hold them for someone:** **סגירת תאריכים / שמירה זמנית** (both below). Creating an event in **שורשים – הזמנות** in Google Calendar still works too; the website shows those nights as taken within a few minutes.
 - **New website request:** an email arrives at shorashimstay@gmail.com, and a ⏳ event appears in **שורשים – בקשות**. Tap **לאישור או דחייה** in the email. It opens the owner console (shorashimstay.com/admin, password login) on that request; the link goes to the site rather than to script.google.com because on Android the Drive app claims script.google.com links and fails to open them. Emails sent before this change link to the older signed decision page, which still works.
   - **Approve** moves the stay into הזמנות. If the guest gave an email address, they get a Google Calendar invitation.
   - **Decline** removes the request and frees the dates.
@@ -97,7 +97,7 @@ A page for the owner, made for the phone, at **https://shorashimstay.com/admin**
 
 - **Tabs:** בקשות (pending requests with אישור / דחייה, each confirmed with a second tap, then a
   ready-made WhatsApp message; recent decisions), יומן (month view of bookings, holds, channels and
-  manual events, with **סגירת תאריכים**), הזמנות (website and phone bookings, then the closed dates
+  manual events, with **הזמנה ידנית** and **סגירת תאריכים / שמירה זמנית**), הזמנות (website and phone bookings, then the closed dates
   with a reopen button; each upcoming website or phone booking has **ביטול**), מחירים, ערוצים.
 - **מחירים** (`src/Prices.js`): the prices sheet as it is now.
   - **Base prices and packages:** one form.
@@ -111,11 +111,13 @@ A page for the owner, made for the phone, at **https://shorashimstay.com/admin**
   - **Notices:** a hand-edit notice with **ראיתי**, the sheet's warnings, and **שחזור מבנה** (shows
     what will move or be dropped, then asks to confirm).
 - **Closing dates** (`block`, `unblock`, `extendHold`; rules in `validateBlock`, shared/rules.js). The
-  owner picks the first night and the check-out day, as on the website, then one of three kinds:
-  **סגירה** (closed until reopened, with a reason and a private note), **הזמנה טלפונית** (a booking
-  made by phone, stored like an approved website booking, with an optional calendar invite) or
-  **שמירה זמנית** (held for 24, 48 or 72 hours, then it stops blocking and is deleted; it can be
-  extended or turned into a phone booking). Each is an all-day event in **שורשים – הזמנות** with the
+  owner picks the first night and the check-out day, then **סגירה** (closed until reopened, with a
+  reason and a private note) or **שמירה זמנית** (held for 24, 48 or 72 hours, then it stops blocking
+  and is deleted; it can be extended or turned into a booking). **הזמנה ידנית** starts from the
+  package: a couple stay or a wedding night then takes its nights, a bride package only the wedding
+  date. The nights, the hours and what is blocked around them follow from it, as on the website, and a
+  Friday or holiday eve takes the Friday package by itself. It is stored like an approved website
+  booking, with an optional calendar invite. Each is an all-day event in **שורשים – הזמנות** with the
   shared properties `source: console`, `kind`, and the reason, holder, note or `expiresAt`. That
   calendar is what every reader already treats as taken, so a closing reaches the website, the
   console, the admin sheet and any channel feed built from the calendar with nothing more to

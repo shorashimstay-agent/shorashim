@@ -517,7 +517,7 @@
             <li><i style="background:#DCE6F0"></i>ערוץ</li>
             <li><i style="background:#FBF9F5;border:1.5px dashed #8C7A62"></i>שמירה זמנית</li>
           </ul>
-          <div id="block-start-row" class="row"><button type="button" class="btn" id="block-start">＋ סגירת תאריכים / הזמנה</button></div>
+          <div id="block-start-row" class="row"><button type="button" class="btn primary" id="book-start">＋ הזמנה ידנית</button> <button type="button" class="btn" id="block-start">סגירת תאריכים / שמירה זמנית</button></div>
         </div>
         <div class="cb calside">
           <div id="select-bar"></div>
@@ -609,7 +609,7 @@
   // Built by Vite (vite.config.ts), so the console prices with the same shared rules as the website
   // and the web app: one place for the price logic.
   import { WHATSAPP_NUMBER } from '../shared/contact.js';
-  import { estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, stayHours, stayFootprint, fridayRules, stayTypeAllowed, PRICE_ROW_OF, REGULAR_PACKAGE_OF, FRIDAY_PACKAGES,
+  import { blockedNights, footprintEvent, estimatePrice, quoteStay, buildPriceList, updateProblem, updateConflicts, isWeekendNight, parseSheetDate, MAX_NIGHTS, STAY_TYPES, stayRange, stayNights, HORIZON_DAYS, PHONE_PRICE_MAX, weddingDateProblem, stayHours, stayFootprint, fridayRules, stayTypeAllowed, PRICE_ROW_OF, REGULAR_PACKAGE_OF, FRIDAY_PACKAGES,
     priceEdit, validateEdit, seedPricing, cleanLabel, EXTRA_PRICE_MAX, createPricing, bridePackage, ORIGINS, ORIGIN_NOTE_MAX, EXTRAS_MAX, EXTRA_LABEL_MAX, MAX_DAY_PARTICIPANTS, NIGHT_BEFORE_PACKAGES, WEDDING_NIGHT_PACKAGES, NOTES_MAX,
     money as moneyOf, validatePayment, PAYMENT_KINDS, PAYMENT_AMOUNT_MAX } from '../shared/rules.js';
   // The data comes from the booking web app (apps-script/), which checks the session on every call.
@@ -1584,12 +1584,24 @@
     var hours = Math.max(1, Math.round((Date.parse(expiresAt) - Date.now()) / 3600000));
     return 'נפתח לבד בעוד ' + (hours === 1 ? 'שעה' : hours + ' שעות');
   }
+  var KEPT_TEXT = { before: 'חסום לפני התארגנות', after: 'חסום אחרי התארגנות' };
+  /** Where a night a package keeps falls outside the nights its guests ({ start, end } times) sleep: 'before', 'after' or ''. */
+  function keptSide(night, stay) {
+    return night < stay.start.slice(0, 10) ? 'before' : night >= stay.end.slice(0, 10) ? 'after' : '';
+  }
   function nightKinds() {
     var d = state.data, out = {};
     // An item marks the nights it keeps from couple stays (held, from the backend): a bride package
     // also keeps the night before, which is not one of its nights. Its own nights otherwise.
+    // A bride package's night kept but not slept says so, after any stay that sleeps there.
     function mark(item, entry) {
-      if (item.held) return item.held.forEach(function (n) { (out[n] = out[n] || []).push(entry); });
+      if (item.held) return item.held.forEach(function (n) {
+        var kept = WEDDING[item.stayType] && item.stay ? keptSide(n, item.stay) : '';
+        var list = out[n] = out[n] || [];
+        if (kept) return list.push(Object.assign({}, entry, { kept: kept, label: entry.label + ' · ' + KEPT_TEXT[kept] }));
+        var at = list.findIndex(function (x) { return x.kept; });
+        list.splice(at < 0 ? list.length : at, 0, entry);
+      });
       for (var n = item.start; n < item.end; n = addDays(n, 1)) (out[n] = out[n] || []).push(entry);
     }
     // While a hold is being turned into a booking, its own nights do not count as taken.
@@ -1615,7 +1627,17 @@
       var label = he(date) + (k.length ? ': ' + k.map(function (x) { return x.label; }).join('; ') : ': פנוי');
       var mark = '';
       var pressed = state.day === date;
-      if (b && b.start && (b.step === 'pick' || b.step === 'form' || b.step === 'confirm')) {
+      if (b && b.wedding && b.step !== 'package' && b.step !== 'result') {
+        // A bride package: the nights slept, the wedding date and the departure, by its own hours. A taken
+        // night is marked only when the check says the package cannot have it.
+        var plan = weddingPlan(b), slept = plan.slept.indexOf(date) >= 0;
+        if (b.avail && b.avail.nights.indexOf(date) >= 0) cls = 'clash';
+        else if (slept) cls = 'sel';
+        if (slept) { label += ' · נבחר'; pressed = true; }
+        else if (plan.kept.some(function (x) { return x.date === date; })) label += ' · ייחסם אוטומטית';
+        if (date === b.wedding) { if (!slept) cls += ' co'; mark = '<span class="mark" aria-hidden="true">חתונה</span>'; label += ' · תאריך החתונה'; pressed = true; }
+        else if (date === plan.stay.end.slice(0, 10)) { cls += ' co'; mark = '<span class="mark" aria-hidden="true">יציאה</span>'; label += ' · יום היציאה'; }
+      } else if (b && b.start && (b.step === 'pick' || b.step === 'form' || b.step === 'confirm')) {
         var end = b.end || addDays(b.start, 1);
         if (date >= b.start && date < end) { cls = k.length ? 'clash' : 'sel'; label += ' · נבחר'; pressed = true; }
         else if (b.end && date === b.end) { cls += ' co'; mark = '<span class="mark" aria-hidden="true">יציאה</span>'; label += ' · יום היציאה'; }
@@ -1625,8 +1647,8 @@
       // The guest's first name on a booked or held night (dashboard only; the label above has the full name).
       // A stay made by hand in Google Calendar has no name field: its title, without the 'שורשים · ' prefix.
       var guest = k.length && (k[0].booking ? k[0].booking.name || String(k[0].booking.title || '').replace(/^שורשים · /, '') : k[0].request ? k[0].request.name : '');
-      guest = guest ? String(guest).split(' ')[0].slice(0, 10) : '';
-      if (guest && !(locked && guest === '🔒')) mark += '<span class="who" aria-hidden="true">' + esc(guest) + (k[0].request ? '?' : '') + '</span>';
+      guest = k.length && k[0].kept ? 'חסום' : guest ? String(guest).split(' ')[0].slice(0, 10) : '';
+      if (guest && !(locked && guest === '🔒')) mark += '<span class="who" aria-hidden="true">' + esc(guest) + (k[0].request && !k[0].kept ? '?' : '') + '</span>';
       // A free night to come shows its price (the site's, from the same list).
       if (!k.length && date >= d.today && !mark) {
         var night = estimatePrice('couple', 1, 2, d.priceList || d.prices || null, date);
@@ -1636,9 +1658,11 @@
     }
     $('cal').innerHTML = html;
     // While picking: the bar says what to tap; once the nights are chosen (and free) the strip takes its place.
-    var chosen = picking && b.start && b.end && !clashesOf(b, kinds).length;
+    var chosen = picking && b.mode === 'close' && b.start && b.end && !clashesOf(b, kinds).length;
+    var byWedding = b && b.mode === 'book' && WEDDING[b.choice];
     $('select-bar').innerHTML = picking && !chosen
-      ? '<div class="modebar" role="status"><div><p>בחירת לילות</p><small>' + (!b.start || b.end ? 'לחצי על הלילה הראשון' : 'עכשיו לחצי על יום היציאה') + '</small></div><button type="button" class="btn" data-block="cancel">ביטול</button></div>'
+      ? '<div class="modebar" role="status"><div><p>' + (b.mode === 'book' ? esc(stayName(b.choice)) : 'בחירת לילות') + '</p><small>' + (byWedding ? 'לחצי על תאריך החתונה' : !b.start || b.end ? 'לחצי על הלילה הראשון' : 'עכשיו לחצי על יום היציאה') + '</small></div>' +
+        (b.mode === 'book' ? '<button type="button" class="btn" data-block="package">שינוי מסלול</button>' : '') + '<button type="button" class="btn" data-block="cancel">ביטול</button></div>'
       : '';
     $('block-start-row').hidden = !!b;
     renderBlockPanel(kinds);
@@ -1684,10 +1708,11 @@
     if (action === 'cancel-booking') { openCancel(id, btn); return; }
     if (action === 'convert') {
       var h = findBooking(id);
-      state.block = { step: 'form', start: h.start, end: h.end, replaceId: id, form: newForm('phone', { name: h.holder || '', note: h.blockNote || '' }) };
+      // The package first here too; the hold's own nights are the couple stay's dates, or suggest the wedding date.
+      state.block = { mode: 'book', step: 'package', choice: '', start: null, end: null, wedding: '', hold: { start: h.start, end: h.end }, replaceId: id, form: newForm('phone', { name: h.holder || '', note: h.blockNote || '' }) };
       state.day = null;
       renderCalendar();
-      focusFirst('#block-panel input');
+      focusFirst('#block-panel [data-choice="stayType"]');
       return;
     }
     if (action === 'reopen' || action === 'extend') {
@@ -1736,21 +1761,113 @@
   $('prev-month').onclick = function () { shiftMonth(-1); };
   $('next-month').onclick = function () { shiftMonth(1); };
 
-  // ---- Closing dates (backend: closeDates_ in apps-script/src/Code.js; rules: validateBlock)
+  // ---- Closing dates (backend: closeDates_ in apps-script/src/Code.js; rules: validateBlock).
+  // Two flows (state.block.mode): 'close' picks nights, then a closing or a hold; 'book' is the manual
+  // booking: the package, then its dates (a bride package: the wedding date alone), then the details.
 
   // "phone" is the manual booking (P5: by phone, WhatsApp or another source); the kind keeps its name.
-  var KIND_TEXT = { block: ['סגירה', 'עד שאפתח'], phone: ['הזמנה ידנית', 'טלפון, WhatsApp ועוד'], hold: ['שמירה זמנית', 'נפתחת לבד'] };
+  var KIND_TEXT = { block: ['סגירה', 'עד שאפתח'], hold: ['שמירה זמנית', 'נפתחת לבד'] };
   var STAY_CHOICES = [['couple', 'חופשה זוגית'], ['wedding_night', 'ליל כלולות'], ['bride_night_day', 'לילה לפני + יום כלה'], ['bride_day', 'יום כלה'], ['bride_day_wedding_night', 'יום התארגנות + ליל כלולות'], ['bride_combined', 'המסלול המשולב'], ['bride_friday', 'לילה לפני + התארגנות בשישי'], ['bride_friday_wedding_night', 'לילה לפני + התארגנות בשישי + ליל כלולות']];
-  // Over nights shown as held only the packages that arrive at 08:00 on the wedding day can fit
-  // (consecutive prep days); every package arriving at 15:00 the day before takes that held night.
-  var PHONE_ONLY_TYPES = ['bride_day', 'bride_day_wedding_night'];
-  /** The stay types the manual form offers for nights [start, end): the bride packages that suit the wedding date (the second night). */
-  function stayChoicesFor(b) {
-    var wedding = b.end ? addDays(b.end, -1) : '';
-    return STAY_CHOICES.filter(function (s) {
-      if (b.phoneOnly && PHONE_ONLY_TYPES.indexOf(s[0]) === -1) return false;
-      return !(WEDDING[s[0]] && wedding && stayTypeAllowed(s[0], wedding));
-    });
+  // The packages the manual booking starts from; a Friday or holiday-eve wedding takes the Friday one itself.
+  var BOOK_CHOICES = STAY_CHOICES.filter(function (s) { return FRIDAY_PACKAGES.indexOf(s[0]) === -1; });
+  function stayName(type) { return (STAY_CHOICES.filter(function (s) { return s[0] === type; })[0] || ['', ''])[1]; }
+
+  /** The chosen bride package on its wedding date: its guests' time, the nights slept and the nights only kept. */
+  function weddingPlan(b) {
+    var fp = stayFootprint(b.form.stayType, b.wedding, '');
+    var held = blockedNights([footprintEvent(fp)], addDays(b.wedding, -2), addDays(b.wedding, 3));
+    return {
+      stay: { start: fp.start, end: fp.end }, held: held,
+      slept: held.filter(function (n) { return !keptSide(n, fp); }),
+      kept: held.map(function (n) { return { date: n, side: keptSide(n, fp) }; }).filter(function (x) { return x.side; }),
+    };
+  }
+
+  /** Step 1: the package. Details already typed stay; a price typed for another package does not. */
+  function choosePackage(type) {
+    var b = state.block, same = !!WEDDING[type] === !!WEDDING[b.choice];
+    b.choice = type;
+    b.refused = null;
+    if (!WEDDING[type]) b.form.participants = '';
+    if (!same) { b.start = null; b.end = null; b.wedding = ''; b.avail = null; }
+    if (WEDDING[type] && (b.wedding || b.hold)) {
+      var tomorrow = addDays(state.data.today, 1), next = b.hold ? addDays(b.hold.start, 1) : '';
+      if (setWedding(b.wedding || (next > tomorrow ? next : tomorrow))) return;
+    }
+    setStayType(b, type);
+    if (!WEDDING[type] && b.hold) { b.start = b.hold.start; b.end = b.hold.end; return openDetails(); }
+    b.start = null; b.end = null;
+    b.step = 'pick';
+    renderCalendar();
+    announce(WEDDING[type] ? 'לחצי על תאריך החתונה' : 'לחצי על הלילה הראשון');
+    focusFirst('#cal .day:not(.out):not(.past)');
+  }
+  function setStayType(b, type) {
+    if (b.form.stayType !== type) b.form.price = '';
+    b.form.stayType = type;
+  }
+
+  /** Step 2 for a bride package: the wedding date gives the nights, the hours and what is blocked, as on the website. */
+  function setWedding(date) {
+    var b = state.block, problem = weddingDateProblem(b.choice, date, state.data.today);
+    if (problem) {
+      announce(problem === 'past' ? 'אפשר לבחור תאריך חתונה החל ממחר.' : 'אפשר להזמין עד שנה מראש.');
+      return false;
+    }
+    var nights = stayRange(b.choice, date, '');
+    b.wedding = date; b.start = nights.start; b.end = nights.end;
+    setStayType(b, fridayRules(date) ? bridePackage(true, WEDDING_NIGHT_PACKAGES.indexOf(b.choice) >= 0, true) : b.choice);
+    state.month = date.slice(0, 7);
+    checkWedding(b);
+    openDetails();
+    announce('תאריך החתונה: ' + he(date) + '. ' + (b.form.stayType !== b.choice ? fridayNotice(b) + ' ' : '') + packageHours(b.form.stayType, date));
+    return true;
+  }
+  function fridayNotice(b) { return 'חתונה ביום שישי או בערב חג: המסלול הוא "' + stayName(b.form.stayType) + '", והלינה בלילה שלפני כלולה בו.'; }
+  function openDetails() {
+    var b = state.block;
+    b.step = 'form';
+    b.refused = null;
+    b.error = '';
+    b.form.errors = {};
+    renderCalendar();
+    focusFirst('#bf-name');
+  }
+
+  /**
+   * Asks the web app whether the package fits (by its hours, so consecutive prep days do). The save checks
+   * again and decides. A hold being converted would count as taken here, so then only the save checks.
+   */
+  function checkWedding(b) {
+    var type = b.form.stayType, avail = b.avail = { state: b.replaceId ? 'skip' : 'wait', nights: [] };
+    if (b.replaceId) return;
+    fetch(API + '?action=check&start=' + b.start + '&end=' + b.end + '&stayType=' + encodeURIComponent(type) + '&checkIn=' + b.wedding + '&checkOut=')
+      .then(function (r) { return r.json(); }).then(function (j) {
+        avail.state = j && j.free === true ? 'free' : j && j.free === false ? 'taken' : 'failed';
+        avail.nights = avail.state === 'taken' ? j.conflicts || [] : [];
+      }).catch(function () { avail.state = 'failed'; }).then(function () {
+        // An answer for an earlier date or package is dropped. In place: the owner may be typing.
+        if (state.block !== b || b.avail !== avail || !$('bf-avail')) return;
+        $('bf-avail').innerHTML = availText(avail);
+        avail.nights.forEach(function (n) { var day = document.querySelector('[data-date="' + n + '"]'); if (day) day.classList.add('clash'); });
+        announce($('bf-avail').textContent);
+      });
+  }
+  function nightList(nights) { return nights.map(he).join(', '); }
+  function availText(a) {
+    if (a.state === 'free') return 'התאריך פנוי';
+    if (a.state === 'taken') return '<b>התאריך תפוס' + (a.nights.length ? ' (הלילה של ' + nightList(a.nights) + ')' : '') + '.</b> אפשר לחזור ולבחור תאריך אחר.';
+    return a.state === 'wait' ? 'בודקים זמינות…' : a.state === 'skip' ? 'הזמינות תיבדק בשמירה' : 'לא ניתן לבדוק זמינות כרגע; היא תיבדק בשמירה';
+  }
+  function weddingSummary(b) {
+    var plan = weddingPlan(b), opened = [];
+    if (b.hold) for (var n = b.hold.start; n < b.hold.end; n = addDays(n, 1)) if (plan.held.indexOf(n) < 0) opened.push(n);
+    return '<div class="what" id="bf-plan"><p>תאריך החתונה: <b>' + he(b.wedding) + '</b></p>' +
+      (b.form.stayType !== b.choice ? '<p id="bf-friday">' + fridayNotice(b) + '</p>' : '') +
+      '<p>' + packageHours(b.form.stayType, b.wedding) + '</p>' +
+      plan.kept.map(function (x) { return '<p>ליל ' + he(x.date) + ': ' + KEPT_TEXT[x.side] + ' (אוטומטי)</p>'; }).join('') +
+      (opened.length ? '<p id="bf-opened">לילות מהשמירה הזמנית שייפתחו: ' + nightList(opened) + '</p>' : '') +
+      '<p id="bf-avail">' + availText(b.avail) + '</p></div>';
   }
 
   function newForm(kind, extra) {
@@ -1771,29 +1888,32 @@
     return estimatePrice(f.stayType, nights, Number(f.adults), state.data.priceList || state.data.prices || null, start) || 0;
   }
 
-  function startBlock() {
-    state.block = { step: 'pick', start: null, end: null };
+  function startBlock(mode) {
+    state.block = mode === 'book' ? { mode: 'book', step: 'package', choice: '', start: null, end: null, wedding: '', form: newForm('phone') } : { mode: 'close', step: 'pick', start: null, end: null };
     state.day = null;
     state.dayConfirm = null;
     renderCalendar();
-    announce('בחירת לילות: לחצי על הלילה הראשון');
-    focusFirst('#cal .day:not(.out)');
+    announce(mode === 'book' ? 'הזמנה ידנית: בחירת מסלול' : 'בחירת לילות: לחצי על הלילה הראשון');
+    focusFirst(mode === 'book' ? '#block-panel [data-choice="stayType"]' : '#cal .day:not(.out)');
   }
-  $('block-start').onclick = startBlock;
+  $('block-start').onclick = function () { startBlock('close'); };
+  $('book-start').onclick = function () { startBlock('book'); };
+  /** The calendar button of a flow, where the focus returns when it ends. */
+  function startButton(b) { return b && b.mode === 'book' ? '#book-start' : '#block-start'; }
 
   function pickNight(date) {
     var b = state.block, kinds = nightKinds();
-    if (date < state.data.today) return announce('אי אפשר לסגור לילה שעבר');
+    if (b.mode === 'book' && WEDDING[b.choice]) return setWedding(date);
+    if (date < state.data.today) return announce('אי אפשר לבחור לילה שעבר');
+    b.refused = null;
     if (!b.start || b.end || date <= b.start) {
-      // A taken night can still start a bride package's phone booking, which fits by its hours
-      // (a prep day the morning after another one); the panel offers it, and the server checks it.
       b.start = date;
       b.end = null;
-      b.phoneOnly = false;
       announce('לילה ראשון: ' + he(date) + (kinds[date] ? ' (תפוס)' : '') + '. עכשיו לחצי על יום היציאה');
     } else {
       b.end = date;
       announce(nightsText(daysBetweenDates(b.start, b.end)) + ' נבחרו, יציאה ' + he(date));
+      if (b.mode === 'book' && !clashesOf(b, kinds).length) return openDetails();
     }
     renderCalendar();
     var again = document.querySelector('[data-date="' + date + '"]');
@@ -1811,16 +1931,30 @@
   function renderBlockPanel(kinds) {
     var b = state.block, el = $('block-panel');
     if (!b) { el.innerHTML = ''; return; }
+    if (b.step === 'package') {
+      el.innerHTML = '<div class="panel blockform"><h3 id="bf-stay-l">הזמנה ידנית: איזה מסלול?</h3><div class="choices" role="group" aria-labelledby="bf-stay-l">' +
+        BOOK_CHOICES.map(function (s) { return choice('stayType', s[0], b.choice, s[1]); }).join('') + '</div>' +
+        '<div class="actions"><button type="button" class="btn quiet" data-block="cancel">ביטול</button></div></div>';
+      return;
+    }
+    if (b.step === 'pick' && b.refused) {
+      // The save was refused: what holds those nights now, and the way to a pending request.
+      var holds = b.refused.reduce(function (all, n) { return all.concat(kinds[n] || []); }, []).filter(function (x) { return x.request; })[0];
+      el.innerHTML = '<div class="warnbox" role="alert"><b>ההזמנה לא נשמרה: התאריך כבר תפוס' + (b.refused.length ? ' (הלילה של ' + nightList(b.refused) + ')' : '') + '.</b> בחרי תאריך אחר ביומן; הפרטים שהוקלדו נשמרו בטופס.</div>' +
+        (holds ? '<div class="stack"><button type="button" class="btn" data-block="open-request" data-id="' + esc(holds.request.id) + '">לפתוח את הבקשה (אישור או דחייה)</button></div>' : '');
+      return;
+    }
     if (b.step === 'pick') {
-      if (!b.start || !b.end) { el.innerHTML = ''; return; }
+      if (!b.start || !b.end || WEDDING[b.choice]) { el.innerHTML = ''; return; }
       var n = daysBetweenDates(b.start, b.end), clashes = clashesOf(b, kinds);
+      if (!clashes.length && b.mode === 'book') { el.innerHTML = '<div class="stack"><button type="button" class="btn primary" data-block="details">המשך עם ' + range(b.start, b.end) + '</button></div>'; return; }
       if (!clashes.length) {
-        // The chosen nights as a two-line strip: the dates and the price, then הזמנה / סגירה / ✕.
+        // The chosen nights as a two-line strip: the dates and the price, then המשך / ✕.
         var quote = suggestPrice({ stayType: 'couple', adults: 2 }, b.start, b.end);
         el.innerHTML = '<div class="strip" role="group" aria-labelledby="strip-t"><div><b id="strip-t">' + shortRange(b.start, b.end) + ' · ' + nightsShort(n) + '</b>' +
           '<p class="mut sm">' + (quote ? 'זוגית ' + money(quote) + ' · ' : '') + 'פנוי</p>' +
           '<p class="sr-only">' + (n === 1 ? 'הלילה של ' + heFull(b.start) + ' נבחר.' : 'הלילות מ-' + heFull(b.start) + ' עד ' + heFull(addDays(b.end, -1)) + ' נבחרו.') + ' ' + heFull(b.end) + ' נשאר פתוח לכניסה של האורח הבא.</p></div>' +
-          '<div class="acts"><button type="button" class="btn primary" data-block="continue-booking">הזמנה</button><button type="button" class="btn" data-block="continue">סגירה</button>' +
+          '<div class="acts"><button type="button" class="btn primary" data-block="continue">המשך</button>' +
           '<button type="button" class="btn ghost ic" data-block="cancel" aria-label="ביטול הבחירה">✕</button></div></div>';
         return;
       }
@@ -1830,10 +1964,9 @@
         c.items.forEach(function (x) { if (x.request) request = request || x.request; });
         return '<div>הלילה של ' + he(c.date) + ': ' + esc(c.items.map(function (x) { return x.label; }).join('; ')) + '</div>';
       }).join('');
-      el.innerHTML = '<div class="warnbox" role="alert"><b>אי אפשר לסגור את כל הטווח.</b>' + lines + '</div><div class="stack">' +
-        (first > b.start ? '<button type="button" class="btn primary" data-block="trim">לסגור רק ' + range(b.start, first) + ' (' + nightsText(daysBetweenDates(b.start, first)) + ')</button>' : '') +
+      el.innerHTML = '<div class="warnbox" role="alert"><b>' + (b.mode === 'book' ? 'חלק מהלילות תפוסים.' : 'אי אפשר לסגור את כל הטווח.') + '</b>' + lines + '</div><div class="stack">' +
+        (first > b.start && b.mode === 'close' ? '<button type="button" class="btn primary" data-block="trim">לסגור רק ' + range(b.start, first) + ' (' + nightsText(daysBetweenDates(b.start, first)) + ')</button>' : '') +
         (request ? '<button type="button" class="btn" data-block="open-request" data-id="' + esc(request.id) + '">לפתוח את הבקשה (אישור או דחייה)</button>' : '') +
-        (n === 2 ? '<button type="button" class="btn" data-block="continue-phone">הזמנה טלפונית של מסלול כלה (המערכת תבדוק לפי השעות)</button>' : '') +
         '<button type="button" class="btn quiet" data-block="restart">בחירה מחדש</button></div>';
       return;
     }
@@ -1851,10 +1984,11 @@
 
   function blockForm(b) {
     var f = b.form, n = daysBetweenDates(b.start, b.end), e = f.errors || {};
-    var html = '<form class="panel blockform" id="block-form" novalidate><h3>' + range(b.start, b.end) + ' · ' + nightsText(n) + '</h3>' +
-      '<p class="what">' + he(b.start) + ' עד ' + he(b.end) + ' (יציאה)</p>' +
-      '<span class="label" id="bf-kind-l">מה זה</span><div class="choices kinds" role="group" aria-labelledby="bf-kind-l">' +
-      ['block', 'phone', 'hold'].map(function (k) { return (b.replaceId || b.phoneOnly) && k !== 'phone' ? '' : choice('kind', k, f.kind, KIND_TEXT[k][0], '<small>' + KIND_TEXT[k][1] + '</small>'); }).join('') + '</div>';
+    var phone = f.kind === 'phone', nights = b.wedding ? stayNights(f.stayType, b.wedding, '') : n;
+    var html = '<form class="panel blockform" id="block-form" novalidate><h3>' + (phone ? esc(stayName(f.stayType)) : range(b.start, b.end)) + ' · ' + nightsText(nights) + '</h3>' +
+      (b.wedding ? weddingSummary(b) : '<p class="what">' + he(b.start) + ' עד ' + he(b.end) + ' (יציאה)</p>') +
+      (phone ? '' : '<span class="label" id="bf-kind-l">מה זה</span><div class="choices kinds" role="group" aria-labelledby="bf-kind-l">' +
+      ['block', 'hold'].map(function (k) { return choice('kind', k, f.kind, KIND_TEXT[k][0], '<small>' + KIND_TEXT[k][1] + '</small>'); }).join('') + '</div>');
     if (f.kind === 'block') {
       html += '<span class="label" id="bf-reason-l">סיבה</span><div class="choices" role="group" aria-labelledby="bf-reason-l">' +
         (state.data.blockReasons || []).map(function (r) { return choice('reason', r, f.reason, esc(r)); }).join('') + '</div>';
@@ -1870,12 +2004,6 @@
         (f.origin !== 'phone' ? input('originNote', 'פרט קצר על המקור (לא חובה, פנימי)', 'text', f.originNote, e.originNote, ' maxlength="' + ORIGIN_NOTE_MAX + '" autocomplete="off"') : '') +
         '<div class="fld"><div>' + input('name', 'שם האורח', 'text', f.name, e.name, ' maxlength="80" autocomplete="off"') + '</div><div>' +
         input('phone', 'טלפון', 'tel', f.phone, e.phone, ' dir="ltr" autocomplete="off"') + '</div></div>' +
-        '<span class="label" id="bf-stay-l">מסלול</span><div class="choices" role="group" aria-labelledby="bf-stay-l">' +
-        // Only the packages that can fit (stayChoicesFor): over a held night, those arriving at 08:00 on
-        // the wedding day; on a Friday or holiday eve, the Friday packages only.
-        stayChoicesFor(b).map(function (s) { return choice('stayType', s[0], f.stayType, s[1]); }).join('') + '</div>' +
-        (!stayChoicesFor(b).length ? '<p class="fielderr" id="bf-stay-none">אין מסלול כלה פנוי בתאריך הזה.</p>' : '') +
-        (e.stayType ? '<p class="fielderr" id="bf-stay-err" role="alert">' + esc(e.stayType) + '</p>' : '') +
         '<span class="label" id="bf-adults-l">מבוגרים</span><div class="choices" role="group" aria-labelledby="bf-adults-l">' +
         [1, 2, 3].map(function (a) { return choice('adults', a, f.adults, String(a)); }).join('') + '</div>' +
         (WEDDING[f.stayType] ? input('participants', 'משתתפי יום, כולל הכלה (לא חובה, עד ' + MAX_DAY_PARTICIPANTS + ')', 'text', f.participants, e.participants, NUMERIC) : '') +
@@ -1890,7 +2018,7 @@
       '<p class="where"><b>ייסגר ב:</b> האתר (תוך כדקה) · יומן Google · ובערוצים שיחוברו ליומן</p>';
     if (b.error) html += '<div class="warnbox" role="alert">' + esc(b.error) + '</div>';
     if (b.step === 'form') {
-      return html + '<div class="actions two"><button type="button" class="btn quiet" data-block="back">חזרה</button><button type="submit" class="btn primary">' + submitText(f, n) + '</button></div></form>';
+      return html + '<div class="actions two"><button type="button" class="btn quiet" data-block="back">' + (b.hold && !b.wedding ? 'שינוי מסלול' : phone ? 'שינוי תאריך' : 'חזרה') + '</button><button type="submit" class="btn primary">' + submitText(f, n) + '</button></div></form>';
     }
     // While confirming, the filled-in form is frozen (inert) and the confirm step follows it.
     var busy = b.step === 'busy';
@@ -1917,6 +2045,7 @@
     return 'סגירת ' + nightsText(n);
   }
   function confirmText(f, b, n) {
+    if (b.wedding) return 'לשמור הזמנה ידנית של ' + esc(f.name) + ' (' + esc(stayName(f.stayType)) + ')? ' + packageHours(f.stayType, b.wedding) + ' · ' + nightsText(stayNights(f.stayType, b.wedding, ''));
     if (f.kind === 'phone') return 'לשמור הזמנה ידנית של ' + esc(f.name) + ' ל-' + range(b.start, b.end) + '?';
     if (f.kind === 'hold') return 'לשמור את ' + range(b.start, b.end) + ' ל-' + f.hours + ' שעות?';
     return 'לסגור את ' + range(b.start, b.end) + ' (' + nightsText(n) + ')?';
@@ -1943,10 +2072,6 @@
   function checkForm(f, b) {
     var e = {};
     if (f.kind === 'phone') {
-      // As on the website, a bride package is booked over the night before and the wedding night.
-      if (WEDDING[f.stayType] && daysBetweenDates(b.start, b.end) !== 2) e.stayType = 'מסלול כלה נבחר על שני לילות: הלילה שלפני וליל החתונה.';
-      if (b.phoneOnly && PHONE_ONLY_TYPES.indexOf(f.stayType) === -1) e.stayType = 'הלילות תפוסים: אפשר רק מסלול כלה שמתחיל ב-08:00 ביום החתונה.';
-      else if (WEDDING[f.stayType] && b.end && stayTypeAllowed(f.stayType, addDays(b.end, -1))) e.stayType = FRIDAY_TYPE_TEXT[stayTypeAllowed(f.stayType, addDays(b.end, -1))];
       if (f.name.trim().length < 2) e.name = 'צריך שם (לפחות 2 אותיות).';
       if (f.phone.replace(/\D/g, '').length < 9) e.phone = 'צריך מספר טלפון.';
       if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'המייל לא נראה תקין.';
@@ -1999,8 +2124,9 @@
         if (res.error === 'unavailable' || res.error === 'invalid' || res.error === 'not_found' || res.error === 'price_needed') b.requestId = requestId();
         if (res.error === 'unavailable') {
           b.step = 'pick';
-          announce('חלק מהלילות כבר תפוסים');
-          return load(true).then(function () { focusFirst('#block-panel button'); });
+          if (b.mode === 'book') { b.refused = res.nights || []; b.start = null; b.end = null; b.wedding = ''; b.avail = null; }
+          announce(b.mode === 'book' ? 'ההזמנה לא נשמרה: התאריך כבר תפוס' : 'חלק מהלילות כבר תפוסים');
+          return load(true).then(function () { focusFirst(b.mode === 'book' ? '#select-bar button' : '#block-panel button'); });
         }
         b.step = 'form';
         if (res.error === 'invalid') {
@@ -2053,12 +2179,12 @@
     if (!btn || !state.block) return;
     var b = state.block;
     var group = btn.getAttribute('data-choice');
+    if (group === 'stayType' && b.step === 'package') return choosePackage(btn.getAttribute('data-value'));
     if (group && b.step === 'form') {
       var v = btn.getAttribute('data-value');
       b.form[group] = group === 'hours' || group === 'adults' ? Number(v) : v;
-      if (group === 'stayType' && !WEDDING[v]) b.form.participants = '';
       if (group === 'kind') b.form.errors = {};
-      if (group === 'stayType' || group === 'adults') b.form.price = '';
+      if (group === 'adults') b.form.price = '';
       renderCalendar();
       focusFirst('#block-panel [data-choice="' + group + '"][data-value="' + CSS.escape(v) + '"]');
       return;
@@ -2068,45 +2194,35 @@
     if (action === 'cancel' || action === 'done') {
       state.block = null;
       renderCalendar();
-      focusFirst('#block-start');
+      focusFirst(startButton(b));
+    } else if (action === 'package') {
+      b.step = 'package';
+      renderCalendar();
+      focusFirst('#block-panel [data-choice="stayType"]' + (b.choice ? '[aria-pressed="true"]' : ''));
+    } else if (action === 'details') {
+      openDetails();
     } else if (action === 'continue') {
       b.step = 'form';
       b.form = b.form || newForm('block');
       renderCalendar();
       focusFirst('#block-panel [data-choice="kind"][aria-pressed="true"]');
-    } else if (action === 'continue-booking') {
-      // The strip's "הזמנה": the same form, as a manual booking.
-      b.step = 'form';
-      b.form = b.form || newForm('phone');
-      b.form.kind = 'phone';
-      b.form.errors = {};
-      renderCalendar();
-      focusFirst('#block-panel [data-choice="kind"][aria-pressed="true"]');
-    } else if (action === 'continue-phone') {
-      // Over taken nights only a bride package arriving on the wedding morning can fit, by its hours
-      // (shared/rules.js, "Spans and footprints").
-      b.step = 'form';
-      b.phoneOnly = true;
-      b.form = newForm('phone', { stayType: (stayChoicesFor(b)[0] || ['bride_day'])[0] });
-      renderCalendar();
-      focusFirst('#block-panel [data-choice="stayType"][aria-pressed="true"]');
     } else if (action === 'trim') {
       b.end = clashesOf(b, nightKinds())[0].date;
       renderCalendar();
       focusFirst('#block-panel [data-block="continue"]');
     } else if (action === 'restart') {
-      b.start = null; b.end = null; b.phoneOnly = false;
+      b.start = null; b.end = null;
       renderCalendar();
     } else if (action === 'open-request') {
       // The request opens in the frame, over the calendar; the selection is let go.
       state.block = null;
       renderCalendar();
-      openRequest(btn.getAttribute('data-id'), $('block-start'));
+      openRequest(btn.getAttribute('data-id'), document.querySelector(startButton(b)));
     } else if (action === 'back') {
-      if (b.replaceId) { state.block = null; renderCalendar(); return; }
-      b.step = 'pick';
-      b.phoneOnly = false;
+      // A couple stay over a hold keeps the hold's nights, so there is no date step to go back to.
+      b.step = b.hold && !b.wedding ? 'package' : 'pick';
       renderCalendar();
+      if (b.mode === 'book') focusFirst(b.step === 'package' ? '#block-panel [aria-pressed="true"]' : b.wedding ? '[data-date="' + b.wedding + '"]' : '#select-bar button');
     } else if (action === 'no') {
       b.step = 'form';
       renderCalendar();
@@ -3994,7 +4110,7 @@
   $('bk-phone').addEventListener('click', function () {
     document.querySelector('nav.tabs button[data-tab="calendar"]').click();
     // Only when the tab changed (it stays put when the owner keeps unsaved changes in the frame).
-    if (state.tab === 'calendar') startBlock();
+    if (state.tab === 'calendar') startBlock('book');
   });
 
   /** Rows grouped by month, each group with its count. */
