@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { snapshot, timingPresence, waitFor, webApp } from './lib/backend';
 import { e2e, pricesCsvUrl, production as cfg } from './lib/env';
-import { exportEvents, exportNights, icsText } from './lib/exports';
+import { exportEvents, exportNights, icsDetails, icsText } from './lib/exports';
 import { GoogleAccount } from './lib/google';
 import { recaptchaToken } from './lib/site';
 import { checkPriceList } from '../../shared/rules.js';
@@ -76,7 +76,7 @@ test('the CheckIn calendar holds exactly the nights the site shows as taken, and
   // Google serves the link late, so only what it can show is checked, not its nights.
   const ics = await icsText(calendar);
   expect(ics).toContain('BEGIN:VCALENDAR');
-  expect(ics).not.toMatch(/^(ATTENDEE|DESCRIPTION|ORGANIZER)/m);
+  expect(icsDetails(ics, calendar)).toEqual([]);
 });
 
 test('the published price list is public, and the production web app prices from the same list', async ({ request }) => {

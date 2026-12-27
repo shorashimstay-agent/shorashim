@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test';
 import { addDays, owner, randomPhone, refreshMirrors, waitFor, webApp } from './lib/backend';
 import { runTag, staging as cfg } from './lib/env';
-import { exportEvents, exportNights, icsText } from './lib/exports';
+import { exportEvents, exportNights, icsDetails, icsText } from './lib/exports';
 import { fileBase, stableRef } from './lib/slots';
 
 const api = webApp(cfg);
@@ -36,12 +36,13 @@ test('X1: a request, a hold and an approved stay reach the CheckIn calendar as B
   const hold = await api.console('block', { args: { kind: 'hold', start: heldNight, end: addDays(heldNight, 1), hours: 24, name: `${runTag} ייצוא שמירה` } });
   expect(hold).toMatchObject({ ok: true, result: 'held' });
 
-  await refreshMirrors(cfg);
+  // Rebuilt again on each try: an export that failed is retried only by the 10-minute timer.
   const events = await waitFor('the three nights in the export calendar', async () => {
+    await refreshMirrors(cfg);
     const list = await exportEvents(calendar, base);
     const nights = exportNights(list);
     return taken.every((n) => nights.includes(n)) ? list : undefined;
-  }, 60_000, 3_000);
+  }, 120_000, 5_000);
   const nights = exportNights(events);
   for (const n of between) expect(nights, 'a free night between two taken ones').not.toContain(n);
   // Nothing about the guests, in the calendar or in the link: the title is fixed, and no other text.
@@ -55,16 +56,16 @@ test('X1: a request, a hold and an approved stay reach the CheckIn calendar as B
   const ics = await icsText(calendar);
   expect(ics).toContain('BEGIN:VCALENDAR');
   expect(ics).not.toContain(runTag);
-  expect(ics).not.toMatch(/^(ATTENDEE|DESCRIPTION|ORGANIZER)/m);
+  expect(icsDetails(ics, calendar)).toEqual([]);
   expect((await api.console('overview')).bookings.some((b: any) => b.start === bookedNight)).toBe(true);
 
   expect(await api.decide('decline', pending)).toMatchObject({ ok: true, result: 'declined' });
   expect(await api.console('unblock', { id: hold.id })).toMatchObject({ ok: true });
   const booked = (await api.console('overview')).bookings.find((b: any) => b.start === bookedNight);
   expect(await api.console('cancelBooking', { id: booked.id, args: { requestId: `${runTag}-x1`.replace(/[^\w-]/g, ''), by: 'us', notify: false, reason: '' } })).toMatchObject({ ok: true });
-  await refreshMirrors(cfg);
   await waitFor('the released nights gone from the export calendar', async () => {
+    await refreshMirrors(cfg);
     const left = exportNights(await exportEvents(calendar, base));
     return taken.every((n) => !left.includes(n));
-  }, 60_000, 3_000);
+  }, 120_000, 5_000);
 });

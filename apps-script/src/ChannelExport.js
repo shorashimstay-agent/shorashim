@@ -62,15 +62,15 @@ function exportIsDue_(target) {
 }
 
 /**
- * Writes the availability's blocked nights to every export calendar. Called holding the refresh mutex.
+ * Writes the availability's blocked nights to every export calendar. Called holding the refresh mutex, whose token is `mutex`.
  * Each one's failure is recorded and leaves it due; it never throws, so the website's data is unaffected.
  */
-function runExports_(data) {
+function runExports_(data, mutex) {
   try {
     exportTargets_().forEach(function (target) {
       var state = exportState_(target.key);
       try {
-        var changed = syncExport_(target, data);
+        var changed = syncExport_(target, data, mutex);
         if (changed.inserted || changed.deleted || state.error) logEvent_('export.sync', { ok: true, where: target.key, counts: changed }, 'system');
         saveExportState_(target.key, { okAt: Date.now(), okId: target.id });
       } catch (err) {
@@ -92,7 +92,7 @@ function runExports_(data) {
  * Makes the calendar hold exactly the blocked ranges, changing only what differs: missing ranges are
  * added first and extra ones removed after, so a taken night never looks free in between.
  */
-function syncExport_(target, data) {
+function syncExport_(target, data, mutex) {
   var ours = Object.keys(CONFIG.calendars).some(function (key) {
     return CONFIG.calendars[key] === target.id;
   });
@@ -123,6 +123,8 @@ function syncExport_(target, data) {
       extendedProperties: { private: tag },
     }));
   });
+  // A run that lost the mutex may be older than another's: what it calls extra may be wanted by now.
+  if (extra.length && !holdsRefreshMutex_(mutex)) throw new Error('export stopped: another rebuild took over');
   extra.forEach(function (item) {
     try {
       calendarCall_(calendarRequest_(calendar, 'delete', '/' + encodeURIComponent(item.id)));
@@ -166,7 +168,7 @@ function retryExports_() {
     var mutex = acquireRefreshMutex_(0);
     if (!mutex) return;
     try {
-      runExports_(getAvailability_());
+      runExports_(getAvailability_(), mutex);
     } finally {
       releaseRefreshMutex_(mutex);
     }

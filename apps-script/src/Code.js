@@ -682,8 +682,13 @@ function refreshMirrors_(why) {
       ok = false;
       console.error('snapshot refresh failed', err);
     }
-    // Without availability the outside sites' calendars stay as they are, still due.
-    if (data) runExports_(data);
+    // The outside sites' calendars need the calendars only, so a failed sheet write does not hold them
+    // back. When the calendars cannot be read either, they stay as they are, still due.
+    try {
+      runExports_(data || getAvailability_(), mutex);
+    } catch (err) {
+      console.error('no availability for the channel exports', err);
+    }
     try {
       syncAdminSheet_();
     } catch (err) {
@@ -725,6 +730,11 @@ function acquireRefreshMutex_(waitMs) {
 function releaseRefreshMutex_(token) {
   var cache = CacheService.getScriptCache();
   if (cache.get(REFRESH_MUTEX_KEY) === token) cache.remove(REFRESH_MUTEX_KEY);
+}
+
+/** Whether this run still has the mutex: it expires, so a very slow run can lose it to another. */
+function holdsRefreshMutex_(token) {
+  return CacheService.getScriptCache().get(REFRESH_MUTEX_KEY) === token;
 }
 
 var FULL_REFRESH_KEY = 'fullRefreshStartedAt';
@@ -815,6 +825,8 @@ function onCalendarChange() {
  */
 function onSnapshotTimer() {
   try {
+    // First, so the alert goes out even if the rest of the run is killed (ChannelExport.js).
+    exportsOverdue_();
     keepWarm_();
     // Hold reminders: one property read; catches a lost trigger and closes ended lines.
     try {
@@ -842,15 +854,15 @@ function onSnapshotTimer() {
       console.warn('change check failed; rebuilding', err);
     }
     if (!reason) {
+      // First: a Sheets outage fails the stamp, and must not hold the exports back.
+      retryExports_();
       stampSnapshot_();
       markMirrorsChecked_();
-      retryExports_();
       return;
     }
     console.log('rebuilding: ' + reason);
     if (refreshMirrors_(reason)) markMirrorsChecked_();
   } finally {
-    exportsOverdue_();
     // The change history first (it never throws), then the event log, last so a slow Firestore can
     // never delay the rebuild; neither stops the other.
     flushHistory_();
